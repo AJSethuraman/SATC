@@ -792,7 +792,8 @@ class GuildBot(discord.Client):
             await asyncio.to_thread(A.fetch)
         except Exception as exc:
             log.warning("add-on fetch failed (serving the last fetched build): %s", exc)
-        for a in A.CATALOG:
+        await asyncio.to_thread(A.refresh)              # the guild list on the branch: new add-ons, no restart
+        for a in A.catalog():
             rel = await self.addon_release(a)
             if rel is None:
                 continue
@@ -2000,9 +2001,7 @@ def register_commands(bot: GuildBot) -> None:
     @tree.command(name="addons", description="The guild's own WoW add-ons: see them, or pick one to download it")
     @app_commands.describe(addon="Pick one to get its download, what's new, and install steps (blank: see them all)",
                            updates="Message me when a new build of it is out (yes / no; blank keeps your choice)")
-    @app_commands.choices(addon=[app_commands.Choice(name=a.title, value=a.key) for a in A.CATALOG])
-    async def addons(interaction: discord.Interaction, addon: app_commands.Choice[str] | None = None,
-                     updates: bool | None = None):
+    async def addons(interaction: discord.Interaction, addon: str | None = None, updates: bool | None = None):
         uid = interaction.user.id
         if addon is None:
             mine, counts, notify = db.addon_builds(uid), db.addon_download_counts(), db.addon_notify(uid)
@@ -2010,7 +2009,7 @@ def register_commands(bot: GuildBot) -> None:
                               description="Made in the guild, free, and entirely optional. They're patched often: "
                                           "pick one with `/addons addon:` to get the latest, and add `updates: True` "
                                           "to get a message when there's a new build.")
-            for a in A.CATALOG:
+            for a in A.catalog():
                 rel = await bot.addon_release(a)
                 if rel is None:
                     e.add_field(name=a.title, value="Not available right now.", inline=False)
@@ -2028,7 +2027,11 @@ def register_commands(bot: GuildBot) -> None:
                     status.strip()) if x), inline=False)
             await interaction.response.send_message(embed=e, ephemeral=True)
             return
-        a = A.BY_KEY[addon.value]
+        a = A.by_key(addon)
+        if a is None:
+            await interaction.response.send_message(
+                f"There's no add-on called {addon[:60]}. `/addons` on its own lists them all.", ephemeral=True)
+            return
         rel = await bot.addon_release(a)
         if rel is None:
             await interaction.response.send_message(f"{a.title} isn't available right now.", ephemeral=True)
@@ -2047,6 +2050,13 @@ def register_commands(bot: GuildBot) -> None:
                                                 file=discord.File(io.BytesIO(rel.zip), filename=f"{a.name}.zip"),
                                                 ephemeral=True)
         db.record_addon_download(uid, a.key, rel.build, utcnow(), updates)
+
+    @addons.autocomplete("addon")
+    async def _addon_choices(interaction: discord.Interaction, current: str):
+        """The list follows the add-ons on the branch, so a new one shows up without re-registering the command."""
+        want = (current or "").strip().lower()
+        return [app_commands.Choice(name=a.title, value=a.key) for a in A.catalog()
+                if want in a.title.lower() or want in a.key][:25]
 
     # ---- raids ----------------------------------------------------------
     @tree.command(name="raid-create", description="Create a raid (step by step, or fill in everything at once)")

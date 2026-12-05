@@ -5,18 +5,28 @@ released when it is pushed there (see fps-addon/CLAUDE.md), and the bot picks it
 restart. `main` catches up from that branch by pull request. The build label is git's own hash
 of the add-on's folder, so the same files give the same build and any change gives a new one. With ref=None
 the files are read from the folder on disk instead (tests, and a fallback if git is unavailable).
+
+Which add-ons are offered: the two built in below, plus every entry of guild-addons/addons.json on the released
+branch (LIST), re-read at each fetch. So a new guild add-on is offered once it is pushed there, with no restart.
+That file is data (names and paths), checked entry by entry; an entry that fails a check is skipped and logged.
 """
 from __future__ import annotations
 
 import io
+import json
+import logging
+import re
 import subprocess
 import tarfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
+log = logging.getLogger(__name__)
+
 REPO = Path(__file__).resolve().parents[3]  # src/guildbot/addons.py -> the SATC repository root
 REF = "origin/addons-release"               # what counts as released: pushed there when the owner says ship it
+LIST = "guild-addons/addons.json"           # the guild add-ons on that branch (see guild-addons/CLAUDE.md there)
 SHIPPED = {".lua", ".toc", ".xml", ".tga", ".blp", ".ogg", ".mp3", ".ttf"}  # what WoW loads; tests and notes stay
 
 
@@ -42,7 +52,7 @@ CATALOG = (
           "then the boss in its cave.",
           "/dread play"),
 )
-BY_KEY = {a.key: a for a in CATALOG}
+_listed: tuple[Addon, ...] = ()            # from LIST at the last successful refresh()
 
 
 def _where(root, ref):
@@ -53,6 +63,66 @@ def _where(root, ref):
 def _git(root: Path | None, *args: str) -> bytes:
     root = REPO if root is None else root
     return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=True, timeout=120).stdout
+
+
+_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,40}")
+_PART = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def _from_entry(e: dict) -> Addon:
+    """One addons.json entry as an Addon, or ValueError saying what is wrong with it."""
+    name, title, folder, blurb, command = (e.get(k) for k in ("name", "title", "folder", "blurb", "command"))
+    if not all(isinstance(v, str) and v.strip() for v in (name, title, folder, blurb, command)):
+        raise ValueError("needs name, title, folder, blurb and command")
+    if not _NAME.fullmatch(name):
+        raise ValueError(f"name {name!r} is not a plain add-on folder name")
+    parts = folder.split("/")
+    if not all(_PART.fullmatch(p) and p not in (".", "..") for p in parts) or parts[-1] != name:
+        raise ValueError(f"folder {folder!r} must be a plain path inside the repository ending in {name}")
+    if not command.startswith("/"):
+        raise ValueError(f"command {command!r} must start with /")
+    return Addon(name.lower(), title.strip()[:80], folder, blurb.strip()[:300], command.strip()[:60])
+
+
+def listed(root: Path | None = None, ref: str | None = "released") -> tuple[Addon, ...]:
+    """The add-ons in LIST at ref (on disk with ref=None). A bad entry, or one reusing a built-in's key, is skipped."""
+    root, ref = _where(root, ref)
+    raw = (root / LIST).read_bytes() if ref is None else _git(root, "show", f"{ref}:{LIST}")
+    out, keys = [], {a.key for a in CATALOG}
+    for e in json.loads(raw.decode("utf-8")):
+        try:
+            a = _from_entry(e if isinstance(e, dict) else {})
+        except ValueError as exc:
+            log.warning("%s: skipping an entry: %s", LIST, exc)
+            continue
+        if a.key in keys:
+            log.warning("%s: skipping %s: that name is already offered", LIST, a.key)
+            continue
+        keys.add(a.key)
+        out.append(a)
+    return tuple(out)
+
+
+def refresh(root: Path | None = None, ref: str | None = "released") -> bool:
+    """Re-read LIST. If it can't be read (not pushed yet, git trouble, bad JSON), keep the last good list."""
+    global _listed
+    try:
+        _listed = listed(root, ref)
+        return True
+    except (subprocess.SubprocessError, OSError, ValueError) as exc:
+        log.warning("couldn't read %s (keeping the last list of %d): %s", LIST, len(_listed), exc)
+        return False
+
+
+def catalog() -> tuple[Addon, ...]:
+    """Every add-on /addons offers right now: the built-in ones, then the guild list."""
+    return tuple(CATALOG) + _listed
+
+
+def by_key(text: str | None) -> Addon | None:
+    """The add-on a player picked or typed: its key or its title, in any case."""
+    want = (text or "").strip().lower()
+    return next((a for a in catalog() if want in (a.key, a.title.lower())), None)
 
 
 def fetch(root: Path | None = None) -> None:

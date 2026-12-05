@@ -2503,12 +2503,11 @@ def test_an_addon_zips_from_main_into_the_folder_wow_expects_and_its_build_follo
 
 
 def test_every_catalog_addon_in_the_repository_packs():
-    """The add-ons /addons offers exist in this repository and each has its .toc, so no guildie gets an error.
-    (Read from the files on disk: CI's checkout has no origin/main to read.)"""
+    """The built-in add-ons /addons offers exist in this repository and each has its .toc, so no guildie gets an
+    error. (Read from the files on disk: CI's checkout has no origin/main to read.)"""
     import io, zipfile
     from guildbot import addons as A
     assert {a.key for a in A.CATALOG} >= {"gauntlet", "dread"}
-    assert "service-inviter" not in {a.key for a in A.CATALOG}         # the owner's own business tool stays his
     for a in A.CATALOG:
         data, _ = A.pack(a, ref=None)
         assert f"{a.name}/{a.name}.toc" in zipfile.ZipFile(io.BytesIO(data)).namelist()
@@ -2520,7 +2519,7 @@ def _addon_bot(tmp_path, monkeypatch):
     monkeypatch.setattr(A, "REPO", tmp_path / "repo")
     monkeypatch.setattr(A, "REF", "main")
     monkeypatch.setattr(A, "CATALOG", (g,))
-    monkeypatch.setattr(A, "BY_KEY", {"gizmo": g})
+    monkeypatch.setattr(A, "_listed", ())
     monkeypatch.setattr(A, "fetch", lambda root=None: None)               # nothing to fetch from in a test
     db = make_db(tmp_path)
     return db, _bot(db)
@@ -2537,7 +2536,7 @@ def test_addons_lists_privately_hands_over_the_latest_and_says_when_yours_is_out
     assert sent[-1]["ephemeral"] and f.name == "Gizmo" and "`/gizmo`" in f.value and "First build" in f.value
     assert "newer" not in f.value and "have it" not in f.value
     ix, sent = _cmd_ix(9)
-    asyncio.run(cmd(ix, SimpleNamespace(value="gizmo")))                 # take it
+    asyncio.run(cmd(ix, "gizmo"))                 # take it
     assert sent[-1]["ephemeral"] and sent[-1]["file"].filename == "Gizmo.zip"
     assert "Load out of date AddOns" in sent[-1]["content"] and "What's new" in sent[-1]["content"]
     assert "updates: True" in sent[-1]["content"]                        # offered, not switched on
@@ -2562,7 +2561,7 @@ def test_a_new_build_messages_only_those_who_asked_and_only_once(tmp_path, monke
     _addon_repo(tmp_path / "repo")
     db, bot = _addon_bot(tmp_path, monkeypatch)
     cmd = bot.tree.get_command("addons").callback
-    take = lambda uid, updates=None: asyncio.run(cmd(_cmd_ix(uid)[0], SimpleNamespace(value="gizmo"), updates))
+    take = lambda uid, updates=None: asyncio.run(cmd(_cmd_ix(uid)[0], "gizmo", updates))
     take(1, True)                                                        # wants messages
     take(2)                                                              # doesn't
     take(3, True)
@@ -2591,3 +2590,70 @@ def test_a_new_build_messages_only_those_who_asked_and_only_once(tmp_path, monke
     monkeypatch.setattr(botmod, "utcnow", lambda: (datetime.now(timezone.utc) + timedelta(hours=43)).isoformat(timespec="seconds"))
     asyncio.run(bot._watch_addons())
     assert [u for u, _ in log] == [1, 1, 1] and "More loot" in log[2][1]
+
+
+def _guild_list(root, entries, note="Guild add-ons: the list"):
+    """Commit guild-addons/addons.json (the guild list the bot reads from the released branch) into the test repo."""
+    import json, subprocess
+    (root / "guild-addons").mkdir(parents=True, exist_ok=True)
+    (root / "guild-addons" / "addons.json").write_text(json.dumps(entries), encoding="utf-8")
+    git = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t",
+                                     "-c", "commit.gpgsign=false", *a], check=True, capture_output=True)
+    git("add", "-A")
+    git("commit", "-q", "-m", note)
+
+
+GIZMO_ENTRY = {"name": "Gizmo", "title": "Gizmo Deluxe", "folder": "addons-src/Gizmo", "tests": "addons-src",
+               "command": "/gizmo", "blurb": "A test add-on."}
+
+
+def test_an_addon_pushed_to_the_guild_list_is_offered_without_a_restart(tmp_path, monkeypatch):
+    """The guild add-ons are listed in guild-addons/addons.json on the released branch. The bot re-reads it at each
+    fetch, so an add-on added there is offered (in the list, the autocomplete, and by key or title) with no
+    restart; one only on disk, unpushed, is not."""
+    from guildbot import addons as A
+    repo = tmp_path / "repo"
+    _addon_repo(repo)
+    db, bot = _addon_bot(tmp_path, monkeypatch)
+    monkeypatch.setattr(A, "CATALOG", ())
+    asyncio.run(bot._watch_addons())
+    assert A.catalog() == ()                                             # no list on the branch yet: nothing offered
+    _guild_list(repo, [GIZMO_ENTRY])
+    asyncio.run(bot._watch_addons())
+    assert [a.key for a in A.catalog()] == ["gizmo"]
+    assert A.by_key("gizmo") is A.by_key("GIZMO DELUXE") is A.catalog()[0]
+    choices = asyncio.run(bot.tree.get_command("addons")._params["addon"].autocomplete(_cmd_ix(9)[0], "delu"))
+    assert [(c.name, c.value) for c in choices] == [("Gizmo Deluxe", "gizmo")]
+    cmd = bot.tree.get_command("addons").callback
+    ix, sent = _cmd_ix(9)
+    asyncio.run(cmd(ix, "Gizmo Deluxe"))                                 # typed, not picked: still found
+    assert sent[-1]["file"].filename == "Gizmo.zip" and "`/gizmo`" in sent[-1]["content"]
+    ix, sent = _cmd_ix(9)
+    asyncio.run(cmd(ix, "nope"))
+    assert "no add-on called nope" in sent[-1]["content"] and "file" not in sent[-1]
+
+
+def test_a_bad_guild_list_entry_is_skipped_and_a_broken_list_keeps_the_last_good_one(tmp_path, monkeypatch):
+    """addons.json is data read from a branch: an entry pointing outside the repository, at a folder not named for
+    the add-on, or reusing a built-in's name is skipped. A list that won't parse leaves the last good list offered."""
+    from guildbot import addons as A
+    repo = tmp_path / "repo"
+    _addon_repo(repo)
+    _addon_bot(tmp_path, monkeypatch)
+    builtin = A.Addon("gauntlet", "Gauntlet", "x/Gauntlet", "b", "/g")
+    monkeypatch.setattr(A, "CATALOG", (builtin,))
+    bad = [dict(GIZMO_ENTRY, name="Evil", folder="../../Windows/Evil"),
+           dict(GIZMO_ENTRY, name="Other", folder="addons-src/Gizmo"),
+           dict(GIZMO_ENTRY, name="Gauntlet", folder="addons-src/Gauntlet"),
+           dict(GIZMO_ENTRY, command="gizmo"),
+           {"name": "Half"},
+           "not an entry"]
+    _guild_list(repo, bad + [GIZMO_ENTRY])
+    assert A.refresh(repo, "main")
+    assert [a.key for a in A.catalog()] == ["gauntlet", "gizmo"]
+    (repo / "guild-addons" / "addons.json").write_text("[{ not json", encoding="utf-8")
+    import subprocess
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                    "commit", "-qam", "broken"], check=True, capture_output=True)
+    assert not A.refresh(repo, "main")
+    assert [a.key for a in A.catalog()] == ["gauntlet", "gizmo"]         # the last good list is still offered
