@@ -1606,6 +1606,8 @@ SlashCmdList.MARKETWRIGHT = function(msg)
     DB.minimapHide = not DB.minimapHide
     if MW.Settings and MW.Settings.Minimap then MW.Settings.Minimap() end
     Say("minimap button: " .. (DB.minimapHide and "hidden (/mw minimap brings it back)" or "shown"))
+  elseif (msg == "settings" or msg == "options" or msg == "config") and MW.Settings then
+    MW.Settings.Show()   -- every guild add-on opens its settings this way (guild-addons/CLAUDE.md)
   elseif msg == "" and MW.Settings then
     -- the settings window; the status lines are in it, and /mw status still prints them
     MW.Settings.Toggle()
