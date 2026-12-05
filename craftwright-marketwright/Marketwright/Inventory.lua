@@ -5,8 +5,10 @@
 --   Marketwright.Inventory.MailAt()        when this character's mailbox was last read
 --   Marketwright.Inventory.Characters()    { [name] = { mail = { [id] = n }, bank = { [id] = n }, mailAt, bankAt } }
 --   Marketwright.Inventory.GuildBank()     { [id] = n } in your guild's bank (the tabs you can see), and when read
---   Marketwright.Inventory.Sales(from, to) your auction sales between two days: { { t, name, id, n, gross, net } },
---                                           from the auction house's mail (read whenever the mailbox is open)
+--   Marketwright.Inventory.Sales(from, to, all, vendor) your auction sales between two days: { { t, name, id, n,
+--                                           gross, net, vendor } }, from the auction house's mail (read whenever the
+--                                           mailbox is open); vendor: Craftwright's vendor flips too
+--   Marketwright.Inventory.NoteVendorSale(id, n, got, name)  a vendor flip sold: n to a vendor for `got`
 --   Marketwright.Inventory.NoteMade(id, n, each)  you made n of an item, its materials costing `each` apiece then
 --   Marketwright.Inventory.SaleCosts(sales)       what each sale cost you: { [sale] = { cost, n (of them costed) } }
 --
@@ -168,7 +170,7 @@ local function NoteSales()
       -- the first look since this version: what older versions already counted from these mails stays as it is
       local counted = 0
       for _, sale in pairs(r.sales) do
-        if sale.name .. "|" .. sale.gross .. "|" .. sale.n == k then counted = counted + 1 end
+        if not sale.vendor and sale.name .. "|" .. sale.gross .. "|" .. sale.n == k then counted = counted + 1 end
       end
       had = math.min(n, counted)
     end
@@ -205,9 +207,23 @@ local function NoteSales()
   for key, sale in pairs(r.sales) do if now - (sale.t or 0) > SALE_KEEP then r.sales[key] = nil end end
 end
 
+-- Something sold to a vendor that was bought to sell there (Craftwright's vendor flips): kept with your sales, marked
+-- vendor, for what the vendor paid (no cut). Its cost comes from the auction house's mail for buying it, like any.
+function Inv.NoteVendorSale(id, n, got, name)
+  local r = Rec()
+  if not (r and id and n and n > 0 and got) then return end
+  r.sales = r.sales or {}
+  local t = I.Now()
+  local key = "vendor|" .. id .. "|" .. t
+  while r.sales[key] do key = key .. "+" end
+  name = name or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or ("item " .. id)
+  r.sales[key] = { t = t, name = name, id = id, n = n, gross = got, net = got, vendor = true }
+end
+
 -- Your sales from the auction house's mail, these days: this character's, or (all) every character of yours in this
--- market.
-function Inv.Sales(fromDay, toDay, all)
+-- market. vendor: the vendor flips too (Inv.NoteVendorSale); without it, only what sold on the auction house, which
+-- is what a share of the market is worked out from.
+function Inv.Sales(fromDay, toDay, all, vendor)
   local list = {}
   if all then
     local DB = I.DB()
@@ -223,7 +239,7 @@ function Inv.Sales(fromDay, toDay, all)
   for _, r in ipairs(list) do
     for _, sale in pairs(r and r.sales or {}) do
       local d = I.DayOf(sale.t or 0)
-      if d >= fromDay and d <= toDay then out[#out + 1] = sale end
+      if d >= fromDay and d <= toDay and (vendor or not sale.vendor) then out[#out + 1] = sale end
     end
   end
   table.sort(out, function(a, b) return a.t < b.t end)

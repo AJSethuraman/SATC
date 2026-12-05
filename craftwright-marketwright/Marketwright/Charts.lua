@@ -228,15 +228,17 @@ function C.MyWeek()
   local byDay, byItem = {}, {}
   -- what each sale cost you: matched against what you bought or made, oldest first, across every character of yours
   -- (one makes, another sells) and the month the mail keeps
-  local costs = inv.SaleCosts and inv.SaleCosts(inv.Sales(today - 29, today, true)) or {}
+  local costs = inv.SaleCosts and inv.SaleCosts(inv.Sales(today - 29, today, true, true)) or {}
   local out = { days = {}, items = {}, net = 0, n = 0, profit = 0, costed = 0, costedNet = 0 }
-  for _, sale in ipairs(inv.Sales(today - C.WEEK + 1, today)) do
+  for _, sale in ipairs(inv.Sales(today - C.WEEK + 1, today, false, true)) do
     local d = I.DayOf(sale.t)
     local e = byDay[d] or { net = 0, n = 0 }
     e.net, e.n = e.net + (sale.net or 0), e.n + (sale.n or 1)
     byDay[d] = e
-    local it = byItem[sale.name]
-    if not it then it = { name = sale.name, id = sale.id, n = 0, net = 0, costed = 0 } byItem[sale.name] = it end
+    -- an item sold to a vendor (a vendor flip): a line of its own
+    local k = sale.vendor and (sale.name .. "|vendor") or sale.name
+    local it = byItem[k]
+    if not it then it = { name = sale.name, id = sale.id, n = 0, net = 0, costed = 0, vendor = sale.vendor } byItem[k] = it end
     it.n, it.net = it.n + (sale.n or 1), it.net + (sale.net or 0)
     out.net, out.n = out.net + (sale.net or 0), out.n + (sale.n or 1)
     local c = costs[sale]
@@ -604,7 +606,7 @@ function C.ShowMySales(anchor)
   for i, l in ipairs(cf.list) do
     local it = w.items[i]
     if it then
-      Fit(l[1], it.n .. "  " .. (it.name or "?"))
+      Fit(l[1], it.n .. "  " .. (it.name or "?") .. (it.vendor and " (vendor)" or ""))
       -- the gold, then the profit on those whose cost is known
       Fit(l[2], MW.Money(it.net) .. (it.profit and ((it.profit < 0 and ", " or ", +") .. MW.Money(it.profit)) or ""))
       Color(l[2], it.profit and it.profit < 0 and T.bad or T.good)
