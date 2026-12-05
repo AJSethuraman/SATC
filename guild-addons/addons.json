@@ -1,0 +1,34 @@
+[
+  {
+    "name": "Marketwright",
+    "title": "Marketwright",
+    "folder": "craftwright-marketwright/Marketwright",
+    "tests": "craftwright-marketwright",
+    "command": "/mw",
+    "blurb": "Auction house scans, prices in tooltips, sales counting, and prices shared with the guild."
+  },
+  {
+    "name": "Craftwright",
+    "title": "Craftwright",
+    "folder": "craftwright-marketwright/Craftwright",
+    "tests": "craftwright-marketwright",
+    "command": "/cw",
+    "blurb": "Plans your profession leveling and finds crafts that make money. Needs Marketwright and Hammerprice."
+  },
+  {
+    "name": "DezzStreak",
+    "title": "DezzStreak",
+    "folder": "dezzstreak/DezzStreak",
+    "tests": "dezzstreak",
+    "command": "/dezz",
+    "blurb": "PvP kill streaks: announces your streak, tracks your bests, and shows nearby enemies."
+  },
+  {
+    "name": "ServiceInviter",
+    "title": "Service Inviter",
+    "folder": "service-inviter/ServiceInviter",
+    "tests": "service-inviter",
+    "command": "/si",
+    "blurb": "Sells summons and blessings: finds buyers in chat, invites them, and tracks each one to paid."
+  }
+]

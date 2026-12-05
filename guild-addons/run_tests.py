@@ -5,7 +5,7 @@
     python guild-addons/run_tests.py marketwright     only the folders whose name contains the word
 
 Needs: pip install lupa pytest. Exit code 1 if any add-on fails.
-The list is ADDONS in guild-addons/addons.py; a new add-on is added there.
+The list is guild-addons/addons.json; a new add-on is added there. The list's own checks always run too.
 """
 import os
 import subprocess
@@ -23,6 +23,7 @@ def main(argv):
             folders.append(a.tests)
     if not folders:
         sys.exit("no add-on matches " + " ".join(argv))
+    folders.append("guild-addons")  # the list itself: every entry is a real add-on with tests, CI and rules
     env = dict(os.environ, PYTHONUTF8="1")
     results = []
     for folder in folders:

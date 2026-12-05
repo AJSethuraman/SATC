@@ -23,9 +23,10 @@ def pick(*files):
 class TheCasesThisWasBuiltFor(unittest.TestCase):
 
     def test_a_service_inviter_change_runs_service_inviter_alone(self):
+        # Plus guild-addons, whose list checks read every add-on's folder; that suite takes well under a second.
         self.assertEqual(pick("service-inviter/ServiceInviter/ServiceInviter.lua",
                               "service-inviter/tests/test_queue.py"),
-                         {"service-inviter"})
+                         {"service-inviter", "guild-addons"})
 
     def test_the_fee_schedule_runs_the_website_checks_and_its_readers(self):
         self.assertEqual(pick("client-documents/registry/fee-schedule.yaml"),

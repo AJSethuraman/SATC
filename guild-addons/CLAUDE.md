@@ -8,7 +8,8 @@ Gauntlet (`fps-addon/`) and Dread (`dread-addon/`) are **not** part of this. The
 
 ## The add-ons
 
-`addons.py` is the list. Everything here reads it.
+`addons.json` is the list. Everything here reads it, and so does the guild bot, straight from the
+`addons-release` branch: an add-on in that file on the pushed branch is offered by `/addons`.
 
 | Add-on | Repository folder | Tests run in | In game | Notes to read first |
 |---|---|---|---|---|
@@ -37,6 +38,9 @@ span several gets one commit per add-on, unless it is the shared kit (see below)
   folder in this checkout. An edit here is in the game after `/reload`; there is nothing to copy. The owner never
   needs to restart the game.
 - Start every session with `git pull --ff-only origin addons-release`.
+- **Never switch branches in this checkout.** The game reads it: a `git switch` swaps every add-on under WoW. Work on
+  any other branch (the bot, `main`) in a separate worktree, for example
+  `git worktree add ..\SATC-bot forever-bot-bench`.
 - Never edit an add-on from another branch or another machine. Two places changing it means one overwrites the
   other. If it happens, stop and tell the owner.
 
@@ -101,8 +105,10 @@ Until the kit lands in an add-on, that add-on still follows its own conventions.
 
 1. Put it in its own top-level folder, `<name>/<Name>/`, with its tests beside it (`<name>/tests/`, runnable with
    `pytest -q` from `<name>/`) and a short `README.md` or hand-off note.
-2. Add one `Addon(...)` line to `addons.py`, and one entry to `.github/ci/select_jobs.py` (`PYTEST`).
+2. Add one entry to `addons.json`, one entry to `.github/ci/select_jobs.py` (`PYTEST`), and the new folder to
+   the `guild-addons` entry's `reads` there.
 3. Add a `CLAUDE.md` in its folder pointing here (copy one of the others).
-4. Link the AddOns folder: `powershell -File guild-addons\link_addons.ps1 <Name>`.
-5. Add it to the bot's list (`forever-guild-bot/src/guildbot/addons.py`, `CATALOG`).
+4. Run `python guild-addons/run_tests.py`. The list checks fail until steps 1 to 3 are all done.
+5. Link the AddOns folder: `powershell -File guild-addons\link_addons.ps1 <Name>`.
 6. Give it the shared kit and the house conventions above.
+7. Once the owner has played it, push. The bot offers it from then on; it needs no change of its own.

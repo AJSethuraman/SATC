@@ -179,6 +179,18 @@ PYTEST: List[Dict[str, object]] = [
         "install": "pip install lupa pytest",
         "reads": [],
     },
+    # The guild add-ons list (guild-addons/addons.json), which the bot also reads:
+    # its checks open each add-on's folder, tests, CI entry and CLAUDE.md.
+    {
+        "project": "guild-addons",
+        "install": "pip install pytest",
+        "reads": [
+            "craftwright-marketwright/",                  # test_addons_list.py: .toc, slash commands, CLAUDE.md
+            "dezzstreak/",                                # the same
+            "service-inviter/",                           # the same
+            ".github/ci/select_jobs.py",                  # test_addons_list.py: every add-on has a CI entry
+        ],
+    },
 ]
 
 # ---------------------------------------------------------------------------
