@@ -37,7 +37,16 @@ FireEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", 11) Advance(0.1)
 local life = CraftwrightDB.flipBook.life
 check(life.bought == 41 and life.paid == 6300, "bought: 41 for 63s (got " .. life.bought .. ", " .. life.paid .. ")")
 FireEvent("AUCTION_HOUSE_CLOSED") Advance(0.1)
--- they come by mail; 20 linen of your own besides
+-- they come by mail (the auction house's mail says what you paid: Marketwright keeps it); 20 linen of your own besides
+MAILS = { { kind = "buyer", name = "Linen Cloth", bid = 3300, n = 40, daysLeft = 30 }, { kind = "buyer", name = "Green Sword", bid = 3000, n = 1, daysLeft = 30 } }
+function GetInboxNumItems() return #MAILS end
+function GetInboxInvoiceInfo(i) local m = MAILS[i] return m.kind or "seller", m.name, nil, m.bid, m.bid, 0, m.cut or 0, 0, 0, 0, m.n end
+function GetInboxHeaderInfo(i) local m = MAILS[i] return nil, nil, "Auction House", "x", m.bid - (m.cut or 0), 0, m.daysLeft end
+function GetInboxItem() return nil end
+C_Item.GetItemInfoInstant = function(name) for id, it in pairs(ITEMS) do if it.name == name then return id end end end
+local function readMail() FireEvent("MAIL_SHOW") FireEvent("MAIL_INBOX_UPDATE") FireEvent("MAIL_CLOSED") end
+readMail()
+Advance(1)
 AddItem(101, 60) AddItem(102, 1)
 -- at a vendor: one click sells the flips, not your own linen
 local use = C_Container.UseContainerItem
@@ -75,4 +84,34 @@ said = table.concat(PRINTS, "\n")
 check(said:find("vendor flips made this session %+57s %(42 sold%); in all %+57s %(42 sold for 1g 40s%)"), "/cw flips: what they made (got " .. said:sub(1, 200) .. ")")
 -- a new session: the session starts again, all of it stays
 check(CW.FlipMade(CW.S.flipSession) == 5700, "this session")
+
+-- Marketwright's Your sales: the flips are in it, each a line marked vendor, with their profit
+local w = MW.Charts.MyWeek()
+local lin, sw
+for _, it in ipairs(w.items) do
+  if it.name == "Linen Cloth" then lin = it elseif it.name == "Green Sword" then sw = it end
+end
+check(w.n == 42 and w.net == 14000, "42 sold for 1g 40s (got " .. w.n .. ", " .. w.net .. ")")
+check(lin and lin.vendor and lin.n == 40 and lin.net == 4000 and lin.profit == 700 and lin.costed == 40,
+  "linen: 40 to a vendor for 40s, +7s over the 33s the mail says (got " .. tostring(lin and lin.profit) .. ")")
+-- the second sword's purchase never came by mail here: no cost for it
+check(sw and sw.vendor and sw.n == 2 and sw.costed == 1 and sw.profit == 2000, "swords: 2 sold, the one with a mail +20s (got "
+  .. tostring(sw and sw.profit) .. ", " .. tostring(sw and sw.costed) .. ")")
+MW.Charts.ShowMySales()
+local seen = {}
+for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text then seen[#seen + 1] = fs.text end end
+local all = table.concat(seen, " | ")
+check(all:find("40  Linen Cloth (vendor)", 1, true), "on screen: marked vendor (got " .. all .. ")")
+-- not a share of the auction house's sales
+check(#MW.Inventory.Sales(MW.Today() - 1, MW.Today(), true) == 0, "the auction house's sales: none")
+check(#MW.Inventory.Sales(MW.Today() - 1, MW.Today(), true, true) == 3, "with the vendor's: three")
+check(CW.LearnedShare(101, 0.5) == nil, "your share of linen's market: not from vendor sales")
+-- an auction house sale alike (40 linen for 40s) on the first look at the mail: still counted
+MW.Inventory.Characters()[MW.Me()].inbox = nil
+MAILS = { { name = "Linen Cloth", bid = 4000, cut = 0, n = 40, daysLeft = 30 } }
+readMail()
+check(#MW.Inventory.Sales(MW.Today() - 1, MW.Today(), true) == 1, "the auction house's sale counted, not taken for the vendor's")
+local lines = 0
+for _, it in ipairs(MW.Charts.MyWeek().items) do if it.name == "Linen Cloth" then lines = lines + 1 end end
+check(lines == 2, "linen: a line for the vendor's, one for the auction house's (got " .. lines .. ")")
 print(fails == 0 and "FLIPBOOK OK" or ("FLIPBOOK FAILS " .. fails))

@@ -2439,6 +2439,9 @@ function CW.FlipNoteSold(id, n, got)
   if h.n <= 0 then held[id] = nil end
   for _, t in ipairs({ b.life, S.flipSession }) do t.sold, t.got, t.cost = t.sold + n, t.got + got, t.cost + cost end
   CW.Log("flip: sold %d x %d to a vendor for %s (cost %s)", n, id, CW.Money(got), CW.Money(cost))
+  -- in Marketwright's Your sales too
+  local mw = MW()
+  if mw and mw.Inventory and mw.Inventory.NoteVendorSale then pcall(mw.Inventory.NoteVendorSale, id, n, got, CW.ItemName(id)) end
   return got - cost
 end
 
