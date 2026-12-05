@@ -165,6 +165,20 @@ PYTEST: List[Dict[str, object]] = [
         "install": "pip install lupa pytest",
         "reads": [],
     },
+    # DezzStreak: the owner's WoW PvP kill streak add-on, not practice software.
+    # The tests run the real Lua in Lua 5.1 (lupa) against a small stand-in game.
+    {
+        "project": "dezzstreak",
+        "install": "pip install lupa pytest",
+        "reads": [],
+    },
+    # Craftwright and Marketwright: the owner's WoW crafting and auction add-ons,
+    # one suite because Craftwright builds its windows from Marketwright's kit.
+    {
+        "project": "craftwright-marketwright",
+        "install": "pip install lupa pytest",
+        "reads": [],
+    },
 ]
 
 # ---------------------------------------------------------------------------

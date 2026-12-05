@@ -1,0 +1,108 @@
+# Guild add-ons: how they are changed and released
+
+Read this before changing any of the owner's guild WoW add-ons. One session owns all of them. The owner plays and
+tests on their primary computer, and the guild's Discord bot hands the add-ons out to guildies (`/addons`).
+More add-ons will be added over time ("Adding an add-on" below).
+
+Gauntlet (`fps-addon/`) and Dread (`dread-addon/`) are **not** part of this. The owner does not work on them.
+
+## The add-ons
+
+`addons.py` is the list. Everything here reads it.
+
+| Add-on | Repository folder | Tests run in | In game | Notes to read first |
+|---|---|---|---|---|
+| Marketwright | `craftwright-marketwright/Marketwright` | `craftwright-marketwright` | `/mw` | `craftwright-marketwright/README.md` |
+| Craftwright | `craftwright-marketwright/Craftwright` | `craftwright-marketwright` | `/cw` | same, and `docs/redesign-handoff.md` |
+| DezzStreak | `dezzstreak/DezzStreak` | `dezzstreak` | `/dezz` | `dezzstreak/HANDOFF.md` |
+| Service Inviter | `service-inviter/ServiceInviter` | `service-inviter` | `/si` | `service-inviter/HANDOVER.md`, `docs/DESIGN.md` |
+
+Each add-on's own notes hold its hard-won gotchas (the lone `|` that silently drops a chat line, the 200-local
+limit, protected frames in combat, Marketwright's guild-sharing format that older copies still speak). Read the
+notes for the add-on you are changing before you change it.
+
+## Make sure it is the right add-on
+
+The owner works on several at once, and a request often does not name one. Before editing, be sure which add-on
+it is about. "The minimap button", "themes", "the settings window", "the scan" and "the price" can each mean
+more than one add-on. If it is not clear from the request or the last few messages, ask in one line ("Marketwright
+or Craftwright?") before touching anything. Every commit names one add-on in its prefix. A change that really does
+span several gets one commit per add-on, unless it is the shared kit (see below).
+
+## Where you work
+
+- The repository checkout on the owner's primary computer, `C:\Users\AJ\source\repos\SATC`, on the branch
+  **`addons-release`**. Never `main`.
+- Each `...\_forever_\Interface\AddOns\<Name>` folder is a **junction** (a Windows folder link) to the add-on's
+  folder in this checkout. An edit here is in the game after `/reload`; there is nothing to copy. The owner never
+  needs to restart the game.
+- Start every session with `git pull --ff-only origin addons-release`.
+- Never edit an add-on from another branch or another machine. Two places changing it means one overwrites the
+  other. If it happens, stop and tell the owner.
+
+## Every change
+
+1. Read the file from disk right before editing it. The owner, or another tool, may have saved since you looked.
+2. Make the change. Run `python guild-addons/run_tests.py <name>` (or with no name for all). Red means it is not
+   done. Windows-only test failures are still failures: fix the test harness, never skip the test.
+3. Bump `## Version` in the add-on's `.toc` for anything a player would notice (Service Inviter also keeps it on
+   line 1 of `ServiceInviter.lua`, and rebuilds its installer with `python build.py`).
+4. Commit at once (other sessions and a full disk lose uncommitted work), on `addons-release`.
+5. **The commit message is what guildies read** under "What's new" and in their update message. Write it for a
+   player: `Marketwright: prices in the tooltip show how old they are`, not `Marketwright: refactor tooltip`.
+   The `<Name>: ` prefix is dropped when shown. A commit no player would notice says so plainly:
+   `DezzStreak: tests for the range ladder`.
+6. Say what to check in game, and that this test cannot show how it looks. Ask the owner to name anything that
+   looks wrong.
+
+## Releasing
+
+- Releasing is `git push origin addons-release`. The bot checks every 10 minutes; guildies who opted in get one
+  message a day at most, listing every change since their download.
+- **Push when the owner says it works in game**: "good", "works", "ship it", "send it to the guild". If they have
+  played it and sound happy but said none of those, ask once: "Send this to the guild?" Never push something they
+  have not tried; never wait for them to type a command.
+- Several fixes in one sitting: push once at the end, not after each.
+- Something went out broken: fix forward with a new commit and push. Never rewrite or force-push the branch: the
+  bot and guildies' "you have the latest" depend on its history.
+- Never push to `main`. `main` catches up from `addons-release` through an ordinary pull request.
+
+## The owner's standing rules
+
+- Short, plain replies. No em dashes. Don't open with "you're right".
+- Finish the whole job: change, test, and verify. Don't hand work back.
+- Never tell them to restart the game. `/reload` works.
+- Verify numbers: compute them or look them up.
+- Text must fit inside its button or box, and nothing may run off screen.
+- Don't remove a feature or setting unless the owner asks. If they removed something, never put it back.
+- Old saved settings keep working: defaults only fill in what is missing.
+
+## One way of working across the add-ons (where this is heading)
+
+The owner wants the add-ons to feel the same to use, even where their purposes differ. The design rulebook is
+`DESIGN-PRINCIPLES.md` (it came out of the DezzStreak redesign). Decided on 5 Dec 2026:
+
+- **One UI kit**: buttons, tabs, checkboxes, text fitting and themes. There is one master copy here in
+  `guild-addons/`, and a copy goes into each add-on, so every add-on works on its own. A test fails if a copy
+  drifts. A kit change is the one commit that may touch several add-ons.
+- **One theme list**: the best of DezzStreak's ten and Marketwright's ten, which the owner picks. Old saved theme
+  names map to the nearest new one.
+- **The bare command opens the add-on's main window.** That is settings, for add-ons whose main window is
+  settings. Every add-on also has `settings` and `on|off|toggle`.
+- **ON/OFF sits in the settings header.**
+- **The minimap button works the same everywhere.** Left click opens the main window, right click turns the
+  add-on on or off, shift-click previews, and drag moves it. There is an option to hide it.
+- **Text shrinks to fit before it is ever cut.**
+- **Every add-on has a Preview button.** Every reset asks first and says what it keeps.
+
+Until the kit lands in an add-on, that add-on still follows its own conventions. Don't half-convert one in passing.
+
+## Adding an add-on
+
+1. Put it in its own top-level folder, `<name>/<Name>/`, with its tests beside it (`<name>/tests/`, runnable with
+   `pytest -q` from `<name>/`) and a short `README.md` or hand-off note.
+2. Add one `Addon(...)` line to `addons.py`, and one entry to `.github/ci/select_jobs.py` (`PYTEST`).
+3. Add a `CLAUDE.md` in its folder pointing here (copy one of the others).
+4. Link the AddOns folder: `powershell -File guild-addons\link_addons.ps1 <Name>`.
+5. Add it to the bot's list (`forever-guild-bot/src/guildbot/addons.py`, `CATALOG`).
+6. Give it the shared kit and the house conventions above.
