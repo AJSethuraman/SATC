@@ -34,10 +34,15 @@ def run(mod, test):
         TESTS, os.path.join(ROOT, "Craftwright"), os.path.join(ROOT, "Marketwright")))
     lines = []
     lua.globals().print = lambda *a: lines.append(" ".join(str(x) for x in a))
+    # tests/stubs.lua replaces print with one that writes through io.write, so catch that too: until 5 Dec 2026
+    # a test's FAIL lines went straight to the screen and the file still counted as passing
+    written = []
+    lua.globals().io.write = lambda *a: written.append("".join(str(x) for x in a))
     try:
         lua.execute('dofile(%r)' % os.path.join(TESTS, test))
     except Exception as e:  # a Lua error is a failure
         lines.append("ERROR " + str(e).splitlines()[0])
+    lines += "".join(written).splitlines()
     bad = [l for l in lines if "FAIL" in l or ": RED" in l or l.startswith("ERROR") or "OVERFLOW" in l]
     return bad, [l for l in lines if l.endswith(" OK") or "DONE" in l]
 
