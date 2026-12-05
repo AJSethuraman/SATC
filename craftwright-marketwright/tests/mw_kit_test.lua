@@ -37,17 +37,19 @@ local function hex(c) return Kit.ToHex(c[1], c[2], c[3]) end
 check(hex(T.bg) == "#0F1117" and hex(T.head) == "#151720" and hex(T.panel) == "#1D1F2B" and hex(T.panel2) == "#272A3A"
   and hex(T.ink) == "#0C0E18" and hex(T.accent) == "#FF8C26", "Forge: window, rail, card, raised, ink, accent (got " .. hex(T.bg) .. " " .. hex(T.accent) .. ")")
 check(Kit.Current() == "Forge", "Forge in use")
--- every theme's surfaces as the design table has them
+-- every theme's surfaces, as the owner picked them (guild-addons/docs/theme-picker.html, 5 Dec 2026):
+-- window, rail, card, raised, ink
 local WANT = {
-  ["Navy and amber"] = { "#0F1217", "#151920", "#1D222B", "#272E3A", "#0C1018" },
-  ["Plum and coral"] = { "#140F17", "#1C1520", "#251D2B", "#33273A", "#130C18" },
-  ["Deep teal"] = { "#0F1617", "#151F20", "#1D2A2B", "#27393A", "#0C1718" },
-  ["Moss and gold"] = { "#10170F", "#172015", "#1E2B1D", "#293A27", "#0D180C" },
+  ["Forge"] = { "#0F1117", "#151720", "#1D1F2B", "#272A3A", "#0C0E18" },
   ["Oxblood and sand"] = { "#170F10", "#201517", "#2B1D1E", "#3A2729", "#180C0D" },
   ["Slate and ice"] = { "#0F1317", "#151B20", "#1D242B", "#27303A", "#0C1218" },
   ["Ink and violet"] = { "#0F0F17", "#151520", "#1D1D2B", "#27273A", "#0C0C18" },
-  ["Cocoa and copper"] = { "#17120F", "#201915", "#2B221D", "#3A2E27", "#18100C" },
-  ["Graphite and lime"] = { "#0F170F", "#152015", "#1D2B1D", "#273A27", "#0C180C" },
+  ["Jade"] = { "#0F1413", "#0B0E0D", "#171E1D", "#1F2827", "#0C1817" },
+  ["Midnight"] = { "#0D0E16", "#090A0F", "#141521", "#1B1C2C", "#18120C" },
+  ["Sunset"] = { "#150E12", "#0F0A0D", "#20161C", "#2A1D25", "#180E0C" },
+  ["Aurora"] = { "#0E1415", "#0A0E0F", "#151F21", "#1C292C", "#0C180F" },
+  ["Champagne"] = { "#131210", "#0D0D0B", "#1D1B18", "#272520", "#18140C" },
+  ["Noir"] = { "#111111", "#0C0C0C", "#1B1B1B", "#242424", "#180C0C" },
 }
 check(#Kit.THEMES == 10, "ten themes")
 for name, w in pairs(WANT) do
@@ -56,6 +58,15 @@ for name, w in pairs(WANT) do
   check(table.concat(got, " ") == table.concat(w, " "), name .. ": " .. table.concat(got, " "))
   check(hex(T.accent) == Kit.Theme(name).accent, name .. ": its accent")
 end
+-- a theme that was dropped, from any guild add-on and in any case, becomes the one nearest it
+for old, new in pairs({ ["Navy and amber"] = "Midnight", ["Plum and coral"] = "Sunset", ["Deep teal"] = "Jade",
+  ["Moss and gold"] = "Champagne", ["Cocoa and copper"] = "Forge", ["Graphite and lime"] = "Aurora",
+  crimson = "Sunset", Violet = "Ink and violet", frost = "Slate and ice", azure = "Slate and ice", steel = "Noir" }) do
+  check(Kit.Theme(old) and Kit.Theme(old).name == new, old .. " becomes " .. new)
+end
+-- a grey custom main gives grey surfaces, not red-tinted ones
+check(Kit.SetTheme("Custom", "#4C4C4C", "#EDEDED"), "a grey custom theme")
+check(hex(T.bg) == "#131313", "its window is grey (got " .. hex(T.bg) .. ")")
 
 -- the settings window: /mw opens it, everything fits
 Kit.SetTheme("Forge")
@@ -80,8 +91,8 @@ for _, want in ipairs({ "Marketwright", "SCANNING", "Scan when the auction house
 end
 -- a painted part of the window takes the next theme at once
 local win = _G.MarketwrightSettings
-Kit.SetTheme("Deep teal")
-check(hex(T.bg) == "#0F1617", "teal in the table")
+Kit.SetTheme("Jade")
+check(hex(T.bg) == "#0F1413", "jade in the table")
 Kit.SetTheme("Forge")
 
 -- the checkboxes do what the commands do
@@ -185,6 +196,8 @@ check(L >= 0.449, "a very dark accent is lifted (lightness " .. L .. ")")
 check(db.theme.name == "Custom" and db.theme.main == "#4A2B5E", "saved as custom")
 db.theme = { name = "Default" }
 check(Kit.Load() == "Forge" and db.theme.name == "Forge", "an old name maps to Forge")
+db.theme = { name = "Deep teal" }
+check(Kit.Load() == "Jade" and db.theme.name == "Jade", "a saved theme that was dropped loads as its nearest")
 -- the theme picker: ten rows and the custom part, all fitting
 Kit.ShowThemes(win)
 check(Kit.ThemesShown(), "the picker opens")
@@ -192,8 +205,8 @@ check(not cut(), "the picker: nothing cut short (cut: " .. tostring((cut())) .. 
 local rows = 0
 for _, f in ipairs(ALLFRAMES) do if f.theme and f:IsVisible() then rows = rows + 1 end end
 check(rows == 10, "ten theme buttons (got " .. rows .. ")")
-for _, f in ipairs(ALLFRAMES) do if f.theme == "Plum and coral" then f.scripts.OnClick(f) end end
-check(Kit.Current() == "Plum and coral", "a click picks one")
+for _, f in ipairs(ALLFRAMES) do if f.theme == "Sunset" then f.scripts.OnClick(f) end end
+check(Kit.Current() == "Sunset", "a click picks one")
 Kit.SetTheme("Forge")
 
 print(fails == 0 and "MW KIT OK" or ("MW KIT FAILS " .. fails))

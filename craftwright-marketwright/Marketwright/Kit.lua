@@ -60,46 +60,68 @@ local function FromHSL(h, s, l)
   return hue(p, q, h + 1 / 3), hue(p, q, h), hue(p, q, h - 1 / 3)
 end
 
--- Ten themes, each two colours: MAIN (only its hue is used, for the dark surfaces) and ACCENT.
+-- The ten themes every guild add-on offers, as the owner picked them on 5 Dec 2026 from the twenty the add-ons had
+-- (guild-addons/docs/theme-picker.html). Each keeps exactly the colours it was picked by: the window, side rail,
+-- card, raised control and ink (dark text on the accent) are fixed here, not worked out again. MAIN is the swatch,
+-- and where a Custom theme starts from.
 Kit.THEMES = {
-  { name = "Forge", main = "#3B4263", accent = "#FF8C26" },
-  { name = "Navy and amber", main = "#1E3A6E", accent = "#F5B83D" },
-  { name = "Plum and coral", main = "#4A2B5E", accent = "#FF7A6B" },
-  { name = "Deep teal", main = "#1D4E52", accent = "#4FD1B5" },
-  { name = "Moss and gold", main = "#2F4A2B", accent = "#D9B44A" },
-  { name = "Oxblood and sand", main = "#5A2229", accent = "#E7C9A0" },
-  { name = "Slate and ice", main = "#35424F", accent = "#7CC4F0" },
-  { name = "Ink and violet", main = "#2B2B5A", accent = "#9D8CFF" },
-  { name = "Cocoa and copper", main = "#4A3326", accent = "#E08A4E" },
-  { name = "Graphite and lime", main = "#3A3D3A", accent = "#A6D65A" },
+  { name = "Forge", main = "#3B4263", accent = "#FF8C26",
+    win = "#0F1117", rail = "#151720", card = "#1D1F2B", raised = "#272A3A", ink = "#0C0E18" },
+  { name = "Oxblood and sand", main = "#5A2229", accent = "#E7C9A0",
+    win = "#170F10", rail = "#201517", card = "#2B1D1E", raised = "#3A2729", ink = "#180C0D" },
+  { name = "Slate and ice", main = "#35424F", accent = "#7CC4F0",
+    win = "#0F1317", rail = "#151B20", card = "#1D242B", raised = "#27303A", ink = "#0C1218" },
+  { name = "Ink and violet", main = "#2B2B5A", accent = "#9D8CFF",
+    win = "#0F0F17", rail = "#151520", card = "#1D1D2B", raised = "#27273A", ink = "#0C0C18" },
+  { name = "Jade", main = "#3D5C58", accent = "#2DD4BF",
+    win = "#0F1413", rail = "#0B0E0D", card = "#171E1D", raised = "#1F2827", ink = "#0C1817" },
+  { name = "Midnight", main = "#2F336A", accent = "#FFB86B",
+    win = "#0D0E16", rail = "#090A0F", card = "#141521", raised = "#1B1C2C", ink = "#18120C" },
+  { name = "Sunset", main = "#643550", accent = "#FF7A59",
+    win = "#150E12", rail = "#0F0A0D", card = "#20161C", raised = "#2A1D25", ink = "#180E0C" },
+  { name = "Aurora", main = "#326067", accent = "#7CF29A",
+    win = "#0E1415", rail = "#0A0E0F", card = "#151F21", raised = "#1C292C", ink = "#0C180F" },
+  { name = "Champagne", main = "#584F41", accent = "#E9CFA0",
+    win = "#131210", rail = "#0D0D0B", card = "#1D1B18", raised = "#272520", ink = "#18140C" },
+  { name = "Noir", main = "#4C4C4C", accent = "#EDEDED",
+    win = "#111111", rail = "#0C0C0C", card = "#1B1B1B", raised = "#242424", ink = "#180C0C" },
 }
 Kit.DEFAULT = "Forge"
--- names a theme went by before, and the one it is now (so an old save still finds one)
-Kit.RENAMED = { Default = "Forge", Orange = "Forge" }
+-- names a theme went by before (in any guild add-on, any case), and the one it is now, so an old save still finds one
+Kit.RENAMED = {
+  default = "Forge", orange = "Forge",
+  ["navy and amber"] = "Midnight", ["plum and coral"] = "Sunset", ["deep teal"] = "Jade",
+  ["moss and gold"] = "Champagne", ["cocoa and copper"] = "Forge", ["graphite and lime"] = "Aurora",
+  crimson = "Sunset", violet = "Ink and violet", frost = "Slate and ice", azure = "Slate and ice",
+  ember = "Sunset", rose = "Sunset", gold = "Champagne", venom = "Jade", steel = "Noir",
+}
 -- quick picks for a custom theme
-Kit.CHIPS_MAIN = { "#3B4263", "#1E3A6E", "#4A2B5E", "#1D4E52", "#2F4A2B", "#5A2229" }
-Kit.CHIPS_ACCENT = { "#FF8C26", "#F5B83D", "#FF7A6B", "#4FD1B5", "#9D8CFF", "#7CC4F0" }
+Kit.CHIPS_MAIN = { "#3B4263", "#5A2229", "#35424F", "#2B2B5A", "#3D5C58", "#4C4C4C" }
+Kit.CHIPS_ACCENT = { "#FF8C26", "#E7C9A0", "#7CC4F0", "#9D8CFF", "#2DD4BF", "#FF7A59" }
 local MIN_ACCENT_L = 0.45   -- an accent darker than this is lifted, so text and fills in it stay readable
 
 local function Theme(name)
-  name = Kit.RENAMED[name] or name
-  for _, t in ipairs(Kit.THEMES) do if t.name == name then return t end end
+  local key = tostring(name or ""):lower()
+  key = (Kit.RENAMED[key] or key):lower()
+  for _, t in ipairs(Kit.THEMES) do if t.name:lower() == key then return t end end
   return nil
 end
 Kit.Theme = Theme
 
--- The surfaces from MAIN's hue at fixed saturation and lightness, and the accent (lifted when too dark).
+-- A Custom theme's surfaces: MAIN's hue at fixed saturation and lightness, and the accent (lifted when too dark).
+-- A grey MAIN gives grey surfaces (no hue to tint with).
 function Kit.Derive(main, accent)
   local mr, mg, mb = Hex(main)
   local ar, ag, ab = Hex(accent)
   if not (mr and ar) then return nil end
-  local h = ToHSL(mr, mg, mb)
+  local h, ms = ToHSL(mr, mg, mb)
+  local tint = ms < 0.05 and 0 or 0.20
   local out = {}
-  out.win = { FromHSL(h, 0.20, 0.075) }
-  out.rail = { FromHSL(h, 0.20, 0.105) }
-  out.card = { FromHSL(h, 0.20, 0.14) }
-  out.raised = { FromHSL(h, 0.20, 0.19) }
-  out.ink = { FromHSL(h, 0.35, 0.07) }
+  out.win = { FromHSL(h, tint, 0.075) }
+  out.rail = { FromHSL(h, tint, 0.105) }
+  out.card = { FromHSL(h, tint, 0.14) }
+  out.raised = { FromHSL(h, tint, 0.19) }
+  out.ink = { FromHSL(h, tint > 0 and 0.35 or 0, 0.07) }
   local ah, as, al = ToHSL(ar, ag, ab)
   if al < MIN_ACCENT_L then ar, ag, ab = FromHSL(ah, as, MIN_ACCENT_L) end
   out.accent = { ar, ag, ab }
@@ -154,15 +176,23 @@ end
 function Kit.OnTheme(fn) themeFns[#themeFns + 1] = fn end
 
 -- Puts a theme's colours into T, in place: everything painted from T takes them at the next repaint.
-local function Use(main, accent)
-  local d = Kit.Derive(main, accent)
+-- A listed theme's own fixed colours, in the shape Kit.Derive gives.
+local function Fixed(t)
+  if not (t and t.win) then return nil end
+  return { win = { Hex(t.win) }, rail = { Hex(t.rail) }, card = { Hex(t.card) }, raised = { Hex(t.raised) },
+           ink = { Hex(t.ink) }, accent = { Hex(t.accent) } }
+end
+
+-- theme: the listed theme being used, or nil for Custom (worked out from main and accent)
+local function Use(main, accent, theme)
+  local d = Fixed(theme) or Kit.Derive(main, accent)
   if not d then return false end
   Set(T.bg, d.win) Set(T.head, d.rail) Set(T.panel, d.card) Set(T.panel2, d.raised) Set(T.ink, d.ink)
   Set(T.accent, d.accent)
   T.accentD[1], T.accentD[2], T.accentD[3] = d.accent[1] * 0.82, d.accent[2] * 0.82, d.accent[3] * 0.82
   return true
 end
-Use(Theme(Kit.DEFAULT).main, Theme(Kit.DEFAULT).accent)
+Use(Theme(Kit.DEFAULT).main, Theme(Kit.DEFAULT).accent, Theme(Kit.DEFAULT))
 
 local function Saved()
   local db = MW.I and MW.I.DB and MW.I.DB()
@@ -188,7 +218,7 @@ function Kit.SetTheme(name, main, accent)
     if not t then return false end
     name, main, accent = t.name, t.main, t.accent
   end
-  if not Use(main, accent) then return false end
+  if not Use(main, accent, name ~= "Custom" and Theme(name) or nil) then return false end
   local s = Saved()
   if s then
     s.name = name
@@ -203,7 +233,7 @@ function Kit.Load()
   local s = Saved()
   if s and s.name and s.name ~= "Custom" then s.name = (Theme(s.name) or Theme(Kit.DEFAULT)).name end
   local name, main, accent = Kit.Current()
-  Use(main, accent)
+  Use(main, accent, name ~= "Custom" and Theme(name) or nil)
   Kit.Repaint()
   return name
 end

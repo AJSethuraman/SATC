@@ -137,7 +137,7 @@ check(click("Forge"), "the theme button")
 check(Kit.ThemesShown(), "opens the picker")
 local mainBg
 for _, r in ipairs(_G.CraftwrightFrame.children or {}) do end
-Kit.SetTheme("Deep teal")
+Kit.SetTheme("Jade")
 local want = Kit.T.bg
 local repainted, stale = 0, 0
 for _, fr in ipairs(ALLFRAMES) do
@@ -150,7 +150,7 @@ for _, fr in ipairs(ALLFRAMES) do
 end
 check(repainted > 0, "window fills repainted in the new theme (" .. repainted .. ")")
 CW.UI.SyncOpts()
-check(texts()["Deep teal"], "the button names the theme in use")
+check(texts()["Jade"], "the button names the theme in use")
 Kit.SetTheme("Forge")
 Kit.ShowThemes()
 
