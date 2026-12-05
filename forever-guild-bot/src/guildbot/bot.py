@@ -5,6 +5,7 @@ import asyncio
 import io
 import json
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 import discord
@@ -504,6 +505,14 @@ HELP_OFFICER = ("Officers", [
 ])
 
 
+@dataclass(frozen=True)
+class AddonRelease:
+    build: str
+    zip: bytes
+    interface: str | None
+    changes: list
+
+
 CLAIM_HINT = ("Not claimed yet? `/link` your character to sign up for raids, see your Legacy points, "
               "and get your name on your shout-outs in the achievements channel.")
 
@@ -758,6 +767,50 @@ class GuildBot(discord.Client):
         self._busy: set[int] = set()      # raids the bot itself is changing right now (ignore our own deletions)
         register_commands(self)
 
+    ADDON_FETCH_MINUTES = 10
+
+    async def addon_release(self, addon: "A.Addon"):
+        """The released build of an add-on (zip, build, interface, change notes), or None if it can't be read.
+        Packed once per build and kept, so asking again is cheap until the next patch lands."""
+        cache = self.__dict__.setdefault("_addon_cache", {})
+        try:
+            build = await asyncio.to_thread(A.build_of, addon)
+            if cache.get(addon.key) is None or cache[addon.key].build != build:
+                data, build = await asyncio.to_thread(A.pack, addon)
+                interface = (await asyncio.to_thread(A.toc, addon)).get("Interface")
+                notes = await asyncio.to_thread(A.changes, addon)
+                cache[addon.key] = AddonRelease(build, data, interface, notes)
+        except Exception:
+            log.exception("reading add-on %s", addon.key)
+            return None
+        return cache[addon.key]
+
+    async def _watch_addons(self) -> None:
+        """Fetch main; tell whoever asked for it, once per build, that their add-on has a new build."""
+        try:
+            await asyncio.to_thread(A.fetch)
+        except Exception as exc:
+            log.warning("add-on fetch failed (serving the last fetched build): %s", exc)
+        for a in A.CATALOG:
+            rel = await self.addon_release(a)
+            if rel is None:
+                continue
+            for row in self.db.addon_update_due(a.key, rel.build):
+                try:
+                    since = await asyncio.to_thread(A.changes, a, A.REPO, A.REF, row["at"])
+                except Exception:
+                    since = []
+                since = since or rel.changes[:3]                # a patch committed before they downloaded, merged after
+                text = (f"**{a.title}** has a new build (`{rel.build}`; you have `{row['build']}`)."
+                        + ("\n" + "\n".join(f"- {c}" for c in since[:8]) if since else "")
+                        + f"\nGet it with `/addons addon:{a.title}`. To stop these, add `updates: False`.")
+                try:
+                    user = self.get_user(row["discord_id"]) or await self.fetch_user(row["discord_id"])
+                    await user.send(text[:2000])
+                except (discord.HTTPException, discord.Forbidden):
+                    log.info("couldn't message %s about %s", row["discord_id"], a.key)
+                self.db.mark_addon_told(row["discord_id"], a.key, rel.build)   # once per build, sent or not
+
     async def setup_hook(self) -> None:
         self.add_view(ClaimPanel(self))
         if not self.db.get_meta("bench_promotes"):          # timed offers from before the bench promoted people directly
@@ -786,6 +839,8 @@ class GuildBot(discord.Client):
         self.end_job.start()
         self.bench_job = tasks.loop(minutes=1)(self._tidy_bench)
         self.bench_job.start()
+        self.addon_job = tasks.loop(minutes=self.ADDON_FETCH_MINUTES)(self._watch_addons)
+        self.addon_job.start()
 
     async def post_raid(self, interaction: discord.Interaction, title: str, start: datetime, size: int,
                         caps: dict, repeat: bool = False) -> bool:
@@ -1940,46 +1995,55 @@ def register_commands(bot: GuildBot) -> None:
         await interaction.response.send_message(embed=e, ephemeral=True)
 
     @tree.command(name="addons", description="The guild's own WoW add-ons: see them, or pick one to download it")
-    @app_commands.describe(addon="Pick one to get its download and install steps (leave blank to see them all)")
+    @app_commands.describe(addon="Pick one to get its download, what's new, and install steps (blank: see them all)",
+                           updates="Message me when a new build of it is out (yes / no; blank keeps your choice)")
     @app_commands.choices(addon=[app_commands.Choice(name=a.title, value=a.key) for a in A.CATALOG])
-    async def addons(interaction: discord.Interaction, addon: app_commands.Choice[str] | None = None):
+    async def addons(interaction: discord.Interaction, addon: app_commands.Choice[str] | None = None,
+                     updates: bool | None = None):
         uid = interaction.user.id
         if addon is None:
-            mine, counts = db.addon_builds(uid), db.addon_download_counts()
+            mine, counts, notify = db.addon_builds(uid), db.addon_download_counts(), db.addon_notify(uid)
             e = discord.Embed(title="The guild's own add-ons",
-                              description="Made in the guild, free, and entirely optional. Pick one with "
-                                          "`/addons addon:` to get the file and the install steps.")
+                              description="Made in the guild, free, and entirely optional. They're patched often: "
+                                          "pick one with `/addons addon:` to get the latest, and add `updates: True` "
+                                          "to get a message when there's a new build.")
             for a in A.CATALOG:
-                try:
-                    _, build = A.pack(a)
-                except (OSError, ValueError):
+                rel = await bot.addon_release(a)
+                if rel is None:
                     e.add_field(name=a.title, value="Not available right now.", inline=False)
                     continue
                 have = mine.get(a.key)
-                status = ("You have the latest." if have == build else
+                status = ("You have the latest." if have == rel.build else
                           "**A newer build is out**: get it again to update." if have else "")
+                if have and notify.get(a.key):
+                    status += " You'll get a message when it's updated."
                 n = counts.get(a.key, 0)
+                last = f" Last updated {rel.changes[0]}" if rel.changes else ""
                 e.add_field(name=a.title, value="\n".join(x for x in (
-                    a.blurb, f"Start it with `{a.start}`. Build `{build}`"
-                    + (f", {n} guildie{'s have' if n != 1 else ' has'} it." if n else "."), status) if x), inline=False)
+                    a.blurb, f"Start it with `{a.start}`. Build `{rel.build}`"
+                    + (f", {n} guildie{'s have' if n != 1 else ' has'} it." if n else "."), last.strip(),
+                    status.strip()) if x), inline=False)
             await interaction.response.send_message(embed=e, ephemeral=True)
             return
         a = A.BY_KEY[addon.value]
-        try:
-            data, build = A.pack(a)
-            interface = A.toc(a).get("Interface")
-        except (OSError, ValueError):
-            log.exception("packing add-on %s", a.key)
+        rel = await bot.addon_release(a)
+        if rel is None:
             await interaction.response.send_message(f"{a.title} isn't available right now.", ephemeral=True)
             return
-        name = a.folder.rsplit("/", 1)[-1]
         had = db.addon_builds(uid).get(a.key)
-        head = (f"**{a.title}**, build `{build}`" + (" (the one you already have)" if had == build else "")
-                + f"\n{a.blurb}\n\n**Install**\n" + A.install_steps(a, interface)
-                + "\n\nTo remove it, delete the `" + name + "` folder from AddOns.")
-        await interaction.response.send_message(head, file=discord.File(io.BytesIO(data), filename=f"{name}.zip"),
+        news = "\n".join(f"- {c}" for c in rel.changes[:3])
+        head = (f"**{a.title}**, build `{rel.build}`" + (" (the one you already have)" if had == rel.build else "")
+                + f"\n{a.blurb}"
+                + (f"\n\n**What's new**\n{news}" if news else "")
+                + "\n\n**Install**\n" + A.install_steps(a, rel.interface)
+                + f"\n\nTo remove it, delete the `{a.name}` folder from AddOns.")
+        wants = updates if updates is not None else db.addon_notify(uid).get(a.key, False)
+        head += ("\n\nYou'll get a message when there's a new build (`updates: False` to stop)." if wants else
+                 "\n\nWant a message when it's updated? Run this again with `updates: True`.")
+        await interaction.response.send_message(head[:2000],
+                                                file=discord.File(io.BytesIO(rel.zip), filename=f"{a.name}.zip"),
                                                 ephemeral=True)
-        db.record_addon_download(uid, a.key, build, utcnow())
+        db.record_addon_download(uid, a.key, rel.build, utcnow(), updates)
 
     # ---- raids ----------------------------------------------------------
     @tree.command(name="raid-create", description="Create a raid (step by step, or fill in everything at once)")

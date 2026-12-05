@@ -24,7 +24,7 @@ Slash commands only work in the channels listed in `BOT_CHANNEL_IDS` (the bot an
 | `/who` `/roster` `/professions` `/whohas` | anyone | who is who, who has what (item names link to Wowhead's Forever database) |
 | `/lookup` | officers | any player's guild, its guild master and rank-1 members with their last login (for reporting a scammer to their leaders); answers privately |
 | `/weapons` | anyone | which weapon skills a class can train: Classic's list, marked unconfirmed for Forever, with a ✓ where a guild member of that class wields one (proof it works here) |
-| `/addons` | anyone | the guild's own WoW add-ons (Gauntlet, Dread): what each is, and pick one to get its zip and install steps privately. Zipped from this repository on request, so it is always the copy here; the bot remembers which build each person took and says when a newer one is out |
+| `/addons` | anyone | the guild's own WoW add-ons (Gauntlet, Dread): what each is, and pick one to get its zip and install steps privately. Served from `main` (fetched every 10 minutes), so a patch reaches guildies when its pull request merges, with no restart; each reply shows the latest change notes. `updates: True` gets a DM once per new build; nobody is messaged otherwise |
 | `/recipes` `/whocan` | anyone | what a profession can make and which guildies know each recipe; who can craft a recipe. A recipe nobody knows shows as a gap |
 | `/craftable` | anyone | guided search: pick kind, type, slot and level, see who in the guild can make it (private) |
 | `/gaps` | anyone | profession coverage, and the recipes nobody in the guild has |

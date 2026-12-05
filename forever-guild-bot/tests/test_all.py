@@ -2457,73 +2457,127 @@ def test_lookup_is_for_officers_only(tmp_path):
     assert checks, "the /lookup command must carry the Manage Events check"
 
 
-def _addon_tree(root, folder="Gizmo", lua="print(1)"):
-    d = root / "addons-src" / folder
-    d.mkdir(parents=True, exist_ok=True)
-    (d / f"{folder}.toc").write_text(f"## Interface: 16001\n## Title: {folder}\n{folder}.lua\n", encoding="utf-8")
-    (d / f"{folder}.lua").write_text(lua, encoding="utf-8")
+def _addon_repo(root, lua="print(1)", note="Gizmo: first build"):
+    """A tiny git repository holding one add-on, committed to main. Call again to land a patch."""
+    import subprocess
+    git = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t",
+                                     "-c", "commit.gpgsign=false", *a], check=True, capture_output=True)
+    d = root / "addons-src" / "Gizmo"
+    if not d.exists():
+        d.mkdir(parents=True)
+        git("init", "-q", "-b", "main")
+    (d / "Gizmo.toc").write_text("## Interface: 16001\n## Title: Gizmo\nGizmo.lua\n", encoding="utf-8")
+    (d / "Gizmo.lua").write_text(lua, encoding="utf-8")
     (d / "notes.md").write_text("not for the game", encoding="utf-8")
-    return d
+    git("add", "-A")
+    git("commit", "-q", "-m", note)
 
 
-def test_an_addon_zips_into_the_folder_wow_expects_and_its_build_follows_its_files(tmp_path):
-    """The zip must unpack to AddOns/<Name>/<Name>.toc (a doubled folder is the usual reason an add-on doesn't
-    show). The same files give the same build label; any change gives a new one, so "out of date" is real."""
+
+def _gizmo():
+    from guildbot import addons as A
+    return A.Addon("gizmo", "Gizmo", "addons-src/Gizmo", "A test add-on.", "/gizmo")
+
+
+def test_an_addon_zips_from_main_into_the_folder_wow_expects_and_its_build_follows_its_files(tmp_path):
+    """The zip unpacks to AddOns/<Name>/<Name>.toc (a doubled folder is the usual reason an add-on doesn't show)
+    and holds only what WoW loads. It is read from the released branch, not the folder on disk: an edit nobody
+    has merged is not handed out. Same files, same build; a merged patch, a new build and a change note."""
     import io, zipfile
     from guildbot import addons as A
-    _addon_tree(tmp_path)
-    gizmo = A.Addon("gizmo", "Gizmo", "addons-src/Gizmo", "A test add-on.", "/gizmo")
-    data, build = A.pack(gizmo, tmp_path)
+    _addon_repo(tmp_path)
+    g = _gizmo()
+    data, build = A.pack(g, tmp_path, "main")
     assert sorted(zipfile.ZipFile(io.BytesIO(data)).namelist()) == ["Gizmo/Gizmo.lua", "Gizmo/Gizmo.toc"]
-    assert A.pack(gizmo, tmp_path) == (data, build)                     # same files, same bytes, same build
-    _addon_tree(tmp_path, lua="print(2)")
-    assert A.pack(gizmo, tmp_path)[1] != build
-    assert A.toc(gizmo, tmp_path)["Interface"] == "16001"
-    steps = A.install_steps(gizmo, "16001")
+    assert A.pack(g, tmp_path, "main") == (data, build)
+    (tmp_path / "addons-src" / "Gizmo" / "Gizmo.lua").write_text("print('unmerged')", encoding="utf-8")
+    assert A.pack(g, tmp_path, "main") == (data, build)                 # work in progress is not released
+    _addon_repo(tmp_path, lua="print(2)", note="Gizmo: faster bolts")
+    data2, build2 = A.pack(g, tmp_path, "main")
+    assert build2 != build and b"print(2)" in zipfile.ZipFile(io.BytesIO(data2)).read("Gizmo/Gizmo.lua")
+    notes = A.changes(g, tmp_path, "main")
+    assert [n.split(" ", 1)[1] for n in notes] == ["Faster bolts", "First build"]   # newest first, prefix dropped
+    assert A.toc(g, tmp_path, "main")["Interface"] == "16001"
+    steps = A.install_steps(g, "16001")
     assert "AddOns\\Gizmo\\Gizmo.toc" in steps and "`/gizmo`" in steps and "16001" in steps
 
 
 def test_every_catalog_addon_in_the_repository_packs():
-    """The add-ons /addons offers exist in this repository and each has its .toc, so no guildie gets an error."""
+    """The add-ons /addons offers exist in this repository and each has its .toc, so no guildie gets an error.
+    (Read from the files on disk: CI's checkout has no origin/main to read.)"""
     import io, zipfile
     from guildbot import addons as A
     assert {a.key for a in A.CATALOG} >= {"gauntlet", "dread"}
     assert "service-inviter" not in {a.key for a in A.CATALOG}         # the owner's own business tool stays his
     for a in A.CATALOG:
-        data, _ = A.pack(a)
-        name = a.folder.rsplit("/", 1)[-1]
-        assert f"{name}/{name}.toc" in zipfile.ZipFile(io.BytesIO(data)).namelist()
+        data, _ = A.pack(a, ref=None)
+        assert f"{a.name}/{a.name}.toc" in zipfile.ZipFile(io.BytesIO(data)).namelist()
 
 
-def test_addons_lists_privately_hands_over_the_file_and_says_when_yours_is_out_of_date(tmp_path, monkeypatch):
-    from types import SimpleNamespace
+def _addon_bot(tmp_path, monkeypatch):
     from guildbot import addons as A
-    _addon_tree(tmp_path)
-    gizmo = A.Addon("gizmo", "Gizmo", "addons-src/Gizmo", "A test add-on.", "/gizmo")
-    monkeypatch.setattr(A, "REPO", tmp_path)
-    monkeypatch.setattr(A, "CATALOG", (gizmo,))
-    monkeypatch.setattr(A, "BY_KEY", {"gizmo": gizmo})
-    monkeypatch.setattr(A.pack, "__defaults__", (tmp_path,))
-    monkeypatch.setattr(A.toc, "__defaults__", (tmp_path,))
+    g = _gizmo()
+    monkeypatch.setattr(A, "REPO", tmp_path / "repo")
+    monkeypatch.setattr(A, "REF", "main")
+    monkeypatch.setattr(A, "CATALOG", (g,))
+    monkeypatch.setattr(A, "BY_KEY", {"gizmo": g})
+    monkeypatch.setattr(A, "fetch", lambda root=None: None)               # nothing to fetch from in a test
     db = make_db(tmp_path)
-    cmd = _bot(db).tree.get_command("addons").callback
+    return db, _bot(db)
+
+
+def test_addons_lists_privately_hands_over_the_latest_and_says_when_yours_is_out_of_date(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    _addon_repo(tmp_path / "repo")
+    db, bot = _addon_bot(tmp_path, monkeypatch)
+    cmd = bot.tree.get_command("addons").callback
     ix, sent = _cmd_ix(9)
     asyncio.run(cmd(ix))                                                 # the list, before taking anything
-    e = sent[-1]["embed"]
-    assert sent[-1]["ephemeral"] and e.fields[0].name == "Gizmo" and "`/gizmo`" in e.fields[0].value
-    assert "newer" not in e.fields[0].value and "have it" not in e.fields[0].value
+    f = sent[-1]["embed"].fields[0]
+    assert sent[-1]["ephemeral"] and f.name == "Gizmo" and "`/gizmo`" in f.value and "First build" in f.value
+    assert "newer" not in f.value and "have it" not in f.value
     ix, sent = _cmd_ix(9)
     asyncio.run(cmd(ix, SimpleNamespace(value="gizmo")))                 # take it
     assert sent[-1]["ephemeral"] and sent[-1]["file"].filename == "Gizmo.zip"
-    assert "Load out of date AddOns" in sent[-1]["content"]
+    assert "Load out of date AddOns" in sent[-1]["content"] and "What's new" in sent[-1]["content"]
+    assert "updates: True" in sent[-1]["content"]                        # offered, not switched on
     ix, sent = _cmd_ix(9)
     asyncio.run(cmd(ix))
     assert "You have the latest." in sent[-1]["embed"].fields[0].value
     assert "1 guildie has it" in sent[-1]["embed"].fields[0].value
-    _addon_tree(tmp_path, lua="print(2)")                               # the add-on changes
+    _addon_repo(tmp_path / "repo", lua="print(2)", note="Gizmo: faster bolts")   # a patch merges
     ix, sent = _cmd_ix(9)
     asyncio.run(cmd(ix))
-    assert "A newer build is out" in sent[-1]["embed"].fields[0].value
+    assert "A newer build is out" in sent[-1]["embed"].fields[0].value and "Faster bolts" in sent[-1]["embed"].fields[0].value
     ix, sent = _cmd_ix(10)                                               # someone who never took it is not told
     asyncio.run(cmd(ix))
     assert "newer" not in sent[-1]["embed"].fields[0].value
+
+
+def test_a_new_build_messages_only_those_who_asked_and_only_once(tmp_path, monkeypatch):
+    """Patches are frequent, so a message per patch is opt-in: whoever took it with updates on hears once per
+    new build, with what changed. Nobody else is messaged, and turning it off stops it."""
+    from types import SimpleNamespace
+    from guildbot import addons as A
+    _addon_repo(tmp_path / "repo")
+    db, bot = _addon_bot(tmp_path, monkeypatch)
+    cmd = bot.tree.get_command("addons").callback
+    take = lambda uid, updates=None: asyncio.run(cmd(_cmd_ix(uid)[0], SimpleNamespace(value="gizmo"), updates))
+    take(1, True)                                                        # wants messages
+    take(2)                                                              # doesn't
+    take(3, True)
+    take(3, False)                                                       # changed their mind
+    log = []
+    users = {u: _DmUser(u, log) for u in (1, 2, 3)}
+    monkeypatch.setattr(type(bot), "get_user", lambda self, uid: users.get(uid))
+    asyncio.run(bot._watch_addons())
+    assert log == []                                                     # nothing new yet
+    _addon_repo(tmp_path / "repo", lua="print(2)", note="Gizmo: faster bolts")
+    asyncio.run(bot._watch_addons())
+    assert [u for u, _ in log] == [1] and "Faster bolts" in log[0][1] and "/addons addon:Gizmo" in log[0][1]
+    asyncio.run(bot._watch_addons())
+    assert len(log) == 1                                                 # once per build
+    take(1)                                                              # takes the new build: choice is kept
+    _addon_repo(tmp_path / "repo", lua="print(3)", note="Gizmo: a boss")
+    asyncio.run(bot._watch_addons())
+    assert [u for u, _ in log] == [1, 1] and "A boss" in log[1][1]

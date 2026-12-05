@@ -1,18 +1,21 @@
 """The guild's own WoW add-ons, handed out by /addons.
 
-Each add-on is zipped from its folder in this repository when someone asks for it, so a guildie always gets the
-copy the bot is running beside. The zip is built the same way every time (sorted names, fixed dates), so its hash
-is a fair "build" label: the same files give the same build, and any change gives a new one.
+The copy guildies get is the one on `main` (REF), read straight from git: a patch is released when its pull
+request merges, and the bot picks it up at its next fetch without a restart. The build label is git's own hash
+of the add-on's folder, so the same files give the same build and any change gives a new one. With ref=None
+the files are read from the folder on disk instead (tests, and a fallback if git is unavailable).
 """
 from __future__ import annotations
 
-import hashlib
 import io
+import subprocess
+import tarfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]  # src/guildbot/addons.py -> the SATC repository root
+REF = "origin/main"                          # what counts as released
 SHIPPED = {".lua", ".toc", ".xml", ".tga", ".blp", ".ogg", ".mp3", ".ttf"}  # what WoW loads; tests and notes stay
 
 
@@ -23,6 +26,10 @@ class Addon:
     folder: str  # relative to the repository root; its last part is the folder name WoW needs
     blurb: str
     start: str  # what to type in game
+
+    @property
+    def name(self) -> str:
+        return Path(self.folder).name
 
 
 CATALOG = (
@@ -37,38 +44,88 @@ CATALOG = (
 BY_KEY = {a.key: a for a in CATALOG}
 
 
-def toc(addon: Addon, root: Path = REPO) -> dict[str, str]:
+def _where(root, ref):
+    """Defaults read at call time (so tests can point REPO and REF elsewhere): "released" means REF."""
+    return (REPO if root is None else root), (REF if ref == "released" else ref)
+
+
+def _git(root: Path | None, *args: str) -> bytes:
+    root = REPO if root is None else root
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=True, timeout=120).stdout
+
+
+def fetch(root: Path | None = None) -> None:
+    """Bring REF up to date from GitHub. Moves only the remote branch, never the bot's own files."""
+    root, ref = _where(root, "released")
+    remote, branch = ref.split("/", 1)
+    _git(root, "fetch", "-q", remote, branch)
+
+
+def files(addon: Addon, root: Path | None = None, ref: str | None = "released") -> dict[str, bytes]:
+    """{path inside the add-on folder: bytes}, only the kinds of file WoW loads."""
+    root, ref = _where(root, ref)
+    if ref is None:
+        src = root / addon.folder
+        found = {p.relative_to(src).as_posix(): p.read_bytes() for p in src.rglob("*") if p.is_file()}
+    else:
+        tar = tarfile.open(fileobj=io.BytesIO(_git(root, "archive", "--format=tar", f"{ref}:{addon.folder}")))
+        found = {m.name: tar.extractfile(m).read() for m in tar.getmembers() if m.isfile()}
+    found = {k: v for k, v in found.items() if Path(k).suffix.lower() in SHIPPED}
+    if f"{addon.name}.toc" not in found:
+        raise FileNotFoundError(f"{addon.title}: no {addon.name}.toc at {ref or 'the folder on disk'}")
+    return found
+
+
+def build_of(addon: Addon, root: Path | None = None, ref: str | None = "released") -> str:
+    """Git's hash of the add-on folder at ref (on disk: a hash of its shipped files)."""
+    root, ref = _where(root, ref)
+    if ref is None:
+        import hashlib
+        h = hashlib.sha256()
+        for k, v in sorted(files(addon, root, None).items()):
+            h.update(k.encode() + b"\0" + v + b"\0")
+        return h.hexdigest()[:7]
+    return _git(root, "rev-parse", "--short=7", f"{ref}:{addon.folder}").decode().strip()
+
+
+def pack(addon: Addon, root: Path | None = None, ref: str | None = "released") -> tuple[bytes, str]:
+    """(zip bytes, build). The zip holds one top folder named as WoW expects, e.g. Gauntlet/Gauntlet.toc."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for path, data in sorted(files(addon, root, ref).items()):
+            info = zipfile.ZipInfo(f"{addon.name}/{path}", date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(info, data)
+    return buf.getvalue(), build_of(addon, root, ref)
+
+
+def changes(addon: Addon, root: Path | None = None, ref: str = "released", since: str | None = None, limit: int = 5) -> list[str]:
+    """The latest change notes for the add-on: 'YYYY-MM-DD what changed', newest first (after `since` if given)."""
+    root, ref = _where(root, ref)
+    args = ["log", f"-{limit}", "--format=%cs %s"] + ([f"--since={since}"] if since else []) + [ref, "--", addon.folder]
+    lines = _git(root, *args).decode("utf-8", "replace").splitlines()
+    out = []
+    for line in lines:
+        date, _, subject = line.partition(" ")
+        for prefix in (f"{addon.title}: ", f"{addon.name}: "):    # "Gauntlet: fix x" reads as "fix x" under Gauntlet
+            subject = subject.removeprefix(prefix)
+        out.append(f"{date} {subject[:1].upper()}{subject[1:]}")
+    return out
+
+
+def toc(addon: Addon, root: Path | None = None, ref: str | None = "released") -> dict[str, str]:
     """The `## Key: value` lines of the add-on's .toc file (Interface, Title, Version...)."""
-    path = root / addon.folder / (Path(addon.folder).name + ".toc")
+    text = files(addon, root, ref)[f"{addon.name}.toc"].decode("utf-8", "replace")
     out = {}
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in text.splitlines():
         if line.startswith("##") and ":" in line:
             k, v = line[2:].split(":", 1)
             out[k.strip()] = v.strip()
     return out
 
 
-def pack(addon: Addon, root: Path = REPO) -> tuple[bytes, str]:
-    """(zip bytes, build label). The zip holds one top folder named as WoW expects, e.g. Gauntlet/Gauntlet.toc."""
-    src = root / addon.folder
-    name = src.name
-    files = sorted(p for p in src.rglob("*") if p.is_file() and p.suffix.lower() in SHIPPED)
-    if not any(p.suffix.lower() == ".toc" for p in files):
-        raise FileNotFoundError(f"{addon.title}: no .toc file in {src}")
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for p in files:
-            info = zipfile.ZipInfo(f"{name}/{p.relative_to(src).as_posix()}", date_time=(2026, 1, 1, 0, 0, 0))
-            info.compress_type = zipfile.ZIP_DEFLATED
-            z.writestr(info, p.read_bytes())
-    digest = hashlib.sha256()
-    for p in files:
-        digest.update(p.relative_to(src).as_posix().encode() + b"\0" + p.read_bytes() + b"\0")
-    return buf.getvalue(), digest.hexdigest()[:7]
-
-
 def install_steps(addon: Addon, interface: str | None) -> str:
-    folder = Path(addon.folder).name
+    folder = addon.name
     steps = [
         "1. Quit WoW completely (new add-ons are only picked up when the game starts).",
         f"2. Unzip **{folder}.zip** into `World of Warcraft\\_forever_\\Interface\\AddOns\\`. "
@@ -77,6 +134,7 @@ def install_steps(addon: Addon, interface: str | None) -> str:
         f"3. Start WoW. At character select click **AddOns** and tick **{addon.title}**. If it says *out of date*, "
         "tick **Load out of date AddOns**.",
         f"4. In game type `{addon.start}`.",
+        "**Updating:** quit WoW, delete the old folder, unzip the new one. Your saved progress is kept (it lives in WTF, not AddOns).",
     ]
     if interface:
         steps.append(f"-# Built for game version {interface}.")
