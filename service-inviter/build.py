@@ -25,6 +25,7 @@ def build() -> bytes:
         for name in FILES:
             info = zipfile.ZipInfo(f"ServiceInviter/{name}", date_time=(2026, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3   # "made on Unix": zipfile writes 0 on Windows, so the bytes changed per machine
             text = (ADDON / name).read_bytes().replace(b"\r\n", b"\n")
             z.writestr(info, text)
     b64 = base64.b64encode(buf.getvalue()).decode()

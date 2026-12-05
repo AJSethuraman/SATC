@@ -1,4 +1,5 @@
 """Load ServiceInviter.lua into a real Lua 5.1 against stubbed game functions."""
+import locale
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,11 @@ HERE = Path(__file__).parent
 ADDON = HERE.parent / "ServiceInviter" / "ServiceInviter.lua"
 CORE = HERE.parent / "ServiceInviter" / "Services.lua"
 CHANAUTO = True   # see Game.__init__
+
+# Python on Windows sets the C library's character rules to the Windows code page at startup, and
+# Lua's string.lower/upper then rewrite the bytes of names like "Thrálla". The game does not do
+# that, so the tests run with the plain "C" rules on every machine.
+locale.setlocale(locale.LC_CTYPE, "C")
 
 # A party of two others: the lock and a customer, both targetable and in range.
 GROUP = """
@@ -24,11 +30,11 @@ GROUP = { Lock = true, Bob = true }
 class Game:
     def __init__(self, before=""):
         self.lua = lua51.LuaRuntime(unpack_returned_tuples=True)
-        self.lua.execute((HERE / "stubs.lua").read_text())
+        self.lua.execute((HERE / "stubs.lua").read_text(encoding="utf-8"))
         if before:
             self.lua.execute(before)
-        self.lua.execute(CORE.read_text())
-        self.lua.execute(ADDON.read_text())
+        self.lua.execute(CORE.read_text(encoding="utf-8"))
+        self.lua.execute(ADDON.read_text(encoding="utf-8"))
         # the tests written before 3.9.26 start their customers from a buyer's line in Trade, which
         # invited by itself until then; that is now a switch, off unless you turn it on
         # (tests/test_whisper_only.py covers the default)
