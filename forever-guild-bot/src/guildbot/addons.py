@@ -1,7 +1,8 @@
 """The guild's own WoW add-ons, handed out by /addons.
 
-The copy guildies get is the one on `main` (REF), read straight from git: a patch is released when its pull
-request merges, and the bot picks it up at its next fetch without a restart. The build label is git's own hash
+The copy guildies get is the one on the `addons-release` branch (REF), read straight from git: a patch is
+released when it is pushed there (see fps-addon/CLAUDE.md), and the bot picks it up at its next fetch without a
+restart. `main` catches up from that branch by pull request. The build label is git's own hash
 of the add-on's folder, so the same files give the same build and any change gives a new one. With ref=None
 the files are read from the folder on disk instead (tests, and a fallback if git is unavailable).
 """
@@ -15,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]  # src/guildbot/addons.py -> the SATC repository root
-REF = "origin/main"                          # what counts as released
+REF = "origin/addons-release"               # what counts as released: pushed there when the owner says ship it
 SHIPPED = {".lua", ".toc", ".xml", ".tga", ".blp", ".ogg", ".mp3", ".ttf"}  # what WoW loads; tests and notes stay
 
 

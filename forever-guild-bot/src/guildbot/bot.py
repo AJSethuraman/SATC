@@ -768,6 +768,7 @@ class GuildBot(discord.Client):
         register_commands(self)
 
     ADDON_FETCH_MINUTES = 10
+    ADDON_DM_GAP = timedelta(hours=20)     # at most one "new build" message per add-on per person a day
 
     async def addon_release(self, addon: "A.Addon"):
         """The released build of an add-on (zip, build, interface, change notes), or None if it can't be read.
@@ -795,7 +796,9 @@ class GuildBot(discord.Client):
             rel = await self.addon_release(a)
             if rel is None:
                 continue
-            for row in self.db.addon_update_due(a.key, rel.build):
+            now = utcnow()
+            quiet = (datetime.fromisoformat(now) - self.ADDON_DM_GAP).isoformat(timespec="seconds")
+            for row in self.db.addon_update_due(a.key, rel.build, quiet):
                 try:
                     since = await asyncio.to_thread(A.changes, a, A.REPO, A.REF, row["at"])
                 except Exception:
@@ -809,7 +812,7 @@ class GuildBot(discord.Client):
                     await user.send(text[:2000])
                 except (discord.HTTPException, discord.Forbidden):
                     log.info("couldn't message %s about %s", row["discord_id"], a.key)
-                self.db.mark_addon_told(row["discord_id"], a.key, rel.build)   # once per build, sent or not
+                self.db.mark_addon_told(row["discord_id"], a.key, rel.build, now)   # once per build, sent or not
 
     async def setup_hook(self) -> None:
         self.add_view(ClaimPanel(self))

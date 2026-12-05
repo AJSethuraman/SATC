@@ -203,6 +203,7 @@ CREATE TABLE IF NOT EXISTS addon_downloads (
     discord_id INTEGER NOT NULL, addon TEXT NOT NULL, build TEXT NOT NULL, at TEXT NOT NULL,
     notify INTEGER NOT NULL DEFAULT 0,          -- 1 = they asked for a DM when a new build is out
     told_build TEXT,                            -- the build we last DMed them about (once per build)
+    told_at TEXT,                               -- when: at most one such message a day, however often it's patched
     PRIMARY KEY (discord_id, addon)
 );
 """
@@ -254,7 +255,7 @@ class Database:
                 self.conn.execute(f"ALTER TABLE equipment ADD COLUMN {col} TEXT")
                 self.conn.commit()
         acols = {r["name"] for r in self.conn.execute("PRAGMA table_info(addon_downloads)")}
-        for col, ddl in (("notify", "INTEGER NOT NULL DEFAULT 0"), ("told_build", "TEXT")):
+        for col, ddl in (("notify", "INTEGER NOT NULL DEFAULT 0"), ("told_build", "TEXT"), ("told_at", "TEXT")):
             if col not in acols:                        # downloads recorded before update DMs existed
                 self.conn.execute(f"ALTER TABLE addon_downloads ADD COLUMN {col} {ddl}")
                 self.conn.commit()
@@ -625,17 +626,19 @@ class Database:
                    notify=COALESCE(?, notify)""",
                 (discord_id, addon, build, at, int(bool(notify)), None if notify is None else int(notify)))
 
-    def addon_update_due(self, addon: str, build: str):
-        """People who asked to hear about new builds, hold an older one, and haven't been told about this one."""
+    def addon_update_due(self, addon: str, build: str, quiet_before: str):
+        """People who asked to hear about new builds, hold an older one, haven't been told about this one, and
+        weren't told about any build after `quiet_before` (so a day of patches is one message)."""
         return self.conn.execute(
             """SELECT discord_id, build, at FROM addon_downloads
-               WHERE addon=? AND notify=1 AND build<>? AND COALESCE(told_build,'')<>?""",
-            (addon, build, build)).fetchall()
+               WHERE addon=? AND notify=1 AND build<>? AND COALESCE(told_build,'')<>?
+                 AND COALESCE(told_at,'')<?""",
+            (addon, build, build, quiet_before)).fetchall()
 
-    def mark_addon_told(self, discord_id: int, addon: str, build: str) -> None:
+    def mark_addon_told(self, discord_id: int, addon: str, build: str, at: str) -> None:
         with self.conn:
-            self.conn.execute("UPDATE addon_downloads SET told_build=? WHERE discord_id=? AND addon=?",
-                              (build, discord_id, addon))
+            self.conn.execute("UPDATE addon_downloads SET told_build=?, told_at=? WHERE discord_id=? AND addon=?",
+                              (build, at, discord_id, addon))
 
     def addon_notify(self, discord_id: int) -> dict[str, bool]:
         return {r["addon"]: bool(r["notify"]) for r in self.conn.execute(

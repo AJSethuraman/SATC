@@ -2555,8 +2555,8 @@ def test_addons_lists_privately_hands_over_the_latest_and_says_when_yours_is_out
 
 
 def test_a_new_build_messages_only_those_who_asked_and_only_once(tmp_path, monkeypatch):
-    """Patches are frequent, so a message per patch is opt-in: whoever took it with updates on hears once per
-    new build, with what changed. Nobody else is messaged, and turning it off stops it."""
+    """Patches are frequent, so messages are opt-in and rationed: whoever took it with updates on hears once per
+    new build and at most once a day, with what changed. Nobody else is messaged, and turning it off stops it."""
     from types import SimpleNamespace
     from guildbot import addons as A
     _addon_repo(tmp_path / "repo")
@@ -2577,7 +2577,17 @@ def test_a_new_build_messages_only_those_who_asked_and_only_once(tmp_path, monke
     assert [u for u, _ in log] == [1] and "Faster bolts" in log[0][1] and "/addons addon:Gizmo" in log[0][1]
     asyncio.run(bot._watch_addons())
     assert len(log) == 1                                                 # once per build
-    take(1)                                                              # takes the new build: choice is kept
-    _addon_repo(tmp_path / "repo", lua="print(3)", note="Gizmo: a boss")
+    import guildbot.bot as botmod
+    _addon_repo(tmp_path / "repo", lua="print(3)", note="Gizmo: a boss")   # patched again two hours later
+    monkeypatch.setattr(botmod, "utcnow", lambda: (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat(timespec="seconds"))
     asyncio.run(bot._watch_addons())
-    assert [u for u, _ in log] == [1, 1] and "A boss" in log[1][1]
+    assert len(log) == 1                                                 # a day of patches is one message
+    later = (datetime.now(timezone.utc) + timedelta(hours=21)).isoformat(timespec="seconds")
+    monkeypatch.setattr(botmod, "utcnow", lambda: later)
+    asyncio.run(bot._watch_addons())
+    assert [u for u, _ in log] == [1, 1] and "A boss" in log[1][1]       # the next day: the build they missed
+    take(1)                                                              # takes it: choice is kept
+    _addon_repo(tmp_path / "repo", lua="print(4)", note="Gizmo: more loot")
+    monkeypatch.setattr(botmod, "utcnow", lambda: (datetime.now(timezone.utc) + timedelta(hours=43)).isoformat(timespec="seconds"))
+    asyncio.run(bot._watch_addons())
+    assert [u for u, _ in log] == [1, 1, 1] and "More loot" in log[2][1]
