@@ -1,0 +1,710 @@
+-- Marketwright's look, shared with Craftwright: one theme (two colours, the rest worked out from them), the colour
+-- table every window paints from, and the pieces windows are built of. A theme change repaints everything at once:
+-- every colour set through Kit.Paint (textures) or Kit.Ink (text) is remembered, with the colour table it came from,
+-- and those tables change in place.
+--
+--   Marketwright.Kit.T                  the colours (bg, head, panel, panel2, line, ink, text, dim, faint, accent, ...)
+--   Marketwright.Kit.Paint(tex, c, a)   colour a texture (remembered); Kit.Ink(fontString, c, a) for text
+--   Marketwright.Kit.Tex / Fill / Border / SetBorder / Text / Fit / FitShrink / Width / Button / Link / Glyph / Check
+--   Marketwright.Kit.Accent(frame)      the 3px accent bar down a header's left edge
+--   Marketwright.Kit.Section(parent, label, w)   a muted caps label with a hairline after it
+--   Marketwright.Kit.SetTheme(name [, main, accent])   "Forge" ... or "Custom" with two hex colours; saved
+--   Marketwright.Kit.OnTheme(fn)        fn() after each theme change
+--   Marketwright.Kit.ShowThemes(owner)  the theme picker, beside owner
+--   Marketwright.Kit.MinimapButton(o)   a round button on the minimap's edge
+local MW = Marketwright
+local Kit = {}
+MW.Kit = Kit
+
+---------------------------------------------------------------------------------------------------------------------
+-- Colours
+
+local function Hex(h)
+  h = tostring(h or ""):gsub("^%s*#?", ""):gsub("%s*$", "")
+  if not h:match("^%x%x%x%x%x%x$") then return nil end
+  return tonumber(h:sub(1, 2), 16) / 255, tonumber(h:sub(3, 4), 16) / 255, tonumber(h:sub(5, 6), 16) / 255
+end
+Kit.Hex = Hex
+
+local function ToHex(r, g, b)
+  local function c(v) return math.floor(math.max(0, math.min(1, v)) * 255 + 0.5) end
+  return ("#%02X%02X%02X"):format(c(r), c(g), c(b))
+end
+Kit.ToHex = ToHex
+
+local function ToHSL(r, g, b)
+  local mx, mn = math.max(r, g, b), math.min(r, g, b)
+  local l = (mx + mn) / 2
+  if mx == mn then return 0, 0, l end
+  local d = mx - mn
+  local s = l > 0.5 and d / (2 - mx - mn) or d / (mx + mn)
+  local h
+  if mx == r then h = (g - b) / d + (g < b and 6 or 0)
+  elseif mx == g then h = (b - r) / d + 2
+  else h = (r - g) / d + 4 end
+  return h / 6, s, l
+end
+
+local function FromHSL(h, s, l)
+  if s == 0 then return l, l, l end
+  local function hue(p, q, t)
+    if t < 0 then t = t + 1 end
+    if t > 1 then t = t - 1 end
+    if t < 1 / 6 then return p + (q - p) * 6 * t end
+    if t < 1 / 2 then return q end
+    if t < 2 / 3 then return p + (q - p) * (2 / 3 - t) * 6 end
+    return p
+  end
+  local q = l < 0.5 and l * (1 + s) or l + s - l * s
+  local p = 2 * l - q
+  return hue(p, q, h + 1 / 3), hue(p, q, h), hue(p, q, h - 1 / 3)
+end
+
+-- Ten themes, each two colours: MAIN (only its hue is used, for the dark surfaces) and ACCENT.
+Kit.THEMES = {
+  { name = "Forge", main = "#3B4263", accent = "#FF8C26" },
+  { name = "Navy and amber", main = "#1E3A6E", accent = "#F5B83D" },
+  { name = "Plum and coral", main = "#4A2B5E", accent = "#FF7A6B" },
+  { name = "Deep teal", main = "#1D4E52", accent = "#4FD1B5" },
+  { name = "Moss and gold", main = "#2F4A2B", accent = "#D9B44A" },
+  { name = "Oxblood and sand", main = "#5A2229", accent = "#E7C9A0" },
+  { name = "Slate and ice", main = "#35424F", accent = "#7CC4F0" },
+  { name = "Ink and violet", main = "#2B2B5A", accent = "#9D8CFF" },
+  { name = "Cocoa and copper", main = "#4A3326", accent = "#E08A4E" },
+  { name = "Graphite and lime", main = "#3A3D3A", accent = "#A6D65A" },
+}
+Kit.DEFAULT = "Forge"
+-- names a theme went by before, and the one it is now (so an old save still finds one)
+Kit.RENAMED = { Default = "Forge", Orange = "Forge" }
+-- quick picks for a custom theme
+Kit.CHIPS_MAIN = { "#3B4263", "#1E3A6E", "#4A2B5E", "#1D4E52", "#2F4A2B", "#5A2229" }
+Kit.CHIPS_ACCENT = { "#FF8C26", "#F5B83D", "#FF7A6B", "#4FD1B5", "#9D8CFF", "#7CC4F0" }
+local MIN_ACCENT_L = 0.45   -- an accent darker than this is lifted, so text and fills in it stay readable
+
+local function Theme(name)
+  name = Kit.RENAMED[name] or name
+  for _, t in ipairs(Kit.THEMES) do if t.name == name then return t end end
+  return nil
+end
+Kit.Theme = Theme
+
+-- The surfaces from MAIN's hue at fixed saturation and lightness, and the accent (lifted when too dark).
+function Kit.Derive(main, accent)
+  local mr, mg, mb = Hex(main)
+  local ar, ag, ab = Hex(accent)
+  if not (mr and ar) then return nil end
+  local h = ToHSL(mr, mg, mb)
+  local out = {}
+  out.win = { FromHSL(h, 0.20, 0.075) }
+  out.rail = { FromHSL(h, 0.20, 0.105) }
+  out.card = { FromHSL(h, 0.20, 0.14) }
+  out.raised = { FromHSL(h, 0.20, 0.19) }
+  out.ink = { FromHSL(h, 0.35, 0.07) }
+  local ah, as, al = ToHSL(ar, ag, ab)
+  if al < MIN_ACCENT_L then ar, ag, ab = FromHSL(ah, as, MIN_ACCENT_L) end
+  out.accent = { ar, ag, ab }
+  return out
+end
+
+local function C(h, a) local r, g, b = Hex(h) return { r, g, b, a } end
+-- The colour table. The surfaces and the accent change with the theme (in place); text and status colours don't.
+local T = {
+  bg = { 0, 0, 0, 1 }, head = { 0, 0, 0, 1 }, panel = { 0, 0, 0, 1 }, panel2 = { 0, 0, 0, 1 }, ink = { 0, 0, 0, 1 },
+  accent = { 1, 0.55, 0.15 }, accentD = { 0.82, 0.41, 0.08 },
+  line = { 1, 1, 1, 0.10 },          -- hairlines: white at low opacity
+  text = C("#EEEEF3"), dim = C("#B0B3C0"), faint = C("#9195A4"),
+  good = C("#6BDB7E"), bad = C("#FF6B61"), blue = C("#84BBFF"), warn = C("#FFCC4D"),
+  goodD = { 0.17, 0.55, 0.28 }, warnD = { 0.78, 0.52, 0.06 },
+  white = { 1, 1, 1 },
+  diff = { optimal = { 1.00, 0.50, 0.25 }, medium = { 1.00, 0.90, 0.20 }, easy = { 0.35, 0.80, 0.35 },
+           trivial = { 0.55, 0.55, 0.55 } },
+}
+Kit.T = T
+
+local function Set(dst, src) dst[1], dst[2], dst[3] = src[1], src[2], src[3] end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Painting, remembered
+
+local painted = setmetatable({}, { __mode = "k" })
+local themeFns = {}
+
+function Kit.Paint(t, c, a)
+  t:SetColorTexture(c[1], c[2], c[3], a or c[4] or 1)
+  painted[t] = { c, a, 1 }
+end
+
+function Kit.Ink(fs, c, a)
+  fs:SetTextColor(c[1], c[2], c[3], a or 1)
+  painted[fs] = { c, a, 2 }
+end
+
+function Kit.Repaint()
+  for o, p in pairs(painted) do
+    local c, a = p[1], p[2]
+    if p[3] == 1 then o:SetColorTexture(c[1], c[2], c[3], a or c[4] or 1)
+    else o:SetTextColor(c[1], c[2], c[3], a or 1) end
+  end
+  for _, fn in ipairs(themeFns) do
+    local ok, err = pcall(fn)
+    if not ok and MW.I and MW.I.Log then MW.I.Log("theme repaint error: %s", tostring(err)) end
+  end
+end
+
+function Kit.OnTheme(fn) themeFns[#themeFns + 1] = fn end
+
+-- Puts a theme's colours into T, in place: everything painted from T takes them at the next repaint.
+local function Use(main, accent)
+  local d = Kit.Derive(main, accent)
+  if not d then return false end
+  Set(T.bg, d.win) Set(T.head, d.rail) Set(T.panel, d.card) Set(T.panel2, d.raised) Set(T.ink, d.ink)
+  Set(T.accent, d.accent)
+  T.accentD[1], T.accentD[2], T.accentD[3] = d.accent[1] * 0.82, d.accent[2] * 0.82, d.accent[3] * 0.82
+  return true
+end
+Use(Theme(Kit.DEFAULT).main, Theme(Kit.DEFAULT).accent)
+
+local function Saved()
+  local db = MW.I and MW.I.DB and MW.I.DB()
+  if not db then return nil end
+  db.theme = db.theme or {}
+  return db.theme
+end
+
+-- The theme in use: its name, and its two colours.
+function Kit.Current()
+  local s = Saved() or {}
+  if s.name == "Custom" and Hex(s.main) and Hex(s.accent) then return "Custom", s.main, s.accent end
+  local t = Theme(s.name) or Theme(Kit.DEFAULT)
+  return t.name, t.main, t.accent
+end
+
+-- Uses and saves a theme: a name from the list, or "Custom" with two hex colours. A bad colour changes nothing.
+function Kit.SetTheme(name, main, accent)
+  if name == "Custom" then
+    if not (Hex(main) and Hex(accent)) then return false end
+  else
+    local t = Theme(name)
+    if not t then return false end
+    name, main, accent = t.name, t.main, t.accent
+  end
+  if not Use(main, accent) then return false end
+  local s = Saved()
+  if s then
+    s.name = name
+    if name == "Custom" then s.main, s.accent = ToHex(Hex(main)), ToHex(Hex(accent)) end
+  end
+  Kit.Repaint()
+  return true
+end
+
+-- At login: the saved theme (a renamed one by its new name), or Forge.
+function Kit.Load()
+  local s = Saved()
+  if s and s.name and s.name ~= "Custom" then s.name = (Theme(s.name) or Theme(Kit.DEFAULT)).name end
+  local name, main, accent = Kit.Current()
+  Use(main, accent)
+  Kit.Repaint()
+  return name
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Building blocks (the same ones Craftwright's windows always used, now shared)
+
+local function Font(name) return _G[name] or _G.GameFontHighlightSmall end
+Kit.Font = Font
+
+function Kit.Tex(parent, layer, c, a)
+  local t = parent:CreateTexture(nil, layer or "BACKGROUND")
+  Kit.Paint(t, c, a)
+  return t
+end
+
+function Kit.Fill(parent, layer, c, a)
+  local t = Kit.Tex(parent, layer, c, a)
+  t:SetAllPoints()
+  return t
+end
+
+function Kit.Border(frame, c, a)
+  c = c or T.line
+  local e = {}
+  local top, bottom, left, right = Kit.Tex(frame, "BORDER", c, a), Kit.Tex(frame, "BORDER", c, a),
+    Kit.Tex(frame, "BORDER", c, a), Kit.Tex(frame, "BORDER", c, a)
+  top:SetPoint("TOPLEFT") top:SetPoint("TOPRIGHT") top:SetHeight(1)
+  bottom:SetPoint("BOTTOMLEFT") bottom:SetPoint("BOTTOMRIGHT") bottom:SetHeight(1)
+  left:SetPoint("TOPLEFT") left:SetPoint("BOTTOMLEFT") left:SetWidth(1)
+  right:SetPoint("TOPRIGHT") right:SetPoint("BOTTOMRIGHT") right:SetWidth(1)
+  e[1], e[2], e[3], e[4] = top, bottom, left, right
+  frame.edges = e
+end
+
+function Kit.SetBorder(frame, c, a)
+  for _, t in ipairs(frame.edges or {}) do Kit.Paint(t, c, a) end
+end
+
+-- A line of text in a box of width w: never wraps, cut with "..." only when shortening the words wasn't enough.
+function Kit.Text(parent, font, w, justify, c)
+  local fs = parent:CreateFontString(nil, "OVERLAY")
+  fs:SetFontObject(Font(font))
+  fs:SetWordWrap(false)
+  if fs.SetNonSpaceWrap then fs:SetNonSpaceWrap(false) end
+  fs:SetJustifyH(justify or "LEFT")
+  fs:SetJustifyV("MIDDLE")
+  fs.boxW = w
+  if w then fs:SetWidth(w) end
+  fs.color = c or T.text
+  Kit.Ink(fs, fs.color)
+  return fs
+end
+
+local measure
+function Kit.Width(fs, text)
+  if not measure then
+    measure = UIParent:CreateFontString(nil, "OVERLAY")
+    measure:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", -4000, -4000)
+    measure:SetAlpha(0)
+    measure:SetWordWrap(false)
+  end
+  local font, size, flags = fs:GetFont()
+  if font then measure:SetFont(font, size, flags or "") else measure:SetFontObject(fs:GetFontObject()) end
+  measure:SetText(text)
+  if measure.GetUnboundedStringWidth then return measure:GetUnboundedStringWidth() end
+  return measure:GetStringWidth()
+end
+
+local function Chars(s)
+  local t = {}
+  for ch in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do t[#t + 1] = ch end
+  return t
+end
+
+-- Sets text cut to the box; returns what was shown.
+function Kit.Fit(fs, text, w)
+  text = tostring(text or "")
+  w = w or fs.boxW
+  if not w or Kit.Width(fs, text) <= w then fs:SetText(text) return text end
+  local cs = Chars(text)
+  local lo, hi = 0, #cs
+  while lo < hi do
+    local mid = math.floor((lo + hi + 1) / 2)
+    if Kit.Width(fs, table.concat(cs, "", 1, mid) .. "...") <= w then lo = mid else hi = mid - 1 end
+  end
+  local out = table.concat(cs, "", 1, lo):gsub("[%s%p]+$", "") .. "..."
+  fs:SetText(out)
+  return out
+end
+
+-- Tries each font, largest first, and cuts with the smallest if none fits.
+function Kit.FitShrink(fs, text, fonts, w)
+  w = w or fs.boxW
+  local have = {}
+  for _, name in ipairs(fonts) do if _G[name] then have[#have + 1] = name end end
+  fonts = #have > 0 and have or { "GameFontHighlightSmall" }
+  for i, name in ipairs(fonts) do
+    fs:SetFontObject(Font(name))
+    Kit.Ink(fs, fs.color or T.text)
+    if i == #fonts or Kit.Width(fs, tostring(text or "")) <= w then return Kit.Fit(fs, text, w) end
+  end
+end
+
+-- The 3px accent bar down a header's left edge.
+function Kit.Accent(frame)
+  local t = Kit.Tex(frame, "ARTWORK", T.accent)
+  t:SetPoint("TOPLEFT") t:SetPoint("BOTTOMLEFT")
+  t:SetWidth(3)
+  frame.accentBar = t
+  return t
+end
+
+-- A small flat button: a raised fill with dim text; on (selected), the accent with dark ink text.
+function Kit.Button(parent, w, h, label)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(w, h)
+  b.bg = Kit.Fill(b, "BACKGROUND", T.panel2)
+  b.hi = Kit.Fill(b, "HIGHLIGHT", T.white, 0.07)
+  Kit.Border(b, T.line)
+  b.text = Kit.Text(b, "GameFontHighlightSmall", w - 6, "CENTER", T.dim)
+  b.text:SetPoint("CENTER", 0, 0)
+  Kit.Fit(b.text, label)
+  function b:SetLabel(s) Kit.Fit(self.text, s) end
+  function b:SetOn(on)
+    self.on = on and true or false
+    Kit.Paint(self.bg, on and T.accent or T.panel2)
+    Kit.SetBorder(self, on and T.accent or T.line)
+    self.text.color = on and T.ink or T.dim
+    Kit.Ink(self.text, self.text.color)
+  end
+  function b:SetLive(live)
+    self:EnableMouse(live)
+    self:SetAlpha(live and 1 or 0.45)
+  end
+  return b
+end
+
+-- A text-only link: faint, accent on hover.
+function Kit.Link(parent, w, label, justify)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(w, 14)
+  b.text = Kit.Text(b, "GameFontHighlightSmall", w, justify or "RIGHT", T.faint)
+  b.text:SetAllPoints()
+  Kit.Fit(b.text, label)
+  b:SetScript("OnEnter", function(self) Kit.Ink(self.text, T.accent) end)
+  b:SetScript("OnLeave", function(self) Kit.Ink(self.text, self.text.color) end)
+  return b
+end
+
+-- Header glyph buttons (close, menu, fold), drawn from lines so they need no art, on a raised square.
+function Kit.Glyph(parent, kind)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(22, 22)
+  b.bg = Kit.Fill(b, "BACKGROUND", T.panel2)
+  b.hi = Kit.Fill(b, "HIGHLIGHT", T.white, 0.08)
+  local function line(w, x, y, rot)
+    local t = Kit.Tex(b, "ARTWORK", T.dim)
+    t:SetSize(w, 2)
+    t:SetPoint("CENTER", x or 0, y or 0)
+    if rot and t.SetRotation then t:SetRotation(rot) end
+    return t
+  end
+  b.lines = {}
+  if kind == "close" then
+    b.lines = { line(11, 0, 0, math.rad(45)), line(11, 0, 0, math.rad(-45)) }
+  elseif kind == "menu" then
+    b.lines = { line(10, 0, 3), line(10, 0, 0), line(10, 0, -3) }
+  elseif kind == "fold" then
+    b.lines = { line(10, 0, 0), line(10, 0, 0, math.rad(90)) }
+    function b:SetFolded(folded) self.lines[2]:SetShown(folded) end
+  end
+  b:SetScript("OnEnter", function(self)
+    for _, t in ipairs(self.lines) do Kit.Paint(t, T.accent) end
+    if self.tip then
+      GameTooltip:SetOwner(self, "ANCHOR_TOP")
+      GameTooltip:SetText(self.tip, 1, 1, 1)
+      if self.tipLine then GameTooltip:AddLine(self.tipLine, T.dim[1], T.dim[2], T.dim[3], true) end
+      GameTooltip:Show()
+    end
+  end)
+  b:SetScript("OnLeave", function(self)
+    for _, t in ipairs(self.lines) do Kit.Paint(t, T.dim) end
+    GameTooltip:Hide()
+  end)
+  return b
+end
+
+-- A checkbox row: a 14px box (hairline; the accent with a dark tick when on) and its label. The whole row clicks.
+-- get() says whether it's on; set(on) changes it.
+function Kit.Check(parent, w, label, get, set)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(w, 20)
+  b.box = CreateFrame("Frame", nil, b)
+  b.box:SetSize(14, 14)
+  b.box:SetPoint("LEFT", 0, 0)
+  b.box.bg = Kit.Fill(b.box, "BACKGROUND", T.bg)
+  Kit.Border(b.box, T.line)
+  b.box.fill = Kit.Fill(b.box, "ARTWORK", T.accent)
+  -- the tick: two short strokes in the ink colour
+  b.box.t1 = Kit.Tex(b.box, "OVERLAY", T.ink)
+  b.box.t1:SetSize(5, 2)
+  b.box.t1:SetPoint("CENTER", -2, -1)
+  if b.box.t1.SetRotation then b.box.t1:SetRotation(math.rad(-45)) end
+  b.box.t2 = Kit.Tex(b.box, "OVERLAY", T.ink)
+  b.box.t2:SetSize(8, 2)
+  b.box.t2:SetPoint("CENTER", 2, 1)
+  if b.box.t2.SetRotation then b.box.t2:SetRotation(math.rad(45)) end
+  b.text = Kit.Text(b, "GameFontHighlightSmall", w - 22, "LEFT", T.text)
+  b.text:SetPoint("LEFT", 22, 0)
+  Kit.Fit(b.text, label)
+  b.hi = Kit.Fill(b, "HIGHLIGHT", T.white, 0.04)
+  function b:Sync()
+    local on = get() and true or false
+    self.box.fill:SetShown(on) self.box.t1:SetShown(on) self.box.t2:SetShown(on)
+    Kit.SetBorder(self.box, on and T.accent or T.line)
+  end
+  b:SetScript("OnClick", function(self)
+    set(not get())
+    self:Sync()
+  end)
+  b:Sync()
+  return b
+end
+
+-- A section label: small muted caps, then a hairline to the end of the column.
+function Kit.Section(parent, label, w)
+  local f = CreateFrame("Frame", nil, parent)
+  f:SetSize(w, 16)
+  f.text = Kit.Text(f, "GameFontNormalSmall", w, "LEFT", T.faint)
+  f.text:SetPoint("LEFT", 0, 0)
+  Kit.Fit(f.text, label:upper())
+  local tw = math.min(w - 8, Kit.Width(f.text, label:upper()))
+  f.line = Kit.Tex(f, "ARTWORK", T.line)
+  f.line:SetHeight(1)
+  f.line:SetPoint("LEFT", tw + 8, 0)
+  f.line:SetPoint("RIGHT", 0, 0)
+  return f
+end
+
+-- A tooltip on hover: a title and lines (each { text, colour } or text).
+function Kit.Tip(frame, title, lines)
+  frame:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText(type(title) == "function" and title() or title, 1, 1, 1)
+    local ls = type(lines) == "function" and lines() or lines or {}
+    for _, l in ipairs(ls) do
+      local text, c = l, T.dim
+      if type(l) == "table" then text, c = l[1], l[2] or T.dim end
+      GameTooltip:AddLine(text, c[1], c[2], c[3], true)
+    end
+    GameTooltip:Show()
+  end)
+  frame:SetScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+-- A window: the window colour, a hairline edge, a header in the rail colour with the accent bar, a title and a close
+-- button; dragged by its header, clamped to the screen, closed with Esc.
+function Kit.Window(name, w, h, title)
+  local f = CreateFrame("Frame", name, UIParent)
+  f:SetSize(w, h)
+  f:SetFrameStrata("HIGH")
+  f:SetToplevel(true)
+  f:SetClampedToScreen(true)
+  f:SetMovable(true)
+  f:EnableMouse(true)
+  f:Hide()
+  Kit.Fill(f, "BACKGROUND", T.bg)
+  Kit.Border(f, T.line)
+  if name and UISpecialFrames then table.insert(UISpecialFrames, name) end
+  local head = CreateFrame("Frame", nil, f)
+  head:SetPoint("TOPLEFT") head:SetPoint("TOPRIGHT")
+  head:SetHeight(34)
+  Kit.Fill(head, "BACKGROUND", T.head)
+  Kit.Accent(head)
+  head:EnableMouse(true)
+  head:RegisterForDrag("LeftButton")
+  head:SetScript("OnDragStart", function() f:StartMoving() end)
+  head:SetScript("OnDragStop", function() f:StopMovingOrSizing() if f.OnMoved then f:OnMoved() end end)
+  f.head = head
+  if title then
+    f.title = Kit.Text(head, "GameFontNormalSmall", w - 60, "LEFT", T.accent)
+    f.title:SetPoint("LEFT", 12, 0)
+    Kit.Fit(f.title, title:upper())
+  end
+  f.close = Kit.Glyph(head, "close")
+  f.close:SetPoint("RIGHT", -6, 0)
+  f.close.tip = "Close"
+  f.close:SetScript("OnClick", function() f:Hide() end)
+  return f
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- The theme picker: the ten themes, and a custom one from two hex colours
+
+local picker
+local function Chip(parent, hex, onClick)
+  local c = CreateFrame("Button", nil, parent)
+  c:SetSize(22, 18)
+  local r, g, b = Hex(hex)
+  c.fill = c:CreateTexture(nil, "ARTWORK")
+  c.fill:SetAllPoints()
+  c.fill:SetColorTexture(r, g, b, 1)
+  Kit.Border(c, T.line)
+  c.hex = hex
+  c:SetScript("OnClick", function() onClick(hex) end)
+  c:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText(hex, 1, 1, 1)
+    GameTooltip:Show()
+  end)
+  c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  return c
+end
+
+local function HexBox(parent)
+  local eb = CreateFrame("EditBox", nil, parent)
+  eb:SetSize(120, 20)
+  eb:SetFontObject(Font("GameFontHighlightSmall"))
+  eb:SetAutoFocus(false)
+  eb:SetMaxLetters(7)
+  eb:SetTextInsets(6, 6, 0, 0)
+  Kit.Fill(eb, "BACKGROUND", T.bg)
+  Kit.Border(eb, T.line)
+  return eb
+end
+
+function Kit.SyncThemes()
+  if not picker then return end
+  local name, main, accent = Kit.Current()
+  for _, b in ipairs(picker.rows) do
+    b:SetOn(b.theme == name)
+  end
+  picker.custom:SetOn(name == "Custom")
+  if not picker.main:HasFocus() then picker.main:SetText(main) end
+  if not picker.accent:HasFocus() then picker.accent:SetText(accent) end
+end
+
+local function BuildThemes()
+  picker = Kit.Window("MarketwrightThemes", 372, 330, "Theme")
+  picker:SetFrameStrata("DIALOG")
+  picker.rows = {}
+  for i, t in ipairs(Kit.THEMES) do
+    local b = Kit.Button(picker, 170, 22, "")
+    local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
+    b:SetPoint("TOPLEFT", 12 + col * 178, -46 - row * 26)
+    -- its two colours, then its name
+    local mr, mg, mb = Hex(t.main)
+    local ar, ag, ab = Hex(t.accent)
+    b.sw1 = b:CreateTexture(nil, "ARTWORK")
+    b.sw1:SetSize(10, 12) b.sw1:SetPoint("LEFT", 6, 0) b.sw1:SetColorTexture(mr, mg, mb, 1)
+    b.sw2 = b:CreateTexture(nil, "ARTWORK")
+    b.sw2:SetSize(10, 12) b.sw2:SetPoint("LEFT", 17, 0) b.sw2:SetColorTexture(ar, ag, ab, 1)
+    b.text:ClearAllPoints()
+    b.text:SetPoint("LEFT", 32, 0)
+    b.text:SetWidth(132) b.text.boxW = 132
+    b.text:SetJustifyH("LEFT")
+    Kit.Fit(b.text, t.name)
+    b.theme = t.name
+    b:SetScript("OnClick", function() Kit.SetTheme(t.name) Kit.SyncThemes() end)
+    Kit.Tip(b, t.name, { t.main .. " and " .. t.accent })
+    picker.rows[i] = b
+  end
+  local y = -46 - 5 * 26 - 8
+  local sec = Kit.Section(picker, "Custom theme", 348)
+  sec:SetPoint("TOPLEFT", 12, y)
+  picker.custom = Kit.Button(picker, 64, 18, "Use it")
+  picker.custom:SetPoint("TOPRIGHT", -12, y + 1)
+  y = y - 22
+  local function apply()
+    local m, a = picker.main:GetText(), picker.accent:GetText()
+    if Hex(m) and Hex(a) then Kit.SetTheme("Custom", m, a) end
+    Kit.SyncThemes()
+  end
+  picker.custom:SetScript("OnClick", apply)
+  Kit.Tip(picker.custom, "Use the custom colours", { "The two colours below, as a theme of their own." })
+  for col, spec in ipairs({ { "Main color", "main", Kit.CHIPS_MAIN }, { "Accent color", "accent", Kit.CHIPS_ACCENT } }) do
+    local x = 12 + (col - 1) * 178
+    local l = Kit.Text(picker, "GameFontHighlightSmall", 160, "LEFT", T.dim)
+    l:SetPoint("TOPLEFT", x, y)
+    Kit.Fit(l, spec[1])
+    local eb = HexBox(picker)
+    eb:SetPoint("TOPLEFT", x, y - 16)
+    picker[spec[2]] = eb
+    -- applies as you type; a bad hex changes nothing, and leaving the box puts the colour in use back
+    eb:SetScript("OnTextChanged", function(self, user)
+      if not user then return end
+      local m = spec[2] == "main" and self:GetText() or picker.main:GetText()
+      local a = spec[2] == "accent" and self:GetText() or picker.accent:GetText()
+      if Hex(m) and Hex(a) then Kit.SetTheme("Custom", m, a) Kit.SyncThemes() end
+    end)
+    eb:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    eb:SetScript("OnEditFocusLost", function() Kit.SyncThemes() end)
+    for i, hex in ipairs(spec[3]) do
+      local c = Chip(picker, hex, function(h)
+        eb:SetText(h)
+        local m = spec[2] == "main" and h or picker.main:GetText()
+        local a = spec[2] == "accent" and h or picker.accent:GetText()
+        if Hex(m) and Hex(a) then Kit.SetTheme("Custom", m, a) end
+        Kit.SyncThemes()
+      end)
+      c:SetPoint("TOPLEFT", x + (i - 1) * 26, y - 42)
+    end
+  end
+  y = y - 70
+  local n1 = Kit.Text(picker, "GameFontHighlightSmall", 348, "LEFT", T.faint)
+  n1:SetPoint("TOPLEFT", 12, y)
+  Kit.Fit(n1, "Applies as you type. A bad hex is refused: the old color stays.")
+  local n2 = Kit.Text(picker, "GameFontHighlightSmall", 348, "LEFT", T.faint)
+  n2:SetPoint("TOPLEFT", 12, y - 16)
+  Kit.Fit(n2, "A very dark accent is lifted so it stays readable.")
+  picker:SetScript("OnShow", Kit.SyncThemes)
+end
+
+function Kit.ShowThemes(owner)
+  if not picker then BuildThemes() end
+  if picker:IsShown() then picker:Hide() return end
+  picker:ClearAllPoints()
+  local sw = UIParent:GetRight()
+  if owner and owner.GetRight and owner:GetRight() and sw
+     and owner:GetRight() * owner:GetEffectiveScale() + 380 * picker:GetEffectiveScale() < sw * UIParent:GetEffectiveScale() then
+    picker:SetPoint("TOPLEFT", owner, "TOPRIGHT", 6, 0)
+  elseif owner and owner.GetLeft then
+    picker:SetPoint("TOPRIGHT", owner, "TOPLEFT", -6, 0)
+  else
+    picker:SetPoint("CENTER")
+  end
+  picker:Show()
+  Kit.SyncThemes()
+end
+function Kit.ThemesShown() return picker and picker:IsShown() or false end
+
+---------------------------------------------------------------------------------------------------------------------
+-- A minimap button: round, on the minimap's edge, dragged around it. o = { name, letter, store() (a saved table: its
+-- angle and whether it's hidden go there), onLeft, onRight, tip(GameTooltip) }
+
+function Kit.MinimapButton(o)
+  if not (Minimap and CreateFrame) then return nil end
+  local ok, b = pcall(CreateFrame, "Button", o.name, Minimap)
+  if not ok or not b then return nil end
+  b:SetSize(28, 28)
+  b:SetFrameStrata("MEDIUM")
+  if b.SetFrameLevel then b:SetFrameLevel(8) end
+  b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  b:RegisterForDrag("LeftButton")
+  local mask = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+  local function Round(t) if t.SetMask then pcall(t.SetMask, t, mask) end end
+  b.ring = Kit.Tex(b, "BACKGROUND", T.accent)
+  b.ring:SetAllPoints()
+  Round(b.ring)
+  b.bg = Kit.Tex(b, "BORDER", T.head)
+  b.bg:SetPoint("TOPLEFT", 2, -2) b.bg:SetPoint("BOTTOMRIGHT", -2, 2)
+  Round(b.bg)
+  b.hi = b:CreateTexture(nil, "HIGHLIGHT")
+  b.hi:SetPoint("TOPLEFT", 2, -2) b.hi:SetPoint("BOTTOMRIGHT", -2, 2)
+  b.hi:SetColorTexture(1, 1, 1, 0.12)
+  Round(b.hi)
+  b.letter = Kit.Text(b, "GameFontNormal", 24, "CENTER", T.accent)
+  b.letter:SetPoint("CENTER", 0, 0)
+  Kit.Fit(b.letter, o.letter)
+  local function Place()
+    local s = o.store()
+    local a = math.rad(s.minimapAngle or o.angle or 200)
+    local x, y = math.cos(a), math.sin(a)
+    local shape = GetMinimapShape and GetMinimapShape() or "ROUND"
+    local r = (Minimap:GetWidth() or 140) / 2 + 6
+    if shape == "SQUARE" then
+      local m = math.max(math.abs(x), math.abs(y))
+      x, y = x / m, y / m
+      r = (Minimap:GetWidth() or 140) / 2 + 2
+    end
+    b:ClearAllPoints()
+    b:SetPoint("CENTER", Minimap, "CENTER", x * r, y * r)
+  end
+  b.Place = Place
+  b:SetScript("OnDragStart", function(self)
+    self:SetScript("OnUpdate", function()
+      local mx, my = Minimap:GetCenter()
+      local cx, cy = GetCursorPosition()
+      local sc = Minimap:GetEffectiveScale()
+      if not (mx and cx) then return end
+      o.store().minimapAngle = math.deg(math.atan2 and math.atan2(cy / sc - my, cx / sc - mx) or math.atan(cy / sc - my, cx / sc - mx))
+      Place()
+    end)
+  end)
+  b:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+  b:SetScript("OnClick", function(_, button)
+    GameTooltip:Hide()
+    if button == "RightButton" then o.onRight() else o.onLeft() end
+  end)
+  b:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    o.tip(GameTooltip)
+    GameTooltip:Show()
+  end)
+  b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  function b:Sync()
+    Place()
+    self:SetShown(not o.store().minimapHide)
+  end
+  b:Sync()
+  return b
+end

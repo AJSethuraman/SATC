@@ -1,0 +1,332 @@
+-- What each of your characters holds beyond their bags: the mailbox (read when you open it) and the bank (read when
+-- you're at it). Saved across the account, so every character can see the others'.
+--
+--   Marketwright.Inventory.Has(itemID)     bags, bank, mail of this character
+--   Marketwright.Inventory.MailAt()        when this character's mailbox was last read
+--   Marketwright.Inventory.Characters()    { [name] = { mail = { [id] = n }, bank = { [id] = n }, mailAt, bankAt } }
+--   Marketwright.Inventory.GuildBank()     { [id] = n } in your guild's bank (the tabs you can see), and when read
+--   Marketwright.Inventory.Sales(from, to) your auction sales between two days: { { t, name, id, n, gross, net } },
+--                                           from the auction house's mail (read whenever the mailbox is open)
+--
+-- The guild bank is read when you're at it, tab by tab, and shared with guildmates who have Marketwright: whoever was
+-- there last, everyone has it.
+
+local MW = Marketwright
+local I = MW.I
+local Inv = {}
+MW.Inventory = Inv
+
+local atBank, atMail = false, false
+
+local function Me() return MW.Me() end
+
+local function Rec()
+  local DB = I.DB()
+  if not DB then return nil end
+  DB.chars = DB.chars or {}
+  local r = DB.chars[Me()]
+  if not r then r = { mail = {}, bank = {} } DB.chars[Me()] = r end
+  return r
+end
+
+function Inv.Characters()
+  local DB = I.DB()
+  return DB and DB.chars or {}
+end
+
+-- The bank's containers: its own slots, then its bags.
+function Inv.BankBags()
+  local out, seen = {}, {}
+  local function add(id) if id and not seen[id] then seen[id] = true out[#out + 1] = id end end
+  if C_Bank and C_Bank.FetchPurchasedBankTabIDs and Enum and Enum.BankType and Enum.BankType.Character then
+    local ok, ids = pcall(C_Bank.FetchPurchasedBankTabIDs, Enum.BankType.Character)
+    if ok then for _, id in ipairs(ids or {}) do add(id) end end
+  end
+  if #out == 0 then
+    add(Enum and Enum.BagIndex and Enum.BagIndex.Bank or -1)
+    local first = math.max(NUM_TOTAL_EQUIPPED_BAG_SLOTS or 0, NUM_BAG_SLOTS or 4) + 1
+    for i = 0, (NUM_BANKBAGSLOTS or 0) - 1 do add(first + i) end
+  end
+  return out
+end
+
+function Inv.ReadBank()
+  if not (atBank and C_Container) then return end
+  local counts = {}
+  for _, bag in ipairs(Inv.BankBags()) do
+    for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+      local info = C_Container.GetContainerItemInfo(bag, slot)
+      if info and info.itemID then counts[info.itemID] = (counts[info.itemID] or 0) + (info.stackCount or 1) end
+    end
+  end
+  local r = Rec()
+  if r then r.bank, r.bankAt = counts, I.Now() end
+end
+
+-- A sale's mail: when it came (it keeps 30 days), what sold, how many, for how much, after the house's cut. Each once.
+local SALE_KEEP = 30 * 86400
+local function NoteSales()
+  if not (GetInboxNumItems and GetInboxInvoiceInfo and GetInboxHeaderInfo) then return end
+  local r = Rec()
+  if not r then return end
+  r.sales = r.sales or {}
+  local now = I.Now()
+  -- what's in the mailbox now: each kind of sale (item, price, how many) and how many mails of it. A sale is new when
+  -- there are more mails of its kind than at the last look: so two lots alike sold close together count twice, and a
+  -- mail left in the mailbox isn't counted again the next day.
+  local now_, info = {}, {}
+  for i = 1, GetInboxNumItems() or 0 do
+    local kind, name, _, bid, _, _, cut, _, _, _, count = GetInboxInvoiceInfo(i)
+    if kind == "seller" and name and (bid or 0) > 0 then
+      local k = name .. "|" .. bid .. "|" .. (count or 1)
+      now_[k] = (now_[k] or 0) + 1
+      local daysLeft = select(7, GetInboxHeaderInfo(i))
+      -- when it came: from the days the mail has left (30 when it comes) when the client says it to the minute;
+      -- whole days only, it's just now (it came since the last look)
+      local came = now
+      if type(daysLeft) == "number" and daysLeft % 1 ~= 0 then came = now - (30 - daysLeft) * 86400 end
+      info[k] = info[k] or { name = name, bid = bid, cut = cut or 0, count = count or 1, came = {} }
+      table.insert(info[k].came, math.floor(came))
+    end
+  end
+  local first = r.inbox == nil
+  r.inbox = r.inbox or {}
+  for k, n in pairs(now_) do
+    local had = r.inbox[k] or 0
+    if first then
+      -- the first look since this version: what older versions already counted from these mails stays as it is
+      local counted = 0
+      for _, sale in pairs(r.sales) do
+        if sale.name .. "|" .. sale.gross .. "|" .. sale.n == k then counted = counted + 1 end
+      end
+      had = math.min(n, counted)
+    end
+    local e = info[k]
+    table.sort(e.came)
+    for x = had + 1, n do
+      local t = e.came[x] or now
+      local id = C_Item and C_Item.GetItemInfoInstant and C_Item.GetItemInfoInstant(e.name)
+      local key = k .. "|" .. t .. "|" .. x
+      while r.sales[key] do key = key .. "+" end
+      r.sales[key] = { t = t, name = e.name, id = id, n = e.count, gross = e.bid, net = e.bid - e.cut }
+    end
+  end
+  -- the mailbox seen whole: what's in it now; still loading, or more on the server than it shows: what's gone from
+  -- view may just not be shown yet, so the counts only go up
+  local shown, total = GetInboxNumItems()
+  if (total or shown or 0) <= (shown or 0) and not first then
+    r.inbox = now_
+  else
+    for k, n in pairs(now_) do if n > (r.inbox[k] or 0) then r.inbox[k] = n end end
+  end
+  for key, sale in pairs(r.sales) do if now - (sale.t or 0) > SALE_KEEP then r.sales[key] = nil end end
+end
+
+-- Your sales from the auction house's mail, these days: this character's, or (all) every character of yours in this
+-- market.
+function Inv.Sales(fromDay, toDay, all)
+  local list = {}
+  if all then
+    local DB = I.DB()
+    local market = MW.MarketKey and MW.MarketKey()
+    for _, r in pairs(DB and DB.chars or {}) do
+      local theirs = r.market or (r.crafting and r.crafting.market)
+      if not theirs or theirs == market then list[#list + 1] = r end
+    end
+  else
+    list[1] = Rec()
+  end
+  local out = {}
+  for _, r in ipairs(list) do
+    for _, sale in pairs(r and r.sales or {}) do
+      local d = I.DayOf(sale.t or 0)
+      if d >= fromDay and d <= toDay then out[#out + 1] = sale end
+    end
+  end
+  table.sort(out, function(a, b) return a.t < b.t end)
+  return out
+end
+
+function Inv.ReadMail()
+  if atMail then pcall(NoteSales) end
+  if not (atMail and GetInboxNumItems and GetInboxItem) then return end
+  local counts = {}
+  for i = 1, GetInboxNumItems() or 0 do
+    for a = 1, ATTACHMENTS_MAX_RECEIVE or 16 do
+      local _, id, _, count = GetInboxItem(i, a)
+      if id then counts[id] = (counts[id] or 0) + (count or 1) end
+    end
+  end
+  local r = Rec()
+  if r then r.mail, r.mailAt = counts, I.Now() end
+end
+
+function Inv.MailAt()
+  local r = Rec()
+  return r and r.mailAt
+end
+
+-- This character's bags (live), bank (live where the game knows it, else as last read) and mailbox (as last read).
+function Inv.Has(id)
+  id = tonumber(id) or id
+  local bags = C_Item and C_Item.GetItemCount and C_Item.GetItemCount(id, false) or (GetItemCount and GetItemCount(id)) or 0
+  local withBank = C_Item and C_Item.GetItemCount and C_Item.GetItemCount(id, true) or (GetItemCount and GetItemCount(id, true)) or bags
+  local r = Rec()
+  local bank = math.max(withBank - bags, r and r.bank and r.bank[id] or 0)
+  local mail = r and r.mail and r.mail[id] or 0
+  return bags, bank, mail
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- The guild bank
+
+local atGB, gbChanged = false, false
+local GB_KIND = "G"
+
+local function GuildKey()
+  local guild = GetGuildInfo and GetGuildInfo("player")
+  if not guild then return nil end
+  return MW.MarketKey() .. "|" .. guild
+end
+
+local function GBStore(key)
+  local DB = I.DB()
+  if not (DB and key) then return nil end
+  DB.gbank = DB.gbank or {}
+  DB.gbank[key] = DB.gbank[key] or { tabs = {} }
+  return DB.gbank[key]
+end
+
+-- The tabs the server has sent are read: one with anything in it, or the one on screen (empty is empty then).
+-- Tabs the server has answered for since the bank opened: one that comes back empty is empty (not just unsent).
+local gbLoaded, gbLastAsked = {}, nil
+
+function Inv.ReadGuildBank()
+  if not (atGB and GetNumGuildBankTabs and GetGuildBankItemLink and GetGuildBankItemInfo) then return end
+  local g = GBStore(GuildKey())
+  if not g then return end
+  local current = GetCurrentGuildBankTab and GetCurrentGuildBankTab()
+  for tab = 1, GetNumGuildBankTabs() or 0 do
+    local _, _, viewable = GetGuildBankTabInfo(tab)
+    if viewable then
+      local counts, any = {}, false
+      for slot = 1, (MAX_GUILDBANK_SLOTS_PER_TAB or 98) do
+        local link = GetGuildBankItemLink(tab, slot)
+        local id = link and tonumber(link:match("item:(%d+)"))
+        if id then
+          local _, count = GetGuildBankItemInfo(tab, slot)
+          counts[id] = (counts[id] or 0) + (count or 1)
+          any = true
+        end
+      end
+      if any or tab == current or gbLoaded[tab] then
+        g.tabs[tab] = { at = I.Now(), items = counts }
+        gbChanged = true
+      end
+    end
+  end
+end
+
+-- Asks the server for every tab you can see, a moment apart; each comes as GUILDBANKBAGSLOTS_CHANGED.
+local function QueryTabs()
+  if not (GetNumGuildBankTabs and QueryGuildBankTab) then return end
+  for tab = 1, GetNumGuildBankTabs() or 0 do
+    local _, _, viewable = GetGuildBankTabInfo(tab)
+    if viewable then C_Timer.After(0.3 * tab, function() if atGB then gbLastAsked = tab QueryGuildBankTab(tab) end end) end
+  end
+end
+
+function Inv.GuildBank()
+  local g = GBStore(GuildKey())
+  local out, at = {}, nil
+  for _, t in pairs(g and g.tabs or {}) do
+    for id, n in pairs(t.items or {}) do out[id] = (out[id] or 0) + n end
+    at = math.max(at or 0, t.at or 0)
+  end
+  return out, at
+end
+
+-- Shared: "key\n" then a line a tab: "tab,at,id:n id:n ...". Newer tabs replace older ones.
+local function GBText()
+  local key = GuildKey()
+  local g = GBStore(key)
+  if not g then return "" end
+  local lines = { key }
+  for tab, t in pairs(g.tabs) do
+    local parts = {}
+    for id, n in pairs(t.items or {}) do parts[#parts + 1] = id .. ":" .. n end
+    lines[#lines + 1] = tab .. "," .. (t.at or 0) .. "," .. table.concat(parts, " ")
+  end
+  return table.concat(lines, "\n")
+end
+
+local function GBSend()
+  if MW.Sync and MW.Sync.Send and MW.Sync.On and MW.Sync.On() and GuildKey() then MW.Sync.Send(GB_KIND, "gbank", GBText) end
+end
+
+local function GBGot(sender, text)
+  local key, rest = text:match("^([^\n]*)\n?(.*)$")
+  if not key or key ~= GuildKey() then return end
+  local g = GBStore(key)
+  local changed = false
+  for line in (rest or ""):gmatch("[^\n]+") do
+    local tab, at, list = line:match("^(%d+),(%d+),(.*)$")
+    tab, at = tonumber(tab), tonumber(at)
+    if tab and at and at <= I.Now() + 300 and (not g.tabs[tab] or (g.tabs[tab].at or 0) < at) then
+      local items = {}
+      for id, n in (list or ""):gmatch("(%d+):(%d+)") do items[tonumber(id)] = tonumber(n) end
+      g.tabs[tab] = { at = at, items = items }
+      changed = true
+    end
+  end
+  if changed then I.Log("sync: guild bank from %s", (sender or "?"):gsub("%-.*$", "")) MW.Changed() end
+end
+Inv.GBText, Inv.GBGot = GBText, GBGot
+
+local ev = CreateFrame("Frame")
+local handlers = {
+  BANKFRAME_OPENED = function() atBank = true C_Timer.After(0.3, Inv.ReadBank) end,
+  BANKFRAME_CLOSED = function() Inv.ReadBank() atBank = false end,
+  BAG_UPDATE_DELAYED = function() if atBank then Inv.ReadBank() end end,
+  PLAYERBANKSLOTS_CHANGED = function() if atBank then Inv.ReadBank() end end,
+  MAIL_SHOW = function() atMail = true end,
+  MAIL_INBOX_UPDATE = function() Inv.ReadMail() end,
+  MAIL_CLOSED = function() Inv.ReadMail() atMail = false end,
+  GUILDBANKFRAME_OPENED = function() atGB = true gbLoaded, gbLastAsked = {}, nil QueryTabs() C_Timer.After(0.5, Inv.ReadGuildBank) end,
+  GUILDBANKBAGSLOTS_CHANGED = function()
+    if atGB then
+      if gbLastAsked then gbLoaded[gbLastAsked] = true end
+      Inv.ReadGuildBank()
+    end
+  end,
+  GUILDBANKFRAME_CLOSED = function()
+    Inv.ReadGuildBank()
+    atGB = false
+    if gbChanged then gbChanged = false MW.Changed() GBSend() end
+  end,
+  -- the newer clients open the guild bank through the interaction manager
+  PLAYER_INTERACTION_MANAGER_FRAME_SHOW = function(kind)
+    local gb = Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.GuildBanker
+    if gb and kind == gb and not atGB then atGB = true gbLoaded, gbLastAsked = {}, nil QueryTabs() C_Timer.After(0.5, Inv.ReadGuildBank) end
+  end,
+  PLAYER_INTERACTION_MANAGER_FRAME_HIDE = function(kind)
+    local gb = Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.GuildBanker
+    if gb and kind == gb and atGB then
+      Inv.ReadGuildBank()
+      atGB = false
+      if gbChanged then gbChanged = false MW.Changed() GBSend() end
+    end
+  end,
+  PLAYER_LOGIN = function()
+    if MW.Sync and MW.Sync.Register then
+      MW.Sync.Register(GB_KIND, GBGot)
+      if MW.Sync.OnHello then MW.Sync.OnHello(function() C_Timer.After(8, GBSend) end) end
+    end
+  end,
+}
+-- an event this client doesn't have is skipped
+for e in pairs(handlers) do pcall(ev.RegisterEvent, ev, e) end
+ev:SetScript("OnEvent", function(_, e, ...)
+  local ok, err = pcall(handlers[e], ...)
+  if not ok then I.Log("%s error: %s", e, tostring(err)) end
+end)

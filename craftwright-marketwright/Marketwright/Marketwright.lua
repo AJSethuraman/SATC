@@ -1,0 +1,1651 @@
+-- Marketwright: your own auction house data.
+--
+-- A full scan when you open the auction house (the game allows one about every 15 minutes per account, and only
+-- while the auction house is open), read a little a frame so the game doesn't stall. From each scan:
+--   prices   every item's lowest buyout each, how many are listed, and a market value (the average of the cheapest
+--            15% of what's listed)
+--   sales    how many of each item sold since the scan before: units of listings that had more than 12 hours left and
+--            are gone a few hours later were bought (a lot bought in part: just the part), unless their seller listed
+--            them again (cancelled to undercut).
+--            Kept by day for 30 days, so the numbers firm up the more you scan.
+-- Any full scan counts, whoever asked for it (Hammerprice's too). Scans Hammerprice saved before Marketwright was
+-- installed are read once for their sales.
+--
+-- Other addons: Marketwright.Item(id), Marketwright.SoldPerDay(id, days), Marketwright.Status(),
+-- Marketwright.OnUpdate(fn).
+
+local MW = {}
+Marketwright = MW
+
+local DAY = 86400
+local KEEP_DAYS = 30
+local COOLDOWN = 15 * 60
+local MIN_GAP = 15 * 60          -- scans closer than this add little
+local MAX_GAP = 11 * 3600        -- a listing with 12+ hours left can't run out between two scans this close
+local LONG_GAP = 2 * 3600        -- from this far apart, a listing with 2-12 hours left could have run out too
+local BUDGET = 8                 -- milliseconds of work a frame
+local MARKET_SHARE = 0.15        -- typical price: the median of the cheapest 15% of what's listed
+
+local DB
+local S = { ahOpen = false, reading = false, listeners = {}, lookers = {} }
+
+-- The typical price of a list of { each, quantity }: the median, by quantity, of the cheapest 15% of what's listed.
+-- Not the median of everything (listings parked at many times the price pull that up), not the lowest (one cheap
+-- listing can be bait). Sorts `units`.
+local function Typical(units)
+  table.sort(units, function(x, y) return x[1] < y[1] end)
+  local listed = 0
+  for _, u in ipairs(units) do listed = listed + u[2] end
+  local want = math.max(1, math.floor(listed * MARKET_SHARE + 0.5))
+  local half, got = want / 2, 0
+  for _, u in ipairs(units) do
+    got = got + u[2]
+    if got >= half then return u[1] end
+  end
+  return units[#units] and units[#units][1]
+end
+MW.S = S
+
+local function Now() return GetServerTime and GetServerTime() or time() end
+-- Days are your days: midnight to midnight where you are (Ohio's evening is still Friday, not Saturday as it is by
+-- the server's clock). A day's number is days since 1970 on your calendar.
+local function Offset(t)
+  local l, u = date("*t", t), date("!*t", t)
+  local d = l.yday - u.yday
+  if d > 1 then d = -1 elseif d < -1 then d = 1 end   -- across New Year
+  return ((d * 24 + l.hour - u.hour) * 60 + l.min - u.min) * 60
+end
+local function DayOf(t) return math.floor((t + Offset(t)) / DAY) end
+MW.DayOf = DayOf
+local HourWeights, Weighed   -- how busy each hour of the day is (with the sales, below)
+-- Chat lines go to the chat tab named in DB.chatTab ("SI" unless set: /mw chat <tab>), else the main one.
+function MW.ChatFrame(name)
+  name = (name or "SI"):lower()
+  for i = 1, (NUM_CHAT_WINDOWS or 10) do
+    local n = GetChatWindowInfo and GetChatWindowInfo(i)
+    local f = rawget(_G, "ChatFrame" .. i)
+    if n and n:lower() == name and f and f.AddMessage then return f end
+  end
+end
+local function Out(line)
+  local f = MW.ChatFrame(DB and DB.chatTab)
+  if f then f:AddMessage(line) else print(line) end
+end
+MW.Out = Out
+local function Say(msg) Out("|cff6cc7ffMarketwright:|r " .. msg) end
+
+-- Master switch (DB.off; on for every save until turned off). Off: no scan starts, the auction house's own list and
+-- searches don't tell anyone (MW.OnLook), no tooltip lines (Hammerprice's tooltip comes back), no charts from clicks,
+-- nothing shared with guildmates. Prices already saved stay readable, so Craftwright still plans from them. Restore.lua's
+-- one-time data fix still runs at login: it only repairs saved data.
+function MW.On() return not (DB and DB.off) end
+
+-- Whether a full scan starts when the auction house opens, until you choose with /mw auto. (A copy built with it
+-- off has false here: it's off there even where an earlier copy had it on, unless you've chosen since.)
+local AUTO_SCAN_DEFAULT = true
+MW.Say = Say
+
+local LOG = {}
+local function Log(fmt, ...)
+  local ok, line = pcall(string.format, fmt, ...)
+  line = date("%H:%M:%S ") .. (ok and line or tostring(fmt))
+  LOG[#LOG + 1] = line
+  if #LOG > 200 then table.remove(LOG, 1) end
+  if DB then
+    DB.log = DB.log or {}
+    DB.log[#DB.log + 1] = line
+    if #DB.log > 200 then table.remove(DB.log, 1) end
+  end
+  if DB and DB.debug then Out("|cff888888MW|r " .. line) end
+end
+MW.Log = Log
+
+function MW.Money(c)
+  if not c then return "?" end
+  c = math.floor(c + 0.5)
+  local g, s, k = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+  if g >= 100 then return (BreakUpLargeNumbers and BreakUpLargeNumbers(g) or tostring(g)) .. "g" end
+  if g > 0 then return s > 0 and (g .. "g " .. s .. "s") or (g .. "g") end
+  if s > 0 then return k > 0 and (s .. "s " .. k .. "c") or (s .. "s") end
+  return k .. "c"
+end
+
+local function Ago(t)
+  local d = math.max(0, Now() - t)
+  if d < 90 then return "just now" end
+  if d < 5400 then return math.floor(d / 60 + 0.5) .. " min ago" end
+  if d < 2 * DAY then return math.floor(d / 3600 + 0.5) .. " hours ago" end
+  return math.floor(d / DAY + 0.5) .. " days ago"
+end
+MW.Ago = Ago
+MW.LogLines = function() return LOG end
+
+local function Commas(n)
+  return BreakUpLargeNumbers and BreakUpLargeNumbers(n) or tostring(n)
+end
+MW.Commas = Commas
+
+---------------------------------------------------------------------------------------------------------------------
+-- Saved data, by auction house (realm and faction)
+
+local function MarketKey()
+  return (GetRealmName and GetRealmName() or "") .. "-" .. (UnitFactionGroup and UnitFactionGroup("player") or "")
+end
+
+MW.MarketKey = MarketKey
+
+local function Market()
+  if not DB then return nil end
+  local key = MarketKey()
+  DB.markets = DB.markets or {}
+  local m = DB.markets[key]
+  if not m then
+    m = { days = {}, spans = {}, scans = {} }
+    DB.markets[key] = m
+  end
+  return m
+end
+MW.Market = Market
+
+-- A scan's rows as text, compressed when the client can: "id,count,buyout,timeLeft,owner" a line.
+local function Pack(csv)
+  local enc = C_EncodingUtil
+  if enc and enc.CompressString and enc.EncodeBase64 then
+    local ok, out = pcall(function() return enc.EncodeBase64(enc.CompressString(csv)) end)
+    if ok and type(out) == "string" then return "deflate+base64", out end
+  end
+  return "csv", csv
+end
+
+local function Unpack(encoding, data)
+  if encoding == "csv" then return data end
+  if encoding == "deflate+base64" then
+    local enc = C_EncodingUtil
+    if not (enc and enc.DecodeBase64 and enc.DecompressString) then return nil end
+    local ok, out = pcall(function() return enc.DecompressString(enc.DecodeBase64(data)) end)
+    if ok and type(out) == "string" then return out end
+  end
+  return nil
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Day by day, for charts: each day's prices (its latest scan, yours or a guildmate's: every item's lowest and typical,
+-- packed) for 8 days; and each day's sales (counted between scans, below).
+--
+--   Marketwright.PriceOn(id, day)   lowest, typical that day (nil: no scan that day)
+--   Marketwright.SalesDay(id, day)  sold, hours of scans that day
+--   Marketwright.Today()            today's day number (days since 1970, your calendar)
+
+local DAILY_DAYS = 8   -- a week on the charts, and today
+local INTRA_KEEP = 80 * 3600   -- through the day too: the newest scan of each 3 hours, for the last 80
+local INTRA_SLOT = 3 * 3600
+local LOOKS_MAX = 40           -- and each search of an item, as many
+local dailyCache = {}
+
+local function NoteDaily(items, at)
+  local m = Market()
+  if not (m and items and at) then return end
+  m.daily = m.daily or {}
+  m.intra = m.intra or {}
+  local d = DayOf(at)
+  local e = m.daily[d]
+  local slot = math.floor(at / INTRA_SLOT)
+  local s = m.intra[slot]
+  local forDay = not e or (e.t or 0) < at
+  local forSlot = Now() - at <= INTRA_KEEP and (not s or (s.t or 0) < at)
+  if forDay or forSlot then
+    local lines, n = {}, 0
+    for id, low, typ in items:gmatch("(%d+),(%d+),%d+,(%d+)") do
+      n = n + 1
+      lines[n] = id .. "," .. low .. "," .. typ
+    end
+    local enc, data = Pack(table.concat(lines, "\n"))
+    if forDay then
+      m.daily[d] = { t = at, enc = enc, data = data }
+      dailyCache[d] = nil
+    end
+    if forSlot then m.intra[slot] = { t = at, enc = enc, data = data } end
+  end
+  for day in pairs(m.daily) do
+    if d - day >= DAILY_DAYS then m.daily[day] = nil dailyCache[day] = nil end
+  end
+  for k, x in pairs(m.intra) do if Now() - (x.t or 0) > INTRA_KEEP then m.intra[k] = nil end end
+end
+MW.NoteDaily = NoteDaily
+
+function MW.PriceOn(id, day)
+  local m = Market()
+  local e = m and m.daily and m.daily[day]
+  if not e then return nil end
+  local t = dailyCache[day]
+  if not t or t.at ~= e.t then
+    t = { at = e.t, items = {} }
+    for iid, low, typ in (Unpack(e.enc, e.data) or ""):gmatch("(%d+),(%d+),(%d+)") do
+      t.items[tonumber(iid)] = { tonumber(low), tonumber(typ) }
+    end
+    dailyCache[day] = t
+  end
+  local p = t.items[tonumber(id) or id]
+  if p then return p[1], p[2] end
+end
+
+-- An item's sales counted on a day: units, the day's scanned hours weighed by how busy they are, and the plain hours.
+-- A day's worth: units / weighed hours * 24.
+function MW.SalesDay(id, day)
+  local m = Market()
+  local e = m and m.days and m.days[day]
+  if not e then return 0, 0, 0 end
+  return e.s and e.s[tonumber(id) or id] or 0, Weighed(e, HourWeights(m, 14)), e.h or 0
+end
+
+function MW.Today() return DayOf(GetServerTime and GetServerTime() or time()) end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Prices: the latest scan, every item
+
+local itemsCache, itemsCacheAt
+-- { [id] = { lowest each, listed, market value } } from the latest scan
+local function Items()
+  local m = Market()
+  if not (m and m.items) then return {} end
+  if itemsCache and itemsCacheAt == m.scanAt then return itemsCache end
+  local out = {}
+  for line in m.items:gmatch("[^\n]+") do
+    local id, b, q, v, near = line:match("^(%d+),(%d+),(%d+),(%d+),?(%d*)")
+    if id then out[tonumber(id)] = { tonumber(b), tonumber(q), tonumber(v), tonumber(near) } end
+  end
+  itemsCache, itemsCacheAt = out, m.scanAt
+  return out
+end
+
+-- An item at the latest look (a full scan, or a search of it that's newer): lowest buyout each, how many listed,
+-- market value, when, and how many others sell it near the lowest (from the latest full scan; nil when it didn't say
+-- who sells). Not listed then: nil, 0, nil, when. Never seen: nil.
+local Look
+function MW.Item(id)
+  local m = Market()
+  if not m then return nil end
+  id = tonumber(id) or id
+  local b, q, v, t, near = Look(m, id)
+  -- the auction house's own list, when you've looked since: its lowest and how many are up
+  local br = m.browsed and m.browsed[id]
+  if br and (not t or br.t > t) then
+    if near == nil and m.scanAt then local e = Items()[id] near = e and e[4] end
+    return br.b, br.q, v or br.b, br.t, near
+  end
+  return b, q, v, t, near
+end
+
+Look = function(m, id)
+  local se = m.searched and m.searched[id]
+  if se and (not m.scanAt or se.t >= m.scanAt) then
+    local e = m.scanAt and Items()[id]
+    if (se.q or 0) > 0 then return se.b, se.q, se.v, se.t, e and e[4] end
+    return nil, 0, nil, se.t
+  end
+  if not m.scanAt then return nil end
+  local e = Items()[id]
+  if e then return e[1], e[2], e[3], m.scanAt, e[4] end
+  return nil, 0, nil, m.scanAt
+end
+
+-- What the auction house's own list shows (a name typed in its search box, a category opened): each thing's lowest
+-- price and how many are up, as of now. Only commodities and things that come one to an auction, where that lowest is
+-- a price each. It has none of the listings a search has, so the typical price stays the scan's or the search's.
+function MW.NoteBrowse(results)
+  if not MW.On() then return end
+  local m = Market()
+  if not (m and results) then return end
+  local seen, n = {}, 0
+  for _, r in ipairs(results) do
+    local key = r.itemKey
+    local id = key and key.itemID
+    if id and (r.totalQuantity or 0) > 0 and (r.minPrice or 0) > 0 then
+      local info = C_AuctionHouse.GetItemKeyInfo and C_AuctionHouse.GetItemKeyInfo(key)
+      local each = info and info.isCommodity
+      if not each and info then each = C_Item and C_Item.GetItemMaxStackSizeByID and C_Item.GetItemMaxStackSizeByID(id) == 1 end
+      if each then
+        local e = seen[id]
+        if e then
+          e.q = e.q + r.totalQuantity
+          if r.minPrice < e.b then e.b = r.minPrice end
+        else
+          seen[id] = { b = r.minPrice, q = r.totalQuantity }
+          n = n + 1
+        end
+      end
+    end
+  end
+  if n == 0 then return end
+  m.browsed = m.browsed or {}
+  local at = Now()
+  for id, e in pairs(seen) do e.t = at m.browsed[id] = e end
+  for _, fn in ipairs(S.lookers) do pcall(fn, seen, "browse") end
+end
+-- fn(ids, kind) when prices come in from a look at the auction house: the house's own list ("browse") or a search of
+-- one item ("search"); ids = { [itemID] = { b, q, t } }
+function MW.OnLook(fn) S.lookers[#S.lookers + 1] = fn end
+
+-- A search of one item (MW.AH): its listings { price each, qty }, cheapest first or not. Kept a week.
+function MW.NoteSearch(id, listings)
+  local m = Market()
+  if not (m and id) then return end
+  m.searched = m.searched or {}
+  local units, listed = {}, 0
+  for _, l in ipairs(listings or {}) do
+    if (l.price or 0) > 0 and (l.qty or 0) > 0 then
+      units[#units + 1] = { l.price, l.qty }
+      listed = listed + l.qty
+    end
+  end
+  if listed == 0 then
+    m.searched[id] = { q = 0, t = Now() }
+    if MW.On() then for _, fn in ipairs(S.lookers) do pcall(fn, { [id] = m.searched[id] }, "search") end end
+    return
+  end
+  local typical = Typical(units)
+  m.searched[id] = { b = math.floor(units[1][1] + 0.5), q = listed, v = math.floor(typical + 0.5), t = Now() }
+  -- for the charts: each search, kept as long as the scans through the day
+  m.looks = m.looks or {}
+  local looks = m.looks[id] or {}
+  looks[#looks + 1] = { Now(), m.searched[id].b, m.searched[id].v }
+  while looks[1] and (Now() - looks[1][1] > INTRA_KEEP or #looks > LOOKS_MAX) do table.remove(looks, 1) end
+  m.looks[id] = looks
+  for k, l in pairs(m.looks) do if not l[#l] or Now() - l[#l][1] > INTRA_KEEP then m.looks[k] = nil end end
+  if MW.History then MW.History.Note(id, m.searched[id].b, m.searched[id].v, Now()) end
+  if MW.On() then for _, fn in ipairs(S.lookers) do pcall(fn, { [id] = m.searched[id] }, "search") end end
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Sales
+
+-- How many of an item sell in a day, over the last `days` days (default 14), and how many hours of scans that's from.
+-- nil (and the hours) with under an hour of scans.
+function MW.SoldPerDay(id, days)
+  local m = Market()
+  if not m then return nil, 0 end
+  id = tonumber(id) or id
+  days = days or 14
+  local today = DayOf(Now())
+  local sold, hours, weighed = 0, 0, 0
+  local w = HourWeights(m, days)
+  for d = today - days + 1, today do
+    local e = m.days[d]
+    if e then
+      hours = hours + (e.h or 0)
+      weighed = weighed + Weighed(e, w)
+      sold = sold + (e.s and e.s[id] or 0)
+    end
+  end
+  if hours < 1 or weighed <= 0 then return nil, hours end
+  -- sales an hour scanned, weighed by how busy those hours are, over a whole day
+  return sold / weighed * 24, hours
+end
+
+-- What's saved: latest scan's time, its auctions, items; hours of scans counted for sales and on how many days (last
+-- `days`, default 14).
+function MW.Status(days)
+  local m = Market()
+  if not m then return nil, 0, 0, 0, 0 end
+  days = days or 14
+  local today = DayOf(Now())
+  local hours, n = 0, 0
+  for d = today - days + 1, today do
+    local e = m.days[d]
+    if e and (e.h or 0) > 0 then hours, n = hours + e.h, n + 1 end
+  end
+  return m.scanAt, m.auctions or 0, m.itemCount or 0, hours, n
+end
+
+function MW.OnUpdate(fn) S.listeners[#S.listeners + 1] = fn end
+
+local function Changed()
+  for _, fn in ipairs(S.listeners) do pcall(fn) end
+end
+MW.Changed = Changed
+
+-- This character, as the guild channel names it ("Name-Realm"; just the name where the realm has none).
+function MW.Me()
+  local name = UnitName and UnitName("player") or "?"
+  local realm = (GetNormalizedRealmName and GetNormalizedRealmName()) or ""
+  if realm == "" then return name end
+  return name .. "-" .. realm
+end
+
+-- Rows of a scan in text form: { [id] = { count, buyout, timeLeft, owner, ... } } (4 a listing). owners: whether the
+-- text has them. Yields as it goes.
+local function ParseRows(csv, yield)
+  local rows, n, owners = {}, 0, false
+  for id, count, buyout, tl, owner in csv:gmatch("\n(%d+)[%d:%-]*,(%d+),(%d+),[%d]*,?(%d),?([^\n]*)") do
+    if buyout ~= "0" and count ~= "0" then   -- bid only (no buyout): no price to go by, and never bought outright
+    local iid = tonumber(id)
+    local r = rows[iid]
+    if not r then r = {} rows[iid] = r end
+    local k = #r
+    r[k + 1], r[k + 2], r[k + 3], r[k + 4] = tonumber(count), tonumber(buyout), tonumber(tl), owner
+    if owner ~= "" then owners = true end
+    end
+    n = n + 1
+    if yield and n % 3000 == 0 then yield() end
+  end
+  return rows, owners
+end
+
+-- Units of each item bought between two scans. Forever's scans don't say who sells, so this works from what the
+-- listings themselves show:
+--   1. A listing still up whole (same seller, quantity, buyout) wasn't bought. Matched so its time left can only have
+--      gone down: of two alike, the one still up with over 12 hours left is the one that had them.
+--   2. A listing gone, with a fresh one (very long left) of the same seller and quantity at the same or a lower price
+--      each, was cancelled and listed again, not bought. (It can hide a sale when someone else happens to list that
+--      quantity cheaper: it errs low.)
+--   3. A lot bought in part (91 of 6,000 shot) leaves its rest up at the same price each: only the 91 count, whatever
+--      its time left (running out takes a whole listing).
+--   4. A whole listing gone that couldn't have run out by the second scan (very long left; long too when the scans
+--      are under 2 hours apart) was bought.
+--   5. Under 2 hours apart: a whole listing gone that could have run out was bought when something dearer was bought
+--      too: buyers take the cheapest first. At the price of what was bought or dearer: it ran out, as far as anyone can
+--      tell.
+--      2 hours apart or more: it counts by how likely it was bought rather than ran out: the share of the item's
+--      listings that couldn't run out that were bought (leaning on the whole market's where the item has few), as a
+--      steady chance an hour, over the time it could have been up.
+--   6. A bid-only listing (no buyout) can't be bought outright: never a sale here.
+-- owners: both scans say who sells. A seller with more up now at a price than before listed again.
+-- A listing gone after a long stretch, that could have run out: the chance it was bought, not run out. q: the share of
+-- listings sure to be up all stretch that were bought, taken as a steady chance an hour. Its time left (this client: 1
+-- under 30 minutes, 2 up to 2 hours, 3 up to 12, 4 over 12 and up to 48; a client counting from 0 is one lower) is
+-- spread evenly over its band: up for the shorter of that and the stretch, it was bought in that time or ran out.
+local BANDS = { { 0, 0.5 }, { 0.5, 2 }, { 2, 12 }, { 12, 48 } }
+local function BoughtIfGone(tl, gapSec, veryLong, q)
+  if q <= 0 then return 0 end
+  local band = BANDS[math.max(1, math.min(4, (tl or 0) + 4 - (veryLong or 4)))]
+  local G = gapSec / 3600
+  local rate = -math.log(1 - math.min(q, 0.999)) / G
+  local bought, gone = 0, 0
+  for k = 1, 8 do
+    local T = band[1] + (band[2] - band[1]) * (k - 0.5) / 8
+    local b = 1 - math.exp(-rate * math.min(T, G))
+    bought, gone = bought + b, gone + (T < G and 1 or b)
+  end
+  return gone > 0 and bought / gone or 0
+end
+
+-- The chance a listing that could have run out was still up at a moment somewhere in the stretch (spread evenly).
+local function StillUp(tl, gapSec, veryLong)
+  local band = BANDS[math.max(1, math.min(4, (tl or 0) + 4 - (veryLong or 4)))]
+  local G, up = gapSec / 3600, 0
+  for k = 1, 8 do
+    local T = band[1] + (band[2] - band[1]) * (k - 0.5) / 8
+    for j = 1, 8 do if G * (j - 0.5) / 8 < T then up = up + 1 end end
+  end
+  return up / 64
+end
+
+local function Sold(prev, cur, gapSec, veryLong, owners, yield)
+  local minTl = gapSec < 2 * 3600 and (veryLong - 1) or veryLong
+  local function Who(o) return owners and o or "" end
+  local function EachKey(count, buyout) return string.format("%.3f", buyout / math.max(1, count)) end
+  local function Each(list, i) return list[i + 1] / math.max(1, list[i]) end
+  local sold, n = {}, 0
+  local long = gapSec >= LONG_GAP
+  local pending, mFrac, mLots = {}, 0, 0   -- a long stretch: items left to finish, and the market's sure lots bought
+  for id, pr in pairs(prev) do
+    local cr = cur[id] or {}
+    -- every listing that couldn't run out counts toward the market's share bought, gone or not
+    local sureLots = 0
+    if long then
+      for i = 1, #pr, 4 do
+        if (pr[i + 1] or 0) > 0 and (pr[i] or 0) > 0 and (pr[i + 2] or 0) >= minTl then sureLots = sureLots + 1 end
+      end
+      mLots = mLots + sureLots
+    end
+    -- 1. still up whole
+    local pg, cg = {}, {}
+    local stayMin   -- the cheapest listing up the whole stretch (whole, or the rest of one bought from)
+    for i = 1, #pr, 4 do
+      if (pr[i + 1] or 0) > 0 and (pr[i] or 0) > 0 then
+        local k = Who(pr[i + 3]) .. "|" .. pr[i] .. "|" .. pr[i + 1]
+        pg[k] = pg[k] or {}
+        table.insert(pg[k], i)
+      end
+    end
+    for j = 1, #cr, 4 do
+      if (cr[j] or 0) > 0 then
+        local k = Who(cr[j + 3]) .. "|" .. cr[j] .. "|" .. (cr[j + 1] or 0)
+        cg[k] = cg[k] or {}
+        table.insert(cg[k], j)
+      end
+    end
+    local gone, new = {}, {}   -- listings before not up whole now; listings now not up whole before
+    for k, ps in pairs(pg) do
+      local cs = cg[k] or {}
+      table.sort(ps, function(x, y) return (pr[x + 2] or 0) < (pr[y + 2] or 0) end)
+      table.sort(cs, function(x, y) return (cr[x + 2] or 0) < (cr[y + 2] or 0) end)
+      local p = 1
+      for _, j in ipairs(cs) do
+        -- the one with the least time left that could still be this one
+        while p <= #ps and (pr[ps[p] + 2] or 0) < (cr[j + 2] or 0) do gone[#gone + 1] = ps[p] p = p + 1 end
+        if p <= #ps then
+          local ei = Each(pr, ps[p])
+          if not stayMin or ei < stayMin then stayMin = ei end   -- up the whole stretch at this price
+          p = p + 1
+        else new[#new + 1] = j end
+      end
+      for q = p, #ps do gone[#gone + 1] = ps[q] end
+      cg[k] = nil
+    end
+    for _, cs in pairs(cg) do for _, j in ipairs(cs) do new[#new + 1] = j end end
+    if #gone > 0 then
+      -- 2. listed again
+      local fresh, relisted, used = {}, {}, {}
+      for _, j in ipairs(new) do
+        if (cr[j + 2] or 0) >= veryLong and (cr[j + 1] or 0) > 0 then
+          local k = Who(cr[j + 3]) .. "|" .. cr[j]
+          fresh[k] = fresh[k] or {}
+          table.insert(fresh[k], j)
+        end
+      end
+      if next(fresh) then
+        -- each fresh lot to a gone one of its size and seller
+        local byN = {}
+        for _, i in ipairs(gone) do
+          local k = Who(pr[i + 3]) .. "|" .. pr[i]
+          if fresh[k] then byN[k] = byN[k] or {} table.insert(byN[k], i) end
+        end
+        for k, f in pairs(fresh) do
+          local g = byN[k]
+          if g then
+            table.sort(f, function(x, y) return Each(cr, x) < Each(cr, y) end)
+            -- the gone one it replaced: priced at or above it, under twice it (an undercut, rarely by half); first one
+            -- that can't have run out (one that could, has that to explain it), then the closest price
+            for _, j in ipairs(f) do
+              local e, best = Each(cr, j), nil
+              for _, i in ipairs(g) do
+                local ei = Each(pr, i)
+                if not relisted[i] and ei >= e * (1 - 1e-9) and e * 2 >= ei then
+                  local sure = (pr[i + 2] or 0) >= minTl
+                  if not best or (sure and not best.sure) or (sure == best.sure and ei < best.each) then
+                    best = { i = i, sure = sure, each = ei }
+                  end
+                end
+              end
+              if best then relisted[best.i], used[j] = 0, true end
+            end
+          end
+        end
+      end
+      -- 3. a lot bought in part: what's up now at its seller and price each, with less in it and no more time left, is
+      -- its rest, and the difference was bought, whatever its time left (running out takes a whole listing)
+      local byKey, nowKey = {}, {}
+      for _, i in ipairs(gone) do
+        if not relisted[i] then
+          local e = Who(pr[i + 3]) .. "|" .. EachKey(pr[i], pr[i + 1])
+          byKey[e] = byKey[e] or {}
+          table.insert(byKey[e], { n = pr[i], tl = pr[i + 2] or 0, each = Each(pr, i), who = Who(pr[i + 3]) })
+        end
+      end
+      for _, j in ipairs(new) do
+        if not used[j] and (cr[j + 1] or 0) > 0 then
+          local e = Who(cr[j + 3]) .. "|" .. EachKey(cr[j], cr[j + 1])
+          nowKey[e] = nowKey[e] or {}
+          table.insert(nowKey[e], { n = cr[j], tl = cr[j + 2] or 0, each = Each(cr, j) })
+        end
+      end
+      local bought, maxEach = 0, nil
+      local extra = {}   -- with sellers named: units a seller has up now that aren't the rest of a lot of theirs
+      local unsure = {}
+      for e, lots in pairs(byKey) do
+        local rests = nowKey[e] or {}
+        table.sort(rests, function(x, y) if x.tl ~= y.tl then return x.tl > y.tl end return x.n > y.n end)
+        table.sort(lots, function(x, y) if x.n ~= y.n then return x.n < y.n end return x.tl < y.tl end)
+        for _, r in ipairs(rests) do
+          for _, g in ipairs(lots) do
+            if not g.rest and g.n > r.n and g.tl >= r.tl then g.rest, r.of = r.n, true break end
+          end
+        end
+      end
+      -- 3b. listed again cheaper, then bought from before the second scan: a lot gone with no rest at its price, and a
+      -- fresh lot of the same seller at a lower price each with less in it: the difference was bought. (It may be
+      -- someone else's new lot and the old one bought whole: then it's short by the new lot's size. Errs low.)
+      local loose = {}
+      for e, rests in pairs(nowKey) do
+        for _, r in ipairs(rests) do
+          if not r.of and r.tl >= veryLong then loose[#loose + 1] = { n = r.n, each = r.each, who = e:match("^(.-)|"), r = r } end
+        end
+      end
+      if #loose > 0 then
+        table.sort(loose, function(x, y) return x.each < y.each end)
+        local left = {}
+        for _, lots in pairs(byKey) do for _, g in ipairs(lots) do if not g.rest then left[#left + 1] = g end end end
+        table.sort(left, function(x, y)
+          if x.each ~= y.each then return x.each < y.each end
+          if x.tl ~= y.tl then return x.tl > y.tl end
+          return x.n < y.n
+        end)
+        for _, f in ipairs(loose) do
+          local best
+          for _, g in ipairs(left) do
+            if not g.rest and g.who == f.who and g.n > f.n and f.each < g.each * (1 - 1e-6) and f.each * 2 >= g.each then
+              local sure = g.tl >= minTl
+              if not best or (sure and not best.sure) then best = { g = g, sure = sure } end
+              if sure then break end
+            end
+          end
+          if best then best.g.rest, best.g.restEach, f.r.of = f.n, f.each, true end
+        end
+      end
+      for e, lots in pairs(byKey) do
+        for _, g in ipairs(lots) do
+          if g.rest then
+            bought = bought + (g.n - g.rest)
+            local at = g.restEach or g.each
+            if not maxEach or at > maxEach then maxEach = at end
+          elseif g.tl >= minTl then
+            g.sure = true
+          else
+            unsure[#unsure + 1] = g
+          end
+        end
+        if owners then
+          for _, r in ipairs(nowKey[e] or {}) do
+            if not r.of and lots[1] and lots[1].who ~= "" then extra[lots[1].who] = (extra[lots[1].who] or 0) + r.n end
+          end
+        end
+      end
+      if owners then
+        for e, rests in pairs(nowKey) do
+          if not byKey[e] then
+            local who = e:match("^(.-)|")
+            if who ~= "" then for _, r in ipairs(rests) do extra[who] = (extra[who] or 0) + r.n end end
+          end
+        end
+      end
+      -- 4. a whole listing gone that couldn't have run out was bought (less what its seller put up again elsewhere)
+      for _, lots in pairs(byKey) do
+        for _, g in ipairs(lots) do
+          if g.sure then
+            local n2 = g.n
+            if g.who ~= "" and (extra[g.who] or 0) > 0 then
+              local r2 = math.min(extra[g.who], n2)
+              extra[g.who], n2 = extra[g.who] - r2, n2 - r2
+            end
+            if n2 > 0 then
+              bought = bought + n2
+              if not maxEach or g.each > maxEach then maxEach = g.each end
+            end
+          end
+        end
+      end
+      -- 5. one that could have run out was bought when something dearer was: buyers take the cheapest first (the game
+      -- sells a stackable from the cheapest listings up), so it went before the dearer one did. At the same price it
+      -- can't be told from one that ran out, so it isn't counted (errs low)
+      if maxEach and gapSec < LONG_GAP then
+        local atTop = {}
+        for _, g in ipairs(unsure) do
+          if g.each < maxEach * (1 - 1e-6) then bought = bought + g.n
+          elseif g.each <= maxEach * (1 + 1e-6) then atTop[#atTop + 1] = g end
+        end
+        -- at the dearest price bought at, the ones that could have run out were bought at the rate the ones that
+        -- couldn't were, at that price
+        if #atTop > 0 then
+          local sureUnits, sureBought, shortUnits, shortBought = 0, 0, 0, 0
+          for i = 1, #pr, 4 do
+            if (pr[i + 1] or 0) > 0 and (pr[i] or 0) > 0 and math.abs(Each(pr, i) - maxEach) <= maxEach * 1e-6 then
+              if (pr[i + 2] or 0) >= minTl then sureUnits = sureUnits + pr[i] else shortUnits = shortUnits + pr[i] end
+            end
+          end
+          for _, lots in pairs(byKey) do
+            for _, g in ipairs(lots) do
+              if math.abs(g.each - maxEach) <= maxEach * 1e-6 then
+                if g.rest and not g.restEach then
+                  if g.tl >= minTl then sureBought = sureBought + (g.n - g.rest) else shortBought = shortBought + (g.n - g.rest) end
+                elseif g.sure then sureBought = sureBought + g.n end
+              end
+            end
+          end
+          if sureUnits > 0 then
+            local rate = math.min(1, sureBought / sureUnits)
+            local goneShort = 0
+            for _, g in ipairs(atTop) do goneShort = goneShort + g.n end
+            bought = bought + math.max(0, math.min(goneShort, rate * shortUnits - shortBought))
+          end
+        end
+      end
+      -- 5b. over a long stretch (2 hours or more) one that could have run out may well have: it counts by how likely it
+      -- is it was bought rather than ran out (finished below, once the whole market's been seen). This item's listings
+      -- that couldn't run out: how much of each was bought (all of a whole one gone, part of one bought in part)
+      if long then
+        local frac = 0
+        for _, lots in pairs(byKey) do
+          for _, g in ipairs(lots) do
+            if g.tl >= minTl then
+              if g.rest then frac = frac + (g.n - g.rest) / g.n elseif g.sure then frac = frac + 1 end
+            end
+          end
+        end
+        mFrac = mFrac + frac
+        for _, lots in pairs(byKey) do
+          for _, g in ipairs(lots) do
+            local at = g.rest and (g.restEach or g.each)
+            if at and (not stayMin or at < stayMin) then stayMin = at end
+          end
+        end
+        if #unsure > 0 then
+          pending[id] = { bought = bought, unsure = unsure, frac = frac, lots = sureLots, maxEach = maxEach, stayMin = stayMin }
+        end
+      end
+      if not pending[id] then
+        local whole = math.floor(bought + 0.5)
+        if whole > 0 then sold[id] = whole end
+      end
+    end
+    n = n + 1
+    if yield and n % 200 == 0 then yield() end
+  end
+  -- 5b, finished: the share of an item's sure listings bought (q), leaning on the whole market's share where the item
+  -- has few (as if it had 2 more, sold at the market's rate); each that could have run out counts by the chance it was
+  -- bought rather than ran out (BoughtIfGone).
+  local qm = mLots > 0 and mFrac / mLots or 0
+  for id, e in pairs(pending) do
+    local q = (e.frac + 2 * qm) / (e.lots + 2)
+    local bought = e.bought
+    for _, g in ipairs(e.unsure) do
+      local p
+      if e.stayMin and g.each > e.stayMin * (1 + 1e-6) then
+        p = 0   -- cheaper ones were up all along: buyers would have taken those first, so this one ran out
+      else
+        p = BoughtIfGone(g.tl, gapSec, veryLong, q)
+        -- something dearer was bought: if this one was still up then, it went first (buyers take the cheapest)
+        if e.maxEach and g.each < e.maxEach * (1 - 1e-6) then p = math.max(p, StillUp(g.tl, gapSec, veryLong)) end
+      end
+      bought = bought + g.n * p
+    end
+    local whole = math.floor(bought + 0.5)
+    if whole > 0 then sold[id] = whole end
+  end
+  return sold
+end
+MW.SoldBetween = Sold
+
+-- Two scans' listings of each item that changed between them, as text a guildmate can count sales from with their
+-- own rule: "id|count:buyout:timeLeft[:seller];...|<the same, second scan>" a line. Items with the same listings in
+-- both are left out. owners: keep sellers' names.
+function MW.DiffText(prev, cur, owners, yield)
+  local function List(r)
+    if not r then return "" end
+    local parts = {}
+    for i = 1, #r, 4 do
+      parts[#parts + 1] = r[i] .. ":" .. r[i + 1] .. ":" .. (r[i + 2] or 0) .. ((owners and (r[i + 3] or "") ~= "") and (":" .. r[i + 3]) or "")
+    end
+    table.sort(parts)
+    return table.concat(parts, ";")
+  end
+  local lines, n = {}, 0
+  local seen = {}
+  for id, r in pairs(prev) do
+    seen[id] = true
+    local a, b = List(r), List(cur[id])
+    if a ~= b then lines[#lines + 1] = id .. "|" .. a .. "|" .. b end
+    n = n + 1
+    if yield and n % 300 == 0 then yield() end
+  end
+  for id, r in pairs(cur) do
+    if not seen[id] then lines[#lines + 1] = id .. "|" .. "|" .. List(r) end
+  end
+  return table.concat(lines, "\n")
+end
+
+-- Back from that text: two sets of rows as Sold takes them.
+function MW.DiffRows(text)
+  local prev, cur = {}, {}
+  local function Into(t, id, list)
+    for one in list:gmatch("[^;]+") do
+      local c, b, tl, who = one:match("^(%d+):(%d+):(%d+):?(.*)$")
+      if c then
+        local r = t[id]
+        if not r then r = {} t[id] = r end
+        local k = #r
+        r[k + 1], r[k + 2], r[k + 3], r[k + 4] = tonumber(c), tonumber(b), tonumber(tl), who or ""
+      end
+    end
+  end
+  for line in (text or ""):gmatch("[^\n]+") do
+    local id, a, b = line:match("^(%d+)|([^|]*)|(.*)$")
+    if id then
+      id = tonumber(id)
+      Into(prev, id, a)
+      Into(cur, id, b)
+      if not prev[id] then prev[id] = {} end
+    end
+  end
+  return prev, cur
+end
+
+local function Overlaps(m, a, b)
+  for _, sp in ipairs(m.spans) do
+    if a < sp[2] and b > sp[1] then return true end
+  end
+  return false
+end
+
+-- How much of a to b no counted pair covers yet, as a share (0-1). Sales of a pair that partly overlaps what's counted
+-- (yours and a guildmate's scans covering some of the same hours) count only for the hours that are new.
+local function Uncovered(m, a, b)
+  if b <= a then return 0 end
+  local cuts = {}
+  for _, sp in ipairs(m.spans) do
+    local x, y = math.max(a, sp[1]), math.min(b, sp[2])
+    if y > x then cuts[#cuts + 1] = { x, y } end
+  end
+  table.sort(cuts, function(p, q) return p[1] < q[1] end)
+  local covered, reach = 0, a
+  for _, c in ipairs(cuts) do
+    if c[2] > reach then
+      covered = covered + c[2] - math.max(c[1], reach)
+      reach = c[2]
+    end
+  end
+  return math.max(0, (b - a - covered) / (b - a))
+end
+
+local SHARE_DAYS = 7   -- pairs kept whole this long, to send to guildmates who missed them
+-- How sales are counted, sent with each pair: 3 is Sold as it is now (Marketwright 0.7: lots bought in part, relists,
+-- cheap listings with little time left). A guildmate's pair counted an older way is skipped.
+local SALES_V = 3
+
+local function SoldText(sold)
+  local parts = {}
+  for id, n in pairs(sold) do parts[#parts + 1] = id .. ":" .. n end
+  return table.concat(parts, ",")
+end
+
+local function SoldFromText(text)
+  local sold = {}
+  for id, n in (text or ""):gmatch("(%d+):(%d+)") do sold[tonumber(id)] = tonumber(n) end
+  return sold
+end
+
+-- Counts the sales between two scans, a and b seconds, into b's day: for the share of those hours not counted yet
+-- (all of it, mostly). id: the pair's name, the same for every copy that hears of it (who scanned, when); by: who.
+-- Returns false when it added nothing (those hours were counted already).
+-- How busy each hour of your day is, from every item's sales in the scans (last `days`): a weight an hour, 1 for an
+-- average hour, the day adding up to 24. Until enough of the day has been scanned (6 hours of it, 3 hours each), all
+-- 1: sales a day are then sales an hour scanned times 24.
+local hourCache
+HourWeights = function(m, days)
+  local today = DayOf(Now())
+  local key = today .. ":" .. days .. ":" .. #m.spans
+  if hourCache and hourCache.key == key then return hourCache.w end
+  local hh, hu = {}, {}
+  for d = today - days + 1, today do
+    local e = m.days[d]
+    if e and e.hh then
+      for h = 0, 23 do hh[h] = (hh[h] or 0) + (e.hh[h] or 0) hu[h] = (hu[h] or 0) + (e.hu and e.hu[h] or 0) end
+    end
+  end
+  local rates, sum, n = {}, 0, 0
+  for h = 0, 23 do
+    if (hh[h] or 0) >= 3 then rates[h] = hu[h] / hh[h] sum = sum + rates[h] n = n + 1 end
+  end
+  local w = {}
+  if n >= 6 and sum > 0 then
+    local mean = sum / n
+    local total = 0
+    for h = 0, 23 do
+      w[h] = rates[h] and math.max(0.25, math.min(4, rates[h] / mean)) or 1
+      total = total + w[h]
+    end
+    for h = 0, 23 do w[h] = w[h] * 24 / total end
+  else
+    for h = 0, 23 do w[h] = 1 end
+  end
+  hourCache = { key = key, w = w }
+  return w
+end
+MW.HourWeights = function(days) local m = Market() return m and HourWeights(m, days or 14) end
+
+-- A day's scanned hours, weighed by how busy those hours are: an evening hour counts for more of the day's sales.
+Weighed = function(e, w)
+  if not e.hh then return e.h or 0 end
+  local t = 0
+  for h = 0, 23 do t = t + (e.hh[h] or 0) * w[h] end
+  return t
+end
+
+local function AddSales(m, a, b, sold, source, id, by, v)
+  local share = Uncovered(m, a, b)
+  if share * (b - a) < 15 * 60 then
+    Log("sales %s: those hours were counted already", source)
+    if id then table.insert(m.spans, { a, b, id }) end
+    return false
+  end
+  local hours = (b - a) / 3600 * share
+  local d = DayOf(b)
+  local e = m.days[d]
+  if not e then e = { h = 0, s = {} } m.days[d] = e end
+  e.h = e.h + hours
+  local units, items = 0, 0
+  for iid, n in pairs(sold) do
+    e.s[iid] = (e.s[iid] or 0) + n * share
+    units, items = units + n, items + 1
+  end
+  -- by the hour of your day: hours scanned, and how busy the market was (each item's sales, up to 20 an hour of the
+  -- stretch, so one heavy seller doesn't speak for the market), for weighing what a day's sales are
+  e.hh, e.hu = e.hh or {}, e.hu or {}
+  local spanH = (b - a) / 3600
+  local busy = 0
+  for _, n in pairs(sold) do busy = busy + math.min(n, 20 * spanH) end
+  local t = a
+  while t < b do
+    local hr = tonumber(date("%H", t))
+    local nextT = math.min(b, t - (t % 3600) + 3600)
+    local part = (nextT - t) / 3600
+    e.hh[hr] = (e.hh[hr] or 0) + part * share
+    e.hu[hr] = (e.hu[hr] or 0) + busy * part / spanH * share
+    t = nextT
+  end
+  hourCache = nil
+  table.insert(m.spans, { a, b, id })
+  if id then
+    m.pairs = m.pairs or {}
+    local enc, data = Pack(SoldText(sold))
+    m.pairs[id] = { a = a, b = b, by = by, enc = enc, data = data, v = v or SALES_V }
+  end
+  Log("sales %s: %.1f hours (%d%% new), %d units of %d items", source, hours, math.floor(share * 100 + 0.5), units, items)
+  return true
+end
+
+local function HasPair(m, id)
+  if not id then return false end
+  for _, sp in ipairs(m.spans) do if sp[3] == id then return true end end
+  return false
+end
+
+local function Prune(m)
+  local today = DayOf(Now())
+  for d in pairs(m.days) do
+    if today - d >= KEEP_DAYS then m.days[d] = nil end
+  end
+  local keep = {}
+  for _, sp in ipairs(m.spans) do if Now() - sp[2] < KEEP_DAYS * DAY then keep[#keep + 1] = sp end end
+  m.spans = keep
+  for id, pr in pairs(m.pairs or {}) do if Now() - pr.b > SHARE_DAYS * DAY then m.pairs[id] = nil end end
+  for id, b in pairs(m.skipPairs or {}) do if Now() - b > SHARE_DAYS * DAY then m.skipPairs[id] = nil end end
+  for id, se in pairs(m.searched or {}) do if Now() - se.t > SHARE_DAYS * DAY then m.searched[id] = nil end end
+  -- the auction house list's prices: only until a scan is newer
+  for id, br in pairs(m.browsed or {}) do if not m.scanAt or br.t < m.scanAt or Now() - br.t > DAY then m.browsed[id] = nil end end
+  while #m.scans > 60 do table.remove(m.scans, 1) end
+end
+
+-- The latest prices from one scan's rows: "id,lowest,listed,value" a line, and how many items.
+-- Each item's line: id, lowest each, how many listed, typical price, and (when the scan says who's selling) how many
+-- others sell it within 5% of the lowest: who a sale of yours competes with.
+local NEAR_LOW = 1.05
+local function Snapshot(rows, yield)
+  local lines, n = {}, 0
+  local me = (MW.Me and MW.Me() or ""):gsub("%-.*$", "")
+  for id, r in pairs(rows) do
+    local units = {}
+    local listed = 0
+    for i = 1, #r, 4 do
+      units[#units + 1] = { r[i + 1] / r[i], r[i] }
+      listed = listed + r[i]
+    end
+    local typical = Typical(units)
+    local low = units[1][1]
+    local sellers, named = {}, false
+    for i = 1, #r, 4 do
+      local owner = r[i + 3]
+      if type(owner) == "string" and owner ~= "" then
+        named = true
+        if r[i + 1] / r[i] <= low * NEAR_LOW and owner:gsub("%-.*$", "") ~= me then sellers[owner] = true end
+      end
+    end
+    local near = 0
+    for _ in pairs(sellers) do near = near + 1 end
+    n = n + 1
+    lines[n] = id .. "," .. math.floor(low + 0.5) .. "," .. listed .. "," .. math.floor(typical + 0.5) .. (named and ("," .. near) or "")
+    if yield and n % 300 == 0 then yield() end
+  end
+  return table.concat(lines, "\n"), n
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Work a little a frame
+
+-- Returns step: calling it with rush set runs it on, without waiting for the next frame, while rush() says so.
+local function Run(name, body, done)
+  local co = coroutine.create(body)
+  local function step(rush)
+    if coroutine.status(co) == "dead" then return end
+    local t0 = debugprofilestop and debugprofilestop() or 0
+    repeat
+      local ok, err = coroutine.resume(co, coroutine.yield)
+      if not ok then
+        Log("%s error: %s", name, tostring(err))
+        if done then done(false, err) end
+        return
+      end
+    until coroutine.status(co) == "dead" or ((not rush or not rush()) and (not debugprofilestop or debugprofilestop() - t0 > BUDGET))
+    if coroutine.status(co) == "dead" then
+      if done then done(true) end
+    elseif not rush then
+      C_Timer.After(0, step)
+    end
+  end
+  step()
+  return step
+end
+
+-- For the other files (Sync.lua, AH.lua, Inventory.lua).
+MW.I = {
+  Now = Now, DayOf = DayOf, Log = Log, Say = Say, Market = Market, Pack = Pack, Unpack = Unpack, Run = Run,
+  AddSales = AddSales, Overlaps = Overlaps, Uncovered = Uncovered, HasPair = HasPair, Prune = Prune, SoldText = SoldText,
+  SoldFromText = SoldFromText, KEEP_DAYS = KEEP_DAYS, SHARE_DAYS = SHARE_DAYS, DAY = DAY,
+  ResetItems = function() itemsCache = nil end, Items = Items, INTRA_KEEP = INTRA_KEEP, SALES_V = SALES_V,
+  Sold = Sold, MAX_GAP = MAX_GAP, TakeDiff = function(id) local d = S.diff if d and d.id == id then return d end end,
+  DB = function() return DB end,
+}
+
+---------------------------------------------------------------------------------------------------------------------
+-- The full scan
+
+-- Whether a scan can be asked for now, and the seconds until it can.
+function MW.CanScan()
+  if not (S.ahOpen and C_AuctionHouse and C_AuctionHouse.ReplicateItems) then return false, nil end
+  local last = DB and DB.lastRequest or 0
+  local hp = rawget(_G, "Hammerprice")
+  if hp and hp.db and hp.db.lastFullScan then last = math.max(last, hp.db.lastFullScan) end
+  local wait = last + COOLDOWN - Now()
+  return wait <= 0, math.max(0, wait)
+end
+
+function MW.Scan(byHand)
+  if not MW.On() then if byHand then Say("Marketwright is off. /mw on to turn it on.") end return end
+  if S.reading then if byHand then Say("already reading a scan.") end return end
+  local ok, wait = MW.CanScan()
+  if not ok then
+    if byHand then
+      if not S.ahOpen then Say("open the auction house first.")
+      else Say("the game allows the next full scan in " .. math.ceil((wait or 0) / 60) .. " min.") end
+    end
+    return
+  end
+  DB.lastRequest = Now()
+  S.asked = GetTime()
+  Log("asked for a full scan")
+  if byHand then Say("scanning. Stay at the auction house until it's read.") end
+  C_AuctionHouse.ReplicateItems()
+end
+
+-- The scan's list came: read it, then its prices and sales.
+-- Reading the list takes a few seconds, a little each frame. Closing the auction house partway through reads the
+-- rest at once (a moment's pause), while the client still has it: a scan isn't lost to closing too soon. When the
+-- client has already let it go, the scan is dropped, and the last one stays the latest.
+local function ReadScan()
+  if S.reading then return end
+  S.reading, S.listWaiting = true, false
+  local started = GetTime()
+  local at = Now()
+  local m = Market()
+  local result = {}
+  S.rush = false
+  S.readStep = Run("scan", function(yield)
+    local n = C_AuctionHouse.GetNumReplicateItems() or 0
+    Log("scan list: %d auctions", n)
+    if n == 0 then
+      if S.ahOpen then result.empty = true else result.closed = true end
+      return
+    end
+    local rows, auctions, lines, minTl, maxTl, missing, named = {}, 0, {}, 9, 0, 0, false
+    for i = 0, n - 1 do
+      local _, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(i)
+      if not itemID then missing = missing + 1 end
+      if itemID and (buyout or 0) > 0 and (count or 0) > 0 then
+        local tl = C_AuctionHouse.GetReplicateItemTimeLeft and C_AuctionHouse.GetReplicateItemTimeLeft(i)
+        if type(tl) == "number" then
+          if tl < minTl then minTl = tl end
+          if tl > maxTl then maxTl = tl end
+        else
+          tl = 0   -- not known: never counts as sure to be up
+        end
+        owner = owner or ""
+        if owner ~= "" then named = true end
+        local r = rows[itemID]
+        if not r then r = {} rows[itemID] = r end
+        local k = #r
+        r[k + 1], r[k + 2], r[k + 3], r[k + 4] = count, buyout, tl, owner
+        auctions = auctions + 1
+        lines[auctions] = itemID .. "," .. count .. "," .. buyout .. ",0," .. tl .. "," .. owner
+      end
+      if i % 400 == 399 then
+        S.readFrac = 0.8 * (i + 1) / n
+        -- closed, and the client let the list go: what's left can't be read
+        if not S.ahOpen and (C_AuctionHouse.GetNumReplicateItems() or 0) ~= n then result.closed = true return end
+        yield()
+      end
+    end
+    -- the last rows too: closed and let go while they were read
+    if not S.ahOpen and (C_AuctionHouse.GetNumReplicateItems() or 0) ~= n then result.closed = true return end
+    S.rush = false
+    if missing > n * 0.1 then
+      Log("scan list: %d of %d rows empty", missing, n)
+      result.closed = not S.ahOpen
+      result.empty = S.ahOpen
+      return
+    end
+    -- time left is 1-4 on this client (4: more than 12 hours); a 0-3 client counts from 0
+    local veryLong = (maxTl < 4 and minTl == 0) and 3 or 4
+    S.readFrac = 0.85
+    result.items, result.itemCount = Snapshot(rows, yield)
+    S.readFrac = 0.92
+    -- sales since the scan before
+    local prev = m.prev
+    if prev and prev.t and at - prev.t >= MIN_GAP and at - prev.t <= MAX_GAP then
+      local csv = Unpack(prev.enc, prev.data)
+      if csv then
+        yield()
+        local prows, powners = ParseRows(csv, yield)
+        local sold = Sold(prows, rows, at - prev.t, prev.veryLong or veryLong, powners and named, yield)
+        result.sold, result.from = sold, prev.t
+        -- the listings that changed, for guildmates to count with their own rule
+        result.diff = MW.DiffText(prows, rows, (powners and named) and true or false, yield)
+        result.diffVeryLong = prev.veryLong or veryLong
+      end
+    elseif prev and prev.t then
+      Log("scan before was %.1f hours earlier: no sales counted", (at - prev.t) / 3600)
+    end
+    yield()
+    local enc, data = Pack("key,count,buyout,minBid,timeLeft,owner\n" .. table.concat(lines, "\n"))
+    result.prev = { t = at, enc = enc, data = data, veryLong = veryLong, auctions = auctions }
+    result.auctions = auctions
+  end, function(ok)
+    S.reading, S.rush, S.readStep, S.readFrac = false, false, nil, nil
+    if not ok then
+      S.scanned = { t = GetTime(), text = "Marketwright: couldn't read the scan (/mw log)" }
+      Say("couldn't read the scan. /mw log shows why.")
+      return
+    end
+    if result.closed then
+      S.scanned = { t = GetTime(), text = "Marketwright: closed before the scan was read" }
+      Say("the auction house closed before the scan was read. Next time, stay a few seconds.")
+      return
+    end
+    if result.empty then Log("empty scan list") S.scanned = { t = GetTime(), text = "Marketwright: the scan came back empty" } return end
+    S.scanned = { t = GetTime(), ok = true, text = "Marketwright: scan read, " .. Commas(result.auctions) .. " auctions" }
+    m.items, m.itemCount, m.scanAt, m.auctions = result.items, result.itemCount, at, result.auctions
+    MW.NoteDaily(result.items, at)
+    m.from = nil
+    if MW.History then MW.History.NoteSnapshot(result.items, at) end
+    m.prev = result.prev
+    local pairId
+    if result.sold then
+      pairId = MW.Me() .. "@" .. at
+      AddSales(m, result.from, at, result.sold, "scan", pairId, MW.Me())
+      if result.diff then
+        S.diff = { id = pairId, a = result.from, b = at, veryLong = result.diffVeryLong, text = result.diff }
+      end
+    end
+    table.insert(m.scans, { t = at, n = result.auctions, items = result.itemCount, s = math.floor((GetTime() - started) * 10) / 10 })
+    Prune(m)
+    itemsCache = nil
+    local _, _, _, hours, days = MW.Status()
+    Say(("read %s auctions of %s items.%s"):format(Commas(result.auctions), Commas(result.itemCount),
+      hours > 0 and (" Sales from " .. math.floor(hours + 0.5) .. " hours of scans over " .. days .. (days == 1 and " day." or " days."))
+      or " Sales start with your next scan, 15 minutes to 11 hours from now."))
+    Changed()
+    if MW.Sync then MW.Sync.Scanned(pairId) end
+  end)
+end
+MW.ReadScan = ReadScan
+
+---------------------------------------------------------------------------------------------------------------------
+-- Scans Hammerprice saved before Marketwright: read once for their sales (they have no sellers, so a cancel and
+-- relist can look like a sale), and the newest for prices when it's newer than any of ours.
+
+function MW.ImportHammerprice()
+  local hp = rawget(_G, "Hammerprice")
+  local exp = (hp and hp.export) or rawget(_G, "HammerpriceExport")
+  if S.importing or not (DB and type(exp) == "table" and type(exp.scans) == "table") then return end
+  local m = Market()
+  local fac = UnitFactionGroup and UnitFactionGroup("player")
+  local hpKey
+  if hp and hp.Market and hp.Market.Current then
+    local ok, key = pcall(hp.Market.Current)
+    if ok then hpKey = key end
+  end
+  local scans = {}
+  for _, sc in ipairs(exp.scans) do
+    if sc.kind == "full" and sc.time and sc.data and sc.faction == fac and (sc.market == hpKey or (not hpKey and sc.realm == GetRealmName())) then
+      scans[#scans + 1] = sc
+    end
+  end
+  table.sort(scans, function(a, b) return a.time < b.time end)
+  DB.imported = DB.imported or {}
+  local todo = {}
+  for i = 2, #scans do
+    local a, b = scans[i - 1], scans[i]
+    local gap = b.time - a.time
+    local id = tostring(a.id) .. ">" .. tostring(b.id)
+    if not DB.imported[id] and gap >= MIN_GAP and gap <= MAX_GAP and Now() - b.time < KEEP_DAYS * DAY then
+      todo[#todo + 1] = { a = a, b = b, id = id }
+    end
+  end
+  local newest = scans[#scans]
+  local snapshot = newest and (not m.scanAt or newest.time > m.scanAt) and newest or nil
+  if #todo == 0 and not snapshot then return end
+  S.importing = true
+  Log("importing %d pair(s) of Hammerprice scans%s", #todo, snapshot and ", and its newest for prices" or "")
+  Run("import", function(yield)
+    local cache = {}
+    local function rows(sc)
+      if cache[sc.id] == nil then
+        local csv = Unpack(sc.encoding, sc.data)
+        cache[sc.id] = csv and (ParseRows(csv, yield)) or false
+      end
+      return cache[sc.id] or nil
+    end
+    for _, t in ipairs(todo) do
+      local a, b = rows(t.a), rows(t.b)
+      if a and b then
+        local sold = Sold(a, b, t.b.time - t.a.time, 4, false, yield)
+        AddSales(m, t.a.time, t.b.time, sold, "Hammerprice", "hp:" .. t.id, MW.Me())
+        DB.imported[t.id] = true
+      end
+      cache[t.a.id] = nil
+    end
+    if snapshot then
+      local r = rows(snapshot)
+      if r then
+        local auctions = 0
+        for _, list in pairs(r) do auctions = auctions + math.floor(#list / 4) end
+        m.items, m.itemCount = Snapshot(r, yield)
+        MW.NoteDaily(m.items, snapshot.time)
+        m.scanAt, m.auctions = snapshot.time, auctions
+        if MW.History then MW.History.NoteSnapshot(m.items, m.scanAt) end
+        -- the next scan of ours counts sales from it (no sellers in it, so matched without them)
+        m.prev = { t = snapshot.time, enc = snapshot.encoding, data = snapshot.data, veryLong = 4, auctions = auctions }
+      end
+    end
+  end, function(ok)
+    S.importing = false
+    if not ok then return end
+    Prune(m)
+    itemsCache = nil
+    Changed()
+  end)
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Item tooltips: lowest, typical, how many sell a day. In place of Hammerprice's (its own setting is left as it was:
+-- it's switched off only while Marketwright runs, and back before the game saves).
+
+local LABEL, VALUE, MUTED = { 0.42, 0.78, 1 }, { 0.92, 0.92, 0.92 }, { 0.6, 0.6, 0.62 }
+
+-- Hammerprice's 14-day market value, for an item not listed at the latest scan.
+local function HammerpriceTypical(id)
+  local hp = rawget(_G, "Hammerprice")
+  if not (hp and hp.Sources and hp.Sources.Get) then return nil end
+  local ok, v = pcall(hp.Sources.Get, tostring(id), "market")
+  return ok and type(v) == "number" and v > 0 and v or nil
+end
+
+local function TooltipLines(tt, id)
+  if not (DB and DB.tooltip and id and MW.On()) then return end
+  local low, listed, typical, at = MW.Item(id)
+  if not at then return end
+  local perDay = MW.SoldPerDay(id)
+  local history, seenAt = false, nil
+  if not low then
+    local usual, t, _
+    if MW.History then usual, _, t = MW.History.Get(id) end
+    if usual then typical, seenAt = usual, t else typical = HammerpriceTypical(id) end
+    history = true
+  end
+  if not low and not typical and not perDay then return end
+  local function row(left, right, c)
+    c = c or VALUE
+    tt:AddDoubleLine("  " .. left, right, MUTED[1], MUTED[2], MUTED[3], c[1], c[2], c[3])
+  end
+  tt:AddLine(" ")
+  -- whose: a guildmate's scan when the price is from it; a search of yours (newer than the scan) is yours
+  local m = Market()
+  local from = m.from
+  local searched = m.searched and m.searched[id]
+  local browsed = m.browsed and m.browsed[id]
+  local mine = (searched and searched.t == at and (not m.scanAt or searched.t > m.scanAt))
+    or (browsed and browsed.t == at and (not m.scanAt or browsed.t > m.scanAt))
+  local by = (not mine and from and from:gsub("%-.*$", "") ~= MW.Me():gsub("%-.*$", "")) and (" by " .. from:gsub("%-.*$", "")) or ""
+  tt:AddDoubleLine("Marketwright", (mine and "searched " or "scanned ") .. Ago(at) .. by, LABEL[1], LABEL[2], LABEL[3], MUTED[1], MUTED[2], MUTED[3])
+  -- one price: the typical one; the lowest too only when it's well under (more than a tenth)
+  if low then
+    local note = Commas(listed) .. " listed"
+    if typical and low < typical * 0.9 then note = note .. ", lowest " .. MW.Money(low) end
+    row("Price", MW.Money(typical or low) .. "  (" .. note .. ")")
+  else
+    row("Price", "none listed" .. (typical and ("  (usually " .. MW.Money(typical)
+      .. (seenAt and (", seen " .. Ago(seenAt)) or "") .. ")") or ""), MUTED)
+  end
+  if perDay then
+    -- under one a day: one decimal, or "under 0.1" (none only when none were seen)
+    local text
+    if perDay >= 0.95 then text = "about " .. Commas(math.floor(perDay + 0.5)) .. " a day"
+    elseif perDay >= 0.05 then text = "about " .. (math.floor(perDay * 10 + 0.5) / 10) .. " a day"
+    elseif perDay > 0 then text = "under 0.1 a day"
+    else text = "none in your scans" end
+    row("Sells", text, perDay >= 0.05 and VALUE or MUTED)
+  end
+end
+
+-- Hammerprice's item tooltip off while Marketwright's is on, unless you keep both (/mw hp).
+local function QuietHammerprice()
+  local hp = rawget(_G, "Hammerprice")
+  local s = hp and hp.db and hp.db.settings and hp.db.settings.tooltip
+  if type(s) ~= "table" then return end
+  if S.hpTip == nil then S.hpTip = s.enabled end
+  if DB.tooltip and not DB.keepHammerprice and not DB.off then s.enabled = false else s.enabled = S.hpTip end
+end
+
+local function RestoreHammerprice()
+  local hp = rawget(_G, "Hammerprice")
+  local s = hp and hp.db and hp.db.settings and hp.db.settings.tooltip
+  if type(s) == "table" and S.hpTip ~= nil then s.enabled = S.hpTip end
+end
+
+MW.QuietHammerprice = function() if DB then QuietHammerprice() end end
+
+local function HookTooltips()
+  if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tt, data)
+      if tt ~= GameTooltip and tt ~= ItemRefTooltip then return end
+      local id = data and data.id
+      if not id and tt.GetItem then
+        local _, link = tt:GetItem()
+        id = link and tonumber(link:match("item:(%d+)"))
+      end
+      pcall(TooltipLines, tt, id)
+    end)
+  elseif GameTooltip and GameTooltip.HookScript then
+    GameTooltip:HookScript("OnTooltipSetItem", function(tt)
+      local _, link = tt:GetItem()
+      local id = link and tonumber(link:match("item:(%d+)"))
+      pcall(TooltipLines, tt, id)
+    end)
+  end
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Events
+
+local ev = CreateFrame("Frame")
+local handlers = {}
+local function On(event, fn) handlers[event] = fn ev:RegisterEvent(event) end
+ev:SetScript("OnEvent", function(_, event, ...)
+  local fn = handlers[event]
+  if fn then
+    local ok, err = pcall(fn, ...)
+    if not ok then Log("%s error: %s", event, tostring(err)) end
+  end
+end)
+
+On("ADDON_LOADED", function(name)
+  if name ~= "Marketwright" then return end
+  MarketwrightDB = MarketwrightDB or {}
+  DB = MarketwrightDB
+  if DB.autoScan == nil or (not DB.autoScanChosen and DB.autoScan ~= AUTO_SCAN_DEFAULT) then DB.autoScan = AUTO_SCAN_DEFAULT end
+  if DB.tooltip == nil then DB.tooltip = true end
+  -- sales counted before 0.6 took a lot bought in part as all of it sold: those counts are dropped (the scans they
+  -- came from aren't kept, so they can't be counted again); prices stay
+  if (DB.salesV or 1) < SALES_V then
+    local had = false
+    for _, m in pairs(DB.markets or {}) do
+      if next(m.days or {}) or next(m.pairs or {}) then had = true end
+      m.days, m.spans, m.pairs, m.skipPairs = {}, {}, {}, nil
+    end
+    DB.imported = nil   -- Hammerprice's scans, where it still has them, are counted again the new way
+    DB.salesV = SALES_V
+    S.salesReset = had
+  end
+  -- 0.7.1 dropped stretches over 2 hours: the one it dropped here, put back (Restore.lua), counted the long-stretch way
+  if DB.salesGap then
+    local r = MW.RESTORE
+    local m = r and DB.markets and DB.markets[r.market]
+    if m and m.days and m.spans and not HasPair(m, r.id) and Now() - r.b < KEEP_DAYS * DAY then
+      if AddSales(m, r.a, r.b, SoldFromText(r.sold), "put back", r.id, r.by, SALES_V) then S.restored = (r.b - r.a) / 3600 end
+    end
+    DB.salesGap = nil
+  end
+
+  DB.version = 1
+  DB.log = {}
+  HookTooltips()
+  if MW.Kit then MW.Kit.Load() end
+end)
+
+On("PLAYER_LOGIN", function()
+  if S.restored then
+    C_Timer.After(8, function()
+      Say(("the %d hours of sales dropped earlier are back, counted with the new rule for scans far apart."):format(math.floor(S.restored + 0.5)))
+    end)
+  end
+  if S.salesReset then
+    C_Timer.After(8, function()
+      Say("sales counts were reset: before this version, a lot bought in part (91 of 6,000 shot) counted as all of it "
+        .. "sold. They refill as you and the guild scan. Prices are kept.")
+    end)
+  end
+  QuietHammerprice()
+  C_Timer.After(2, QuietHammerprice)
+  C_Timer.After(20, function() pcall(MW.ImportHammerprice) end)
+end)
+
+-- before the game saves: Hammerprice's tooltip setting as you left it
+On("PLAYER_LOGOUT", RestoreHammerprice)
+
+On("AUCTION_HOUSE_SHOW", function()
+  S.ahOpen, S.ahOpenAt = true, GetTime()
+  if not MW.On() then return end
+  if MW.ScanBar then MW.ScanBar() end
+  if DB and DB.autoScan then
+    -- a moment first: another addon's scan (Hammerprice's) counts as ours too
+    C_Timer.After(3, function()
+      if S.ahOpen and MW.On() and not S.reading and not (S.listAt and GetTime() - S.listAt < 120) then MW.Scan(false) end
+    end)
+  end
+end)
+
+On("AUCTION_HOUSE_CLOSED", function()
+  S.ahOpen = false
+  if MW.ScanBarUpdate then C_Timer.After(0, MW.ScanBarUpdate) end
+  -- a scan's list just came, or is being read: read it now, before the client lets it go
+  if S.listWaiting then ReadScan() end
+  if S.reading and S.readStep then
+    S.rush = true
+    local step = S.readStep
+    step(function() return S.rush end)
+    if S.reading and S.readStep then C_Timer.After(0, function() if S.readStep then S.readStep() end end) end
+  end
+end)
+
+On("REPLICATE_ITEM_LIST_UPDATE", function()
+  -- the same list can be announced more than once
+  if S.reading or (S.listAt and GetTime() - S.listAt < 60) then return end
+  S.listAt, S.asked = GetTime(), nil
+  S.listWaiting = true
+  C_Timer.After(0.5, function() if S.listWaiting then ReadScan() end end)
+end)
+
+---------------------------------------------------------------------------------------------------------------------
+-- The scan bar: over the auction house window, what the full scan is doing. Asked for and waiting on the server,
+-- being read (how far), read (how many auctions, for a few seconds); otherwise when the next one can be asked for.
+
+local bar
+local function BarState()
+  local now = GetTime()
+  if S.reading then return ("Marketwright: reading the scan  %d%%"):format(math.floor((S.readFrac or 0) * 100)), S.readFrac or 0, "busy" end
+  if S.listWaiting then return "Marketwright: the scan came, reading it", 0, "busy" end
+  if S.asked and now - S.asked < 90 then return "Marketwright: full scan asked for, waiting on the server", nil, "wait" end
+  if S.scanned and now - S.scanned.t < 12 then return S.scanned.text, 1, S.scanned.ok and "done" or "bad" end
+  local ok, wait = MW.CanScan()
+  if ok then
+    if DB and DB.autoScan then return "Marketwright: full scan starting", nil, "wait" end
+    return "Marketwright: a full scan can run now (/mw scan)", nil, "idle"
+  end
+  return ("Marketwright: next full scan in %d min"):format(math.max(1, math.ceil((wait or 0) / 60))), nil, "idle"
+end
+MW.ScanState = BarState
+
+-- from the theme: busy and waiting the blue, done the green, an error the red, idle a muted fill
+local function BarColors()
+  local T = MW.Kit.T
+  return { busy = T.blue, wait = T.blue, done = T.good, bad = T.bad, idle = T.panel2 }
+end
+function MW.ScanBar()
+  if not bar then
+    bar = CreateFrame("Frame", "MarketwrightScanBar", UIParent)
+    bar:SetSize(340, 20)
+    bar:SetFrameStrata("HIGH")
+    local Kit = MW.Kit
+    Kit.Fill(bar, "BACKGROUND", Kit.T.bg, 0.92)
+    Kit.Border(bar, Kit.T.line)
+    bar.fill = bar:CreateTexture(nil, "ARTWORK")
+    bar.fill:SetPoint("TOPLEFT", 1, -1)
+    bar.fill:SetPoint("BOTTOMLEFT", 1, 1)
+    bar.text = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    bar.text:SetPoint("CENTER")
+    bar.text:SetWidth(330)
+    bar.text:SetWordWrap(false)
+    bar.elapsed = 0
+    bar:SetScript("OnUpdate", function(self, dt)
+      self.elapsed = self.elapsed + (dt or 0)
+      if self.elapsed < 0.1 then return end
+      self.elapsed = 0
+      MW.ScanBarUpdate()
+    end)
+  end
+  bar:ClearAllPoints()
+  local ah = rawget(_G, "AuctionHouseFrame")
+  if ah then bar:SetPoint("BOTTOM", ah, "TOP", 0, 6) else bar:SetPoint("TOP", UIParent, "TOP", 0, -110) end
+  bar:Show()
+  MW.ScanBarUpdate()
+end
+
+function MW.ScanBarUpdate()
+  if not bar then return end
+  if not (S.ahOpen or S.reading) or not MW.On() then bar:Hide() return end
+  -- the wait ran out while you're at the auction house (or the last ask got no answer): auto scan asks now, rather
+  -- than only when the house opens
+  if S.ahOpen and DB and DB.autoScan and GetTime() - (S.ahOpenAt or 0) > 3.5 and not S.reading and not S.listWaiting
+     and not (S.asked and GetTime() - S.asked < 90)
+     and not (S.listAt and GetTime() - S.listAt < 120) and MW.CanScan() then
+    MW.Scan(false)
+  end
+  local text, frac, kind = BarState()
+  bar.text:SetText(text)
+  local colors = BarColors()
+  local c = colors[kind] or colors.idle
+  MW.Kit.Paint(bar.fill, c, kind == "idle" and 0.9 or 0.75)
+  local w = 338
+  if kind == "wait" then
+    -- waiting on the server: a fill that comes and goes
+    frac = 0.15 + 0.15 * math.sin(GetTime() * 4)
+  end
+  bar.fill:SetWidth(math.max(1, w * math.min(1, frac or 1)))
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- /mw
+
+SLASH_MARKETWRIGHT1 = "/mw"
+SLASH_MARKETWRIGHT2 = "/marketwright"
+SlashCmdList.MARKETWRIGHT = function(msg)
+  local raw = strtrim(msg or "")
+  msg = string.lower(raw)
+  if not DB then return end
+  if msg == "scan" then MW.Scan(true)
+  elseif msg:match("^price") or msg:match("^chart") then
+    local what = strtrim(raw:sub(6))
+    if what == "" then
+      Say("/mw price <item link or name>: its last week and 3 days. Or right-click it in the auction house window, "
+        .. "Ctrl+right-click it anywhere.")
+    elseif MW.Charts then
+      local id = MW.Charts.Find(what)
+      if id then MW.Charts.Show(id) else Say("no item called \"" .. what .. "\" seen yet.") end
+    end
+  elseif msg == "sales" then
+    if MW.Charts then MW.Charts.ShowMySales() end
+  elseif msg:match("^chat") then
+    local tab = strtrim(msg:sub(5))
+    if tab == "" then
+      Say("chat lines go to " .. (MW.ChatFrame(DB.chatTab) and ("the " .. (DB.chatTab or "SI") .. " tab") or "the main chat tab")
+        .. ". /mw chat <tab name> to change it.")
+    else
+      DB.chatTab = tab
+      Say(MW.ChatFrame(tab) and ("chat lines go to the " .. tab .. " tab now.") or ("no chat tab called " .. tab .. ": the main one for now."))
+    end
+  elseif msg == "auto" or msg == "auto on" or msg == "auto off" then
+    DB.autoScan = msg == "auto on" or (msg == "auto" and not DB.autoScan)
+    DB.autoScanChosen = true
+    Say("scan when the auction house opens: " .. (DB.autoScan and "on" or "off"))
+  elseif msg == "tip" or msg == "tip on" or msg == "tip off" then
+    DB.tooltip = msg == "tip on" or (msg == "tip" and not DB.tooltip)
+    QuietHammerprice()
+    Say("tooltip: " .. (DB.tooltip and "on, in place of Hammerprice's" or "off, Hammerprice's back"))
+  elseif msg == "hp" then
+    DB.keepHammerprice = not DB.keepHammerprice
+    QuietHammerprice()
+    Say("Hammerprice's tooltip too: " .. (DB.keepHammerprice and "yes" or "no"))
+  elseif msg == "sync" then
+    DB.sync = DB.sync == false
+    Say("sharing with guildmates: " .. (DB.sync ~= false and "on" or "off"))
+  elseif msg == "log" then
+    for _, l in ipairs(LOG) do Out(l) end
+  elseif msg == "debug" then DB.debug = not DB.debug Say("debug " .. (DB.debug and "on" or "off"))
+  elseif msg == "on" or msg == "off" or msg == "toggle" then
+    MW.SetOn(msg == "on" or (msg == "toggle" and not MW.On()))
+  elseif msg == "minimap" then
+    DB.minimapHide = not DB.minimapHide
+    if MW.Settings and MW.Settings.Minimap then MW.Settings.Minimap() end
+    Say("minimap button: " .. (DB.minimapHide and "hidden (/mw minimap brings it back)" or "shown"))
+  elseif msg == "" and MW.Settings then
+    -- the settings window; the status lines are in it, and /mw status still prints them
+    MW.Settings.Toggle()
+  else
+    for _, line in ipairs(MW.StatusLines()) do Say(line) end
+  end
+  if MW.Settings and MW.Settings.Sync then MW.Settings.Sync() end
+end
+
+-- What /mw status prints (and the settings window shows): the last scan, sharing, the commands.
+function MW.StatusLines()
+  local out = {}
+  if not MW.On() then out[#out + 1] = "off: no scans, tooltips or sharing. /mw on to turn it on." end
+  local at, auctions, items, hours, days = MW.Status()
+  if not at then
+    out[#out + 1] = "no scan yet. Open the auction house and it scans on its own (about every 15 minutes)."
+  else
+    local from = Market().from and Market().from:gsub("%-.*$", "")
+    local me = MW.Me():gsub("%-.*$", "")
+    out[#out + 1] = ("last scan %s%s: %s auctions, %s items. Sales from %d hours of scans over %d %s (last 14 days).")
+      :format(Ago(at), (from and from ~= me) and (" (" .. from .. "'s)") or " (yours)", Commas(auctions), Commas(items),
+        math.floor(hours + 0.5), days, days == 1 and "day" or "days")
+  end
+  local peers = MW.Sync and MW.Sync.Peers() or {}
+  if DB.sync == false then out[#out + 1] = "sharing with guildmates: off (/mw sync)"
+  elseif #peers > 0 then out[#out + 1] = "sharing with " .. table.concat(peers, ", ") .. "."
+  else out[#out + 1] = "sharing with guildmates: on, none with Marketwright heard from yet." end
+  out[#out + 1] = "/mw (this window)  ·  /mw status  ·  /mw price <item> (or right-click it at the AH, Ctrl+right-click anywhere)  ·  /mw sales  ·  /mw scan  ·  /mw chat <tab>  ·  /mw auto (scan when the AH opens: " .. (DB.autoScan and "on" or "off") .. ")  ·  /mw tip (tooltip: "
+    .. (DB.tooltip and "on" or "off") .. ")  ·  /mw hp (Hammerprice's tooltip too: " .. (DB.keepHammerprice and "yes" or "no")
+    .. ")  ·  /mw log  ·  /mw on, off  ·  /mw minimap"
+  return out
+end
+
+-- Turns Marketwright on or off (MW.On, above) and says so.
+function MW.SetOn(on)
+  if not DB then return end
+  DB.off = (not on) or nil
+  QuietHammerprice()
+  if not on and bar then bar:Hide() end
+  if on and S.ahOpen and MW.ScanBar then MW.ScanBar() end
+  Say(on and "on." or "off: no scans, tooltips or sharing until /mw on. Saved prices stay, and Craftwright still plans from them.")
+  Changed()
+end

@@ -1,0 +1,362 @@
+-- Marketwright's auction house: searching one item and buying, for Craftwright and anything else.
+--
+--   Marketwright.AH.Ready()                    a search or purchase can go out now
+--   Marketwright.AH.Search(itemID)             every listing of an item; the answer comes to OnResults
+--   Marketwright.AH.OnResults(fn)              fn(kind ("commodity" or "item"), itemID, listings, full)
+--                                              listings: { price (each), qty, buyout (an item auction's), auctionID, own },
+--                                              cheapest first; full false when the server only sent part of a busy one
+--   Marketwright.AH.StartCommodityPurchase(itemID, n) / ConfirmCommodityPurchase(itemID, n) / CancelCommodityPurchase()
+--   Marketwright.AH.BuyAuction(auctionID, buyout)
+--   Marketwright.AH.OnBought(fn)               fn(auctionID) when an item auction is bought
+-- Every full answer also goes into Marketwright's prices (MW.NoteSearch).
+--
+-- Selling, from your bags. The game wants a key or mouse press behind every post, so each is one click.
+--   Marketwright.AH.PostPrice(itemID, price)   the price as the auction house takes it (see Step)
+--   Marketwright.AH.Post(itemID, n, unit)      posts n at unit each for 24 hours: true; "confirm" (the game asks
+--                                              again: the price is far under the usual); or false and why
+--   Marketwright.AH.ConfirmPost()              the second press, for "confirm"
+--   Marketwright.AH.Deposit(itemID, n, unit)   what posting that costs up front (nil with the auction house closed)
+--   Marketwright.AH.DepositEach(itemID)        one's deposit for 24 hours, kept from the last time the house was open
+--   Marketwright.AH.OnPosted(fn)               fn(itemID, n) once it's up; Marketwright.AH.OnError(fn) fn(text)
+--   Marketwright.AH.Listed(itemID)             how many you have up, and when that was seen (your auctions, read
+--                                              each time the auction house opens and after each post)
+
+local MW = Marketwright
+local I = MW.I
+local AH = {}
+MW.AH = AH
+
+local SORTS = { { sortOrder = 0, reverseSort = false } }   -- by price
+local MAX_MORE = 10      -- batches asked for past the first, for a busy item
+local TIMEOUT = 8        -- seconds: answer with what came
+
+local results, bought = {}, {}
+local cur   -- the search in flight: { id, key, kind, count, more, waiting, at }
+
+function AH.OnResults(fn) results[#results + 1] = fn end
+function AH.OnBought(fn) bought[#bought + 1] = fn end
+
+function AH.Ready()
+  return MW.S.ahOpen and C_AuctionHouse and C_AuctionHouse.IsThrottledMessageSystemReady
+    and C_AuctionHouse.IsThrottledMessageSystemReady() or false
+end
+
+local function Commodity(itemID)
+  local out = {}
+  for i = 1, C_AuctionHouse.GetNumCommoditySearchResults(itemID) or 0 do
+    local r = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)
+    if r and (r.unitPrice or 0) > 0 then
+      out[#out + 1] = { price = r.unitPrice, qty = r.quantity or 1, auctionID = r.auctionID, own = r.containsOwnerItem }
+    end
+  end
+  return out
+end
+
+-- An item that doesn't stack listed as "57 at 2s" is 57 auctions at 2s each, bought one at a time.
+local function Items(key)
+  local out = {}
+  local single = C_Item and C_Item.GetItemMaxStackSizeByID and C_Item.GetItemMaxStackSizeByID(key.itemID) == 1
+  for i = 1, C_AuctionHouse.GetNumItemSearchResults(key) or 0 do
+    local r = C_AuctionHouse.GetItemSearchResultInfo(key, i)
+    if r and (r.buyoutAmount or 0) > 0 then
+      local qty = (r.quantity or 0) > 0 and r.quantity or 1
+      local each = single and qty > 1
+      out[#out + 1] = { price = each and r.buyoutAmount or r.buyoutAmount / qty, qty = qty, buyout = r.buyoutAmount,
+                        each = each or nil, auctionID = r.auctionID, own = r.containsOwnerItem }
+    end
+  end
+  table.sort(out, function(a, b) return a.price < b.price end)
+  return out
+end
+
+local function Deliver(kind, itemID, listings, full)
+  if cur and cur.id == itemID then cur = nil end
+  if full then MW.NoteSearch(itemID, listings) end
+  for _, fn in ipairs(results) do
+    local ok, err = pcall(fn, kind, itemID, listings, full)
+    if not ok then I.Log("search answer error: %s", tostring(err)) end
+  end
+end
+
+function AH.Search(itemID)
+  if not (MW.S.ahOpen and C_AuctionHouse and C_AuctionHouse.SendSearchQuery) then return false end
+  local key = C_AuctionHouse.MakeItemKey(itemID)
+  cur = { id = itemID, key = key, count = 0, more = 0, at = GetTime() }
+  C_AuctionHouse.SendSearchQuery(key, SORTS, true)
+  return true
+end
+
+local function AskMore()
+  if not cur then return end
+  if not AH.Ready() then cur.waiting = true return end
+  cur.waiting = false
+  cur.more = cur.more + 1
+  local full
+  if cur.kind == "commodity" then full = C_AuctionHouse.RequestMoreCommoditySearchResults(cur.id)
+  else full = C_AuctionHouse.RequestMoreItemSearchResults(cur.key) end
+  if full then
+    if cur.kind == "commodity" then Deliver("commodity", cur.id, Commodity(cur.id), true)
+    else Deliver("item", cur.id, Items(cur.key), true) end
+  end
+end
+
+-- An answer, or more of one: whole, deliver; a first batch of a busy item, ask for the rest (up to MAX_MORE more).
+local function Answer(kind, itemID, key, added)
+  local ls = kind == "commodity" and Commodity(itemID) or Items(key)
+  local full
+  if kind == "commodity" then full = C_AuctionHouse.HasFullCommoditySearchResults(itemID)
+  else full = C_AuctionHouse.HasFullItemSearchResults(key) end
+  if full then return Deliver(kind, itemID, ls, true) end
+  if not added and #ls == 0 then return end   -- the first batch is still on its way
+  if cur and cur.id == itemID then
+    cur.kind = kind
+    if #ls > cur.count and cur.more < MAX_MORE then
+      cur.count = #ls
+      AskMore()
+      return
+    end
+  end
+  Deliver(kind, itemID, ls, false)
+end
+
+local ev = CreateFrame("Frame")
+local handlers = {
+  COMMODITY_SEARCH_RESULTS_UPDATED = function(itemID) Answer("commodity", itemID, nil, false) end,
+  COMMODITY_SEARCH_RESULTS_ADDED = function(itemID) Answer("commodity", itemID, nil, true) end,
+  ITEM_SEARCH_RESULTS_UPDATED = function(key) if key then Answer("item", key.itemID, key, false) end end,
+  ITEM_SEARCH_RESULTS_ADDED = function(key) if key then Answer("item", key.itemID, key, true) end end,
+  AUCTION_HOUSE_THROTTLED_SYSTEM_READY = function() if cur and cur.waiting then AskMore() end end,
+  AUCTION_HOUSE_PURCHASE_COMPLETED = function(auctionID)
+    for _, fn in ipairs(bought) do pcall(fn, auctionID) end
+  end,
+  AUCTION_HOUSE_CLOSED = function() cur = nil end,
+  -- the auction house's own list (a name typed, a category opened): the lowest and how many are up of each thing in it
+  AUCTION_HOUSE_BROWSE_RESULTS_UPDATED = function() if C_AuctionHouse.GetBrowseResults then MW.NoteBrowse(C_AuctionHouse.GetBrowseResults()) end end,
+  AUCTION_HOUSE_BROWSE_RESULTS_ADDED = function() if C_AuctionHouse.GetBrowseResults then MW.NoteBrowse(C_AuctionHouse.GetBrowseResults()) end end,
+}
+for e in pairs(handlers) do ev:RegisterEvent(e) end
+ev:SetScript("OnEvent", function(_, e, ...)
+  local ok, err = pcall(handlers[e], ...)
+  if not ok then I.Log("%s error: %s", e, tostring(err)) end
+end)
+
+-- A search that's gone quiet: answer with what came.
+C_Timer.NewTicker(1, function()
+  if cur and GetTime() - cur.at > TIMEOUT then
+    local c = cur
+    cur = nil
+    I.Log("search %d: no full answer in %d s", c.id, TIMEOUT)
+    if c.kind == "commodity" then Deliver("commodity", c.id, Commodity(c.id), false)
+    elseif c.kind == "item" then Deliver("item", c.id, Items(c.key), false)
+    else Deliver("item", c.id, {}, false) end
+  end
+end)
+
+AH.Deliver = Deliver   -- for tests
+
+function AH.StartCommodityPurchase(itemID, n) C_AuctionHouse.StartCommoditiesPurchase(itemID, n) end
+function AH.ConfirmCommodityPurchase(itemID, n) C_AuctionHouse.ConfirmCommoditiesPurchase(itemID, n) end
+function AH.CancelCommodityPurchase() C_AuctionHouse.CancelCommoditiesPurchase() end
+function AH.BuyAuction(auctionID, buyout) C_AuctionHouse.PlaceBid(auctionID, math.floor(buyout)) end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Selling
+
+local DURATION = 2       -- 24 hours
+local posted, errors = {}, {}
+local posting            -- the post in flight: { id, n, unit, kind, loc, at }
+function AH.OnPosted(fn) posted[#posted + 1] = fn end
+function AH.OnError(fn) errors[#errors + 1] = fn end
+
+-- The steps a price can take: an item auction in whole silver (WoW Forever refuses copper there, "Internal Auction
+-- Error"); a commodity in copper where the client says it takes copper, else whole silver too.
+function AH.Step(itemID, commodity)
+  if commodity == nil and C_AuctionHouse.GetItemKeyInfo then
+    local info = C_AuctionHouse.GetItemKeyInfo(C_AuctionHouse.MakeItemKey(itemID))
+    commodity = info and info.isCommodity
+  end
+  local copper = C_AuctionHouse.SupportsCopperValues and C_AuctionHouse.SupportsCopperValues()
+  return (commodity and copper) and 1 or 100
+end
+
+function AH.PostPrice(itemID, price, commodity)
+  local step = AH.Step(itemID, commodity)
+  return math.max(step, math.floor(price / step) * step)
+end
+
+-- The first unlocked stack of an item in your bags, and how many you have.
+local function Find(itemID)
+  local loc, have = nil, 0
+  for bag = 0, NUM_BAG_SLOTS or 4 do
+    for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+      local info = C_Container.GetContainerItemInfo(bag, slot)
+      if info and info.itemID == itemID and not info.isLocked then
+        have = have + (info.stackCount or 1)
+        if not loc then loc = ItemLocation:CreateFromBagAndSlot(bag, slot) end
+      end
+    end
+  end
+  return loc, have
+end
+
+local function Kind(loc, itemID)
+  if C_AuctionHouse.GetItemCommodityStatus and C_AuctionHouse.GetItemCommodityStatus(loc) == 2 then return "commodity" end
+  local max = C_Item and C_Item.GetItemMaxStackSizeByID and C_Item.GetItemMaxStackSizeByID(itemID)
+  return max == 1 and "single" or "stack"
+end
+
+local function Send(p, confirm)
+  local A = C_AuctionHouse
+  if p.kind == "commodity" then
+    if confirm then return A.ConfirmPostCommodity(p.loc, DURATION, p.n, p.unit) end
+    return A.PostCommodity(p.loc, DURATION, p.n, p.unit)
+  end
+  -- an item auction's buyout: each auction's for one that doesn't stack (n auctions), the stack's for one that does
+  local buyout = p.kind == "stack" and p.unit * p.n or p.unit
+  if confirm then return A.ConfirmPostItem(p.loc, DURATION, p.n, nil, buyout) end
+  return A.PostItem(p.loc, DURATION, p.n, nil, buyout)
+end
+
+function AH.Post(itemID, n, unit)
+  if not MW.S.ahOpen then return false, "The auction house is closed." end
+  if not AH.Ready() then return false, "The auction house is busy. Press again in a moment." end
+  local loc, have = Find(itemID)
+  if not loc then return false, "None in your bags." end
+  n = math.min(n, have)
+  if C_AuctionHouse.IsSellItemValid and not C_AuctionHouse.IsSellItemValid(loc, false) then
+    return false, "The auction house won't take that."
+  end
+  local kind = Kind(loc, itemID)
+  local p = { id = itemID, n = n, kind = kind, loc = loc, unit = AH.PostPrice(itemID, unit, kind == "commodity"), at = GetTime() }
+  posting = p
+  I.Log("post %d x %d at %d (%s)", n, itemID, p.unit, kind)
+  local needs = Send(p, false)
+  if needs then p.confirm = true return "confirm", p.unit end
+  return true, p.unit
+end
+
+function AH.ConfirmPost()
+  local p = posting
+  if not (p and p.confirm) then return false end
+  if not AH.Ready() then return false, "The auction house is busy. Press again in a moment." end
+  p.confirm = nil
+  Send(p, true)
+  return true
+end
+
+function AH.Deposit(itemID, n, unit)
+  if not MW.S.ahOpen then return nil end
+  local loc = Find(itemID)
+  if not loc then return nil end
+  local ok, d
+  if Kind(loc, itemID) == "commodity" then
+    ok, d = pcall(C_AuctionHouse.CalculateCommodityDeposit, itemID, DURATION, n)
+  else
+    ok, d = pcall(C_AuctionHouse.CalculateItemDeposit, loc, DURATION, n)
+  end
+  return ok and d or nil
+end
+
+-- The deposit one of an item costs to post for 24 hours (given back when it sells, lost when it runs out or is taken
+-- down). Asked of the game while the auction house is open (a stackable needn't be in your bags; anything else must
+-- be), and kept: an item's deposit hardly changes. nil when it isn't known yet.
+local DEPOSIT_KEEP = 7 * 86400
+function AH.DepositEach(itemID)
+  local d = I.DB()
+  if not d then return nil end
+  d.deposits = d.deposits or {}
+  local e = d.deposits[itemID]
+  if e and I.Now() - (e.t or 0) < DEPOSIT_KEEP then return e.each end
+  if not (MW.S.ahOpen and C_AuctionHouse) then return e and e.each or nil end
+  local each
+  local loc = Find(itemID)
+  if loc and Kind(loc, itemID) ~= "commodity" and C_AuctionHouse.CalculateItemDeposit then
+    local ok, v = pcall(C_AuctionHouse.CalculateItemDeposit, loc, DURATION, 1)
+    if ok and type(v) == "number" then each = v end
+  elseif C_AuctionHouse.CalculateCommodityDeposit then
+    local ok, v = pcall(C_AuctionHouse.CalculateCommodityDeposit, itemID, DURATION, 20)
+    if ok and type(v) == "number" then each = v / 20 end
+  end
+  if each then d.deposits[itemID] = { each = each, t = I.Now() } end
+  return each or (e and e.each) or nil
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Your auctions: what's up, by item, kept for this character until the next look.
+
+local function Mine()
+  local d = I.DB()
+  local me = MW.Me()
+  d.chars = d.chars or {}
+  d.chars[me] = d.chars[me] or {}
+  return d.chars[me]
+end
+
+local ownedWanted
+local function AskOwned()
+  if not (MW.S.ahOpen and C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions) then return end
+  if not AH.Ready() then ownedWanted = true return end
+  ownedWanted = false
+  C_AuctionHouse.QueryOwnedAuctions(SORTS)
+end
+AH.AskOwned = AskOwned
+
+local function ReadOwned()
+  local items, now = {}, I.Now()
+  local list = C_AuctionHouse and C_AuctionHouse.GetOwnedAuctions and C_AuctionHouse.GetOwnedAuctions() or {}
+  for _, a in ipairs(list) do
+    local id = a.itemKey and a.itemKey.itemID
+    if id and a.status ~= 1 then
+      local e = items[id] or { n = 0, ends = 0 }
+      e.n = e.n + (a.quantity or 1)
+      e.ends = math.max(e.ends, now + (a.timeLeftSeconds or 0))
+      items[id] = e
+    end
+  end
+  local mine = Mine()
+  mine.listed, mine.listedAt = items, now
+  I.Log("your auctions: %d", #list)
+  MW.Changed()
+end
+
+function AH.Listed(itemID)
+  local mine = Mine()
+  local e = mine.listed and mine.listed[itemID]
+  if not e then return 0, mine.listedAt end
+  if e.ends > 0 and I.Now() > e.ends then return 0, mine.listedAt end   -- ran out since
+  return e.n, mine.listedAt
+end
+
+local sell = CreateFrame("Frame")
+local sellHandlers = {
+  AUCTION_HOUSE_SHOW = function() C_Timer.After(2, AskOwned) end,
+  OWNED_AUCTIONS_UPDATED = ReadOwned,
+  AUCTION_HOUSE_THROTTLED_SYSTEM_READY = function() if ownedWanted then AskOwned() end end,
+  AUCTION_HOUSE_AUCTION_CREATED = function()
+    local p = posting
+    posting = nil
+    if not p then return end
+    local mine = Mine()
+    mine.listed = mine.listed or {}
+    local e = mine.listed[p.id] or { n = 0, ends = 0 }
+    e.n, e.ends = e.n + p.n, math.max(e.ends, I.Now() + 24 * 3600)
+    mine.listed[p.id] = e
+    I.Log("posted %d x %d", p.n, p.id)
+    for _, fn in ipairs(posted) do pcall(fn, p.id, p.n, p.unit) end
+    C_Timer.After(1, AskOwned)
+  end,
+  AUCTION_HOUSE_SHOW_ERROR = function(err)
+    local util = rawget(_G, "AuctionHouseUtil")
+    local text = util and util.GetErrorText and util.GetErrorText(err)
+    text = (text and text ~= "") and text or "The auction house refused it."
+    I.Log("auction house error %s: %s", tostring(err), text)
+    if posting then posting = nil end
+    for _, fn in ipairs(errors) do pcall(fn, text) end
+  end,
+  AUCTION_HOUSE_CLOSED = function() posting = nil end,
+}
+for e in pairs(sellHandlers) do sell:RegisterEvent(e) end
+sell:SetScript("OnEvent", function(_, e, ...)
+  local ok, err = pcall(sellHandlers[e], ...)
+  if not ok then I.Log("%s error: %s", e, tostring(err)) end
+end)
