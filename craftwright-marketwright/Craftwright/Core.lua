@@ -4880,6 +4880,8 @@ SlashCmdList.CRAFTWRIGHT = function(msg)
   msg = strtrim(string.lower(msg or ""))
   if msg == "log" and CW.UI and CW.UI.ShowLog then CW.UI.ShowLog() return end
   if msg == "on" or msg == "off" or msg == "toggle" then CW.SetOn(msg == "on" or (msg == "toggle" and not CW.On())) return end
+  -- every guild add-on opens its settings this way (guild-addons/CLAUDE.md)
+  if (msg == "settings" or msg == "options" or msg == "config") and CW.UI and CW.UI.ShowOpts then CW.UI.ShowOpts() return end
   if msg == "minimap" and DB then
     DB.minimapHide = not DB.minimapHide or nil
     if CW.UI and CW.UI.Minimap then CW.UI.Minimap() end

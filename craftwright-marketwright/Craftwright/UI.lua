@@ -2824,7 +2824,10 @@ function UI.ShowMySales()
 end
 
 function UI.ChartsShown() local C = Charts() return C and C.Shown() or false end
-function UI.ShowOpts() if opts then UI.SyncOpts() PlaceOpts() opts:Show() end end
+function UI.ShowOpts()
+  if not opts and not f and UI.Build then UI.Build() end   -- /cw settings before the main window was ever built
+  if opts then UI.SyncOpts() PlaceOpts() opts:Show() end
+end
 function UI.MoneyStale() if mf then mf.rows = nil end if UI.RenderMoney then UI.RenderMoney() end end
 
 ---------------------------------------------------------------------------------------------------------------------
