@@ -1,0 +1,8 @@
+<Bindings>
+  <Binding name="CRAFTWRIGHT_NEXT" header="CRAFTWRIGHT" category="ADDONS">
+    Craftwright_Next()
+  </Binding>
+  <Binding name="CRAFTWRIGHT_TOGGLE" category="ADDONS">
+    Craftwright_Toggle()
+  </Binding>
+</Bindings>

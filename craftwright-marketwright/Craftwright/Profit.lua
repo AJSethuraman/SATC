@@ -1,0 +1,525 @@
+-- Crafts that make money: every recipe you, your other characters or guildmates know, what one brings in on the
+-- auction house less what its materials cost, how many sell a day, and so what a day's sales of it are worth.
+-- Who can make what comes from Marketwright (Marketwright.Crafters): it reads your characters' recipes and shares
+-- them with guildmates who have Marketwright, with or without Craftwright.
+local _, CW = ...
+local S = CW.S
+local P = {}
+CW.Profit = P
+
+local function MW() return rawget(_G, "Marketwright") end
+local function Short(name) return (name or ""):gsub("%-.*$", "") end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Who can make what
+
+-- Your characters on this realm and side: { name, me, mine, profs = { [skill] = rank }, known = { [spell] = true } }.
+-- What Craftwright saw this character learn counts too.
+function P.Mine()
+  local mw = MW()
+  local out = {}
+  if mw and mw.Crafters then
+    local ok, list = pcall(mw.Crafters.Mine)
+    out = ok and list or {}
+  else
+    local ok, list = pcall(function() return CW.HP.Inventory.Characters(true) end)
+    local me = UnitGUID and UnitGUID("player")
+    for _, c in ipairs(ok and list or {}) do
+      local cr = c.rec and c.rec.crafting
+      if cr and cr.professions then
+        local profs, any = {}, false
+        for skill, p in pairs(cr.professions) do if p.rank then profs[skill], any = p.rank, true end end
+        if any then out[#out + 1] = { name = Short(c.name), me = c.guid == me, mine = true, profs = profs, known = cr.known or {} } end
+      end
+    end
+  end
+  local learned = CW.DB().learned and CW.DB().learned[CW.Char()]
+  if learned and next(learned) then
+    for _, c in ipairs(out) do
+      if c.me then
+        local all = {}
+        for k, v in pairs(c.known) do all[k] = v end
+        for k in pairs(learned) do all[k] = true end
+        c.known = all
+      end
+    end
+  end
+  return out
+end
+
+-- Guildmates' characters, as their Marketwright last sent them.
+function P.Guild()
+  local mw = MW()
+  if not (mw and mw.Crafters) then return {} end
+  local ok, list = pcall(mw.Crafters.Guild)
+  return ok and list or {}
+end
+
+-- Everyone in scope: "me" (this character), "mine" (your characters), "guild" (yours and guildmates').
+-- The ranks of a profession: the cap each allows, the character level and skill it's trained at.
+P.TIERS = { { cap = 75, name = "Apprentice", level = 5, skill = 1 }, { cap = 150, name = "Journeyman", level = 10, skill = 50 },
+            { cap = 225, name = "Expert", level = 20, skill = 125 }, { cap = 300, name = "Artisan", level = 35, skill = 200 },
+            { cap = 375, name = "Master", level = 50, skill = 300 } }
+
+-- Your characters' levels and skill caps, as Hammerprice last read them (this one's level as it is now):
+-- { [name] = { level, max = { [skill] = cap } } }
+function P.Levels()
+  local out = {}
+  local ok, list = pcall(function() return CW.HP.Inventory.Characters(true) end)
+  local me = UnitGUID and UnitGUID("player")
+  for _, c in ipairs(ok and list or {}) do
+    local rec = c.rec or {}
+    local e = { level = rec.level, max = {} }
+    local cr = rec.crafting
+    for skill, pr in pairs(cr and cr.professions or {}) do if type(pr) == "table" then e.max[skill] = pr.max end end
+    if c.guid == me and UnitLevel then e.level = UnitLevel("player") end
+    out[Short(c.name)] = e
+  end
+  return out
+end
+
+-- Why a character can't learn a recipe now, or nil when it can: { skill = needed, have = their skill, rank = the rank
+-- to train first (with its level), level = theirs }.
+function P.Blocked(c, skill, at, lv)
+  local rank = c.profs and c.profs[skill] or 0
+  if at <= rank then return nil end
+  local e = lv and lv[c.name] or {}
+  local cap = e.max and e.max[skill]
+  if not cap then
+    -- not read: at least the rank their skill is in
+    for _, t in ipairs(P.TIERS) do if t.cap >= rank then cap = t.cap break end end
+  end
+  local out = { skill = at, have = rank, level = e.level }
+  if not (cap and cap >= at) then
+    for _, t in ipairs(P.TIERS) do
+      if t.cap >= at and not (cap and t.cap <= cap) then out.rank = t break end
+    end
+  end
+  return out
+end
+
+-- What a blocked row says: "Needs skill 175 (you're at 150)", "Needs Expert (level 20) and skill 175", or a seller.
+function P.BlockedText(b)
+  if not b then return nil end
+  if b.source then return "Nobody you know of sells it: a drop or a quest" end
+  if b.rank then
+    local lvl = b.rank.level
+    local low = b.level and b.level < lvl
+    return "Needs " .. b.rank.name .. " (level " .. lvl .. (low and (", you're " .. b.level) or "") .. ") and skill " .. b.skill
+  end
+  return "Needs skill " .. b.skill .. " (you're at " .. b.have .. ")"
+end
+
+function P.Crafters(scope)
+  local out = {}
+  for _, c in ipairs(P.Mine()) do
+    if scope ~= "me" or c.me then out[#out + 1] = c end
+  end
+  if scope == "guild" then
+    for _, c in ipairs(P.Guild()) do out[#out + 1] = c end
+  end
+  return out
+end
+
+function P.Init() end
+
+---------------------------------------------------------------------------------------------------------------------
+-- What a craft makes
+
+-- What one of a material costs to buy: a vendor's price where one sells it, else the auction house's typical price
+-- (the middle of the cheapest listings, what buying a few dozen costs), else its lowest, else Hammerprice's
+-- average. Returns price, where from ("vendor", "ah", "old").
+function P.BuyPrice(id)
+  local v = CW.Vendor(id)
+  if v then return v, "vendor" end
+  local mw = MW()
+  if mw and mw.Item then
+    local ok, low, listed, typical = pcall(mw.Item, id)
+    if ok and low and (listed or 0) > 0 then return typical or low, "ah" end
+  end
+  local u = CW.LiveUnit(id)
+  if u then return u, "ah" end
+  local avg = CW.Usual(id) or CW.K.Plan.Value(id)
+  if avg then return avg, "old" end
+  return nil
+end
+
+-- What one of a material you hold is worth to you: what selling it back brings (the lowest listing less the house's
+-- 5%, or what a vendor pays if that's more); one a vendor sells, what buying it again costs.
+function P.Worth(id)
+  local v = CW.Vendor(id)
+  if v then return v end
+  local vendor = CW.SellPrice(id) or 0
+  local mw = MW()
+  if mw and mw.Item then
+    local ok, low, listed = pcall(mw.Item, id)
+    if ok and low and (listed or 0) > 0 then return math.max(vendor, low * 0.95) end
+  end
+  local u = CW.LiveUnit(id)
+  if u then return math.max(vendor, u * 0.95) end
+  return vendor > 0 and vendor or nil
+end
+
+-- Recipes on a cooldown (transmutes, Mooncloth): once a day or so each.
+local function Cooldowns()
+  local out = {}
+  for _, c in pairs(CW.HP.Cooldowns or {}) do
+    -- a day or so (transmutes, Mooncloth); a few minutes or hours isn't a daily limit
+    for sp, secs in pairs(c.spells or {}) do
+      if secs == true or type(secs) ~= "number" or secs >= 20 * 3600 then out[sp] = true end
+    end
+  end
+  return out
+end
+
+-- One recipe's figures: nil when it makes nothing, or has no auction house price. makers: { [item] = spell } for
+-- materials someone in scope can make: made, when that's cheaper than buying them.
+function P.Figures(spell, makers)
+  local K = CW.K
+  local r = K.Known.Recipe(spell)
+  if not (r and r.item) then return nil end
+  local m = CW.Market(r.item)
+  if not (m and m.lowest) then return nil end
+  local makes = r.makes or 1
+  local sell = m.lowest * 0.95
+  local vendor = CW.SellPrice(r.item) or 0
+  local mats, cost, unpriced = {}, 0, false
+  local worth = 0   -- the materials, held: what selling them back would bring
+  for i = 1, #(r.reagents or {}), 2 do
+    local id, n = r.reagents[i], r.reagents[i + 1]
+    local each, from = P.BuyPrice(id)
+    local ms = makers and makers[id]
+    local mr = ms and ms ~= spell and K.Known.Recipe(ms)
+    if mr then
+      local c = 0
+      for j = 1, #(mr.reagents or {}), 2 do
+        local e = P.BuyPrice(mr.reagents[j])
+        if not e then c = nil break end
+        c = c + e * mr.reagents[j + 1]
+      end
+      c = c and c / (mr.makes or 1)
+      if c and (not each or c < each) then each, from = c, "make" end
+    end
+    mats[#mats + 1] = { id = id, n = n, each = each, from = from, spell = from == "make" and ms or nil,
+                        maker = mr and ms or nil, buy = from ~= "make" and each or P.BuyPrice(id) }
+    if each then cost = cost + each * n else unpriced = true end
+    local w = P.Worth(id) or each
+    worth = worth and w and worth + w * n or nil
+  end
+  local perDay, _, hours = CW.Demand(r.item)
+  local f = {
+    spell = spell, item = r.item, skill = r.skill, makes = makes, low = m.lowest, listed = m.listed, sell = sell, vendor = vendor,
+    cost = cost / makes, mats = mats, unpriced = unpriced, perDay = perDay, hours = hours,
+  }
+  f.profit = sell - f.cost
+  -- from materials you hold: what it brings over selling them back
+  f.profitHeld = worth and (sell - worth / makes) or nil
+  return f
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- What you hold, and what making some costs you
+
+-- How many of a craft to make: a day's sales (one, for a cooldown), less what you have and have up. What your
+-- materials make comes first, up to that; buying for more only when buying pays, and then no more than a stack's
+-- worth (P.BATCH) beyond what you hold: a whole market's day of something cheap is far more than you'll sell.
+P.BATCH = 20
+function P.MakeCount(row)
+  local mw = MW()
+  -- a guildmate's: what's in your bags and up from you isn't theirs
+  local up = (not row.haveUnknown and mw and mw.AH and mw.AH.Listed and mw.AH.Listed(row.item)) or 0
+  local want = row.cooldown and row.makes or math.max(1, math.ceil(row.slice or row.perDay or 1))
+  local n = math.max(0, want - up - (row.haveUnknown and 0 or CW.Count(row.item)))
+  local held = (row.have or 0) * (row.makes or 1)
+  if (row.profit or 0) <= 0 then return math.min(n, held), up end
+  return math.min(n, held + P.BATCH), up
+end
+
+-- What you hold of an item: bags, bank and mailbox; for "Your characters", your other characters' banks and mailboxes
+-- too (as Marketwright last read them); for "Guild", the guild bank as well. held: a memo for one look at the list
+-- ({ scope = ..., where = { [id] = { you, alts, guild } } }).
+local function Holding(held, id)
+  local n = held[id]
+  if n == nil and held.scope == "none" then
+    -- someone else's crafts (a guildmate's): what they hold isn't known, so every material is bought
+    held[id] = 0
+    held.where = held.where or {}
+    held.where[id] = { 0, 0, 0 }
+    return 0
+  end
+  if n == nil then
+    local a, b, c = CW.Held(id)
+    local you, alts, guild = a + b + c, 0, 0
+    local mw = MW()
+    local scope = held.scope or "me"
+    if scope ~= "me" and mw and mw.Inventory and mw.Inventory.Characters then
+      local me = mw.Me and mw.Me()
+      local market = mw.MarketKey and mw.MarketKey()
+      for name, r in pairs(mw.Inventory.Characters()) do
+        -- your characters in this market only: one on the other side can't hand you anything
+        local theirs = r.market or (r.crafting and r.crafting.market)
+        if name ~= me and (not theirs or not market or theirs == market) then alts = alts + (r.bank and r.bank[id] or 0) + (r.mail and r.mail[id] or 0) end
+      end
+    end
+    if scope == "guild" and mw and mw.Inventory and mw.Inventory.GuildBank then
+      held.gbank = held.gbank or mw.Inventory.GuildBank()
+      guild = held.gbank[id] or 0
+    end
+    n = you + alts + guild
+    held[id] = n
+    held.where = held.where or {}
+    held.where[id] = { you, alts, guild }
+  end
+  return n
+end
+P.Holding = Holding
+
+-- Making `crafts` of a row with what you hold: what you'd still pay, for what, and the materials you'd make yourself
+-- (a material someone in scope makes: made from the raw materials you hold, or all of it when making is the cheaper
+-- way). Returns { spend, buys = { [id] = n }, makes = { [id] = crafts }, missing = what's short that no vendor sells }.
+function P.Batch(row, crafts, held, strict)
+  local K = CW.K
+  local pool = {}
+  held = held or {}
+  local out = { spend = 0, buys = {}, makes = {}, missing = 0 }
+  local function have(id) if pool[id] == nil then pool[id] = Holding(held, id) end return pool[id] end
+  local function take(id, n) local h = have(id) local t = math.min(h, n) pool[id] = h - t return n - t end
+  local function buy(id, n, each)
+    if n <= 0 then return end
+    out.buys[id] = (out.buys[id] or 0) + n
+    out.spend = out.spend + n * (each or 0)
+    if strict or not CW.Vendor(id) then out.missing = out.missing + n end
+  end
+  for _, m in ipairs(row.mats) do
+    local short = take(m.id, m.n * crafts)
+    local mr = short > 0 and m.maker and K.Known.Recipe(m.maker)
+    if mr then
+      local makes = math.max(1, mr.makes or 1)
+      local need = math.ceil(short / makes)
+      local n = need
+      if m.from ~= "make" then
+        for j = 1, #mr.reagents, 2 do n = math.min(n, math.floor(have(mr.reagents[j]) / mr.reagents[j + 1])) end
+      end
+      if n > 0 then
+        out.makes[m.id] = (out.makes[m.id] or 0) + n
+        for j = 1, #mr.reagents, 2 do
+          local rid, q = mr.reagents[j], mr.reagents[j + 1]
+          buy(rid, take(rid, q * n), (P.BuyPrice(rid)))
+        end
+        short = math.max(0, short - n * makes)
+      end
+    end
+    if short > 0 then buy(m.id, short, m.buy or m.each) end
+  end
+  return out
+end
+
+-- How many crafts what you hold makes, buying nothing but what a vendor sells (vials and the like), up to 999. A
+-- recipe of nothing but vendor materials: what you hold of those.
+function P.Have(row, held)
+  local strict = true
+  for _, m in ipairs(row.mats or {}) do if not CW.Vendor(m.id) then strict = false end end
+  local function ok(k) return P.Batch(row, k, held, strict).missing == 0 end
+  if not ok(1) then return 0 end
+  local lo, hi = 1, 2
+  while hi <= 999 and ok(hi) do lo, hi = hi, hi * 2 end
+  if hi > 999 then if ok(999) then return 999 end hi = 999 end
+  while hi - lo > 1 do
+    local mid = math.floor((lo + hi) / 2)
+    if ok(mid) then lo = mid else hi = mid end
+  end
+  return lo
+end
+
+-- Every craft in scope that makes money: { figures..., who = { crafters }, day } best first. A day's worth is what
+-- a day's sales of it bring in (sales a day times profit each); for a cooldown, one craft a day for each who has it.
+-- person (optional): one crafter's name in scope, only their recipes; a guildmate's are priced buying every material.
+-- learn: instead, the recipes your characters in scope could learn now (their skill is up to it) that none of them
+-- knows, each with how it's learned and what that costs (row.learn = { cost, src }, row.payback in days of sales).
+function P.Find(scope, minPerDay, person, learn)
+  minPerDay = minPerDay or 0.5
+  local crafters = P.Crafters(scope)
+  local guildmate = false
+  if person then
+    local only = {}
+    for _, c in ipairs(crafters) do if c.name == person then only[#only + 1] = c end end
+    if #only > 0 then
+      crafters = only
+      guildmate = not only[1].mine
+    end
+  end
+  local who = {}
+  for _, c in ipairs(crafters) do
+    for spell in pairs(c.known) do
+      local r = c.profs and CW.K.Known.Recipe(spell)
+      if not c.profs or (r and c.profs[r.skill]) then
+        who[spell] = who[spell] or {}
+        table.insert(who[spell], c)
+      end
+    end
+  end
+  local cd = Cooldowns()
+  local makers = {}
+  for spell in pairs(who) do
+    local r = CW.K.Known.Recipe(spell)
+    if r and r.item and not cd[spell] then makers[r.item] = spell end
+  end
+  local learnable, blocked
+  if learn then
+    -- every recipe of their professions none of them knows (and nothing they know makes already): who can learn it
+    -- now, or, when none can, the one nearest to it and what they need (skill, the next rank and its level)
+    learnable, blocked = {}, {}
+    local learners, near = {}, {}
+    local lv = P.Levels()
+    for _, c in ipairs(crafters) do
+      if c.me or c.mine then
+        for skill in pairs(c.profs or {}) do
+          local ok, list = pcall(CW.K.Known.Recipes, skill)
+          for _, r in ipairs(ok and list or {}) do
+            local sp = r.spell
+            if sp and not who[sp] and not (r.item and makers[r.item]) and not cd[sp] then
+              local b = P.Blocked(c, skill, CW.K.Level.LearnAt(sp) or r.yellow or 0, lv)
+              if not b then
+                learners[sp] = learners[sp] or {}
+                table.insert(learners[sp], c)
+              elseif not near[sp] or b.skill - b.have < near[sp][2].skill - near[sp][2].have then
+                near[sp] = { c, b }
+              end
+            end
+          end
+        end
+      end
+    end
+    for sp, nb in pairs(near) do
+      if not learners[sp] then learners[sp] = { nb[1] } blocked[sp] = nb[2] end
+    end
+    who = learners
+  end
+  local rows, byItem, others = {}, {}, {}
+  local held = { scope = guildmate and "none" or scope }
+  for spell, list in pairs(who) do
+    local f = P.Figures(spell, makers)
+    local ok = f and not f.unpriced and f.sell > f.vendor and (not f.perDay or f.perDay >= minPerDay)
+    if ok and f.profit <= 0 then
+      -- buying for it doesn't pay; making it from what you hold might
+      ok = (f.profitHeld or 0) > 0 and P.Have(f, held) >= 1
+    end
+    if ok and learnable then
+      -- how it's learned, worked out only for the ones that would make money: none, and it's one you can't get
+      if learnable[spell] == nil then learnable[spell] = CW.LearnInfo(spell) or false end
+      if not learnable[spell] and not blocked[spell] then blocked[spell] = { source = true } end
+    end
+    local same = f and byItem[f.item]
+    -- (recipes to learn: each row is one recipe, so its learners all learn that one)
+    if f and not ok and not same and not learnable then
+      -- this recipe doesn't make the list; another for the same thing may: its makers can make that too
+      others[f.item] = others[f.item] or {}
+      for _, c in ipairs(list) do table.insert(others[f.item], c) end
+    end
+    if same and (not ok or same.profit >= f.profit) then
+      -- another recipe for the same thing, no better: its makers can make it too
+      if not learnable then for _, c in ipairs(list) do table.insert(same.who, c) end end
+    elseif ok then
+      if same then
+        if not learnable then for _, c in ipairs(same.who) do table.insert(list, c) end end
+        for i, r in ipairs(rows) do if r == same then table.remove(rows, i) break end end
+      end
+      byItem[f.item] = f
+      f.who = list
+      f.cooldown = cd[spell] or nil
+      rows[#rows + 1] = f
+    end
+  end
+  for _, f in ipairs(rows) do
+    for _, c in ipairs(others[f.item] or {}) do table.insert(f.who, c) end
+    if learnable then
+      f.learn = learnable[f.spell] or { src = {} }
+      f.learnCost = learnable[f.spell] and f.learn.cost or nil
+      -- one you can't learn now: listed apart (grey), with what it would make if you had it
+      f.blocked = blocked[f.spell]
+      if f.blocked and not learnable[f.spell] and not f.blocked.source then f.blocked.noSource = true end
+    end
+  end
+  for _, f in ipairs(rows) do
+    -- one name once (two recipes for one thing), you first, then your characters, then guildmates
+    local seen, list = {}, {}
+    for _, c in ipairs(f.who) do if not seen[c.name] then seen[c.name] = true list[#list + 1] = c end end
+    table.sort(list, function(a, b)
+      if (a.me and 1 or 0) ~= (b.me and 1 or 0) then return a.me end
+      if (a.mine and 1 or 0) ~= (b.mine and 1 or 0) then return a.mine end
+      return a.name < b.name
+    end)
+    f.who = list
+  end
+  for _, f in ipairs(rows) do
+    -- what you hold: how many it makes; the profit shown is from those (over selling the materials back) when you
+    -- have any, else from buying them
+    f.have = P.Have(f, held)
+    f.haveUnknown = guildmate or nil
+    local fromHeld = f.have >= 1 and f.profitHeld
+    f.shown = fromHeld and math.max(fromHeld, f.profit) or f.profit
+    f.margin = f.cost and f.cost > 0 and f.shown / f.cost or nil   -- profit each over what its materials cost
+    f.fromHeld = fromHeld and fromHeld >= f.profit or nil
+    -- your slice of its sales: about 1 in (others selling near the lowest + 1)
+    f.share, f.near, f.shareSet, f.shareMine, f.shareMarket = CW.Share(f.item)
+    f.slice = f.perDay and f.perDay * f.share or nil
+    if f.perDay then
+      local n = f.slice
+      if f.cooldown then n = math.min(n, #f.who * f.makes) end
+      if f.fromHeld then
+        local mine = math.min(n, f.have * f.makes)
+        f.day = f.shown * mine + math.max(0, f.profit) * (n - mine)
+        -- what that day costs in materials: yours are already paid for, the rest bought (none when buying loses)
+        f.dayCost = f.profit > 0 and (f.cost or 0) * (n - mine) or 0
+      else
+        f.day = f.profit * n
+        f.dayCost = (f.cost or 0) * n
+      end
+    end
+    f.days = f.perDay and f.perDay > 0 and f.listed / f.perDay or nil
+    local n = P.MakeCount(f)
+    f.makeN = n
+    -- the deposit: given back when one sells, lost each time a listing runs out (24 hours) and goes up again. Making
+    -- n at your pace of s a day, each waits about (n / s - 1) / 2 days past the first: that many deposits lost
+    local mw = MW()
+    local dep = mw and mw.AH and mw.AH.DepositEach and mw.AH.DepositEach(f.item)
+    f.deposit = dep
+    if dep and dep > 0 and f.slice and f.slice > 0 and n > 0 then
+      f.relists = math.max(0, (n / f.slice - 1) / 2)
+      f.depositLoss = dep * f.relists
+      if f.depositLoss > 0 then
+        f.profit = f.profit - f.depositLoss
+        if f.profitHeld then f.profitHeld = f.profitHeld - f.depositLoss end
+        f.shown = f.shown - f.depositLoss
+        f.margin = f.cost and f.cost > 0 and f.shown / f.cost or nil
+        if f.perDay then
+          local per = f.slice
+          if f.cooldown then per = math.min(per, #f.who * f.makes) end
+          if f.fromHeld then
+            local mine = math.min(per, f.have * f.makes)
+            f.day = f.shown * mine + math.max(0, f.profit) * (per - mine)
+          else
+            f.day = f.profit * per
+          end
+        end
+      end
+    end
+    -- learning it first: how many days of sales pay that back
+    if f.learn and f.learn.cost then f.payback = (f.day and f.day > 0) and (f.learn.cost / f.day) or nil end
+    f.batch = P.Batch(f, math.ceil(n / math.max(1, f.makes)), held)
+    f.spend = f.batch.spend
+    -- where what you hold is: you, your other characters, the guild bank
+    local alts, guild = 0, 0
+    for _, m in ipairs(f.mats) do
+      local w = held.where and held.where[m.id]
+      if w then alts, guild = alts + w[2], guild + w[3] end
+    end
+    f.fromAlts, f.fromGuild = alts > 0 or nil, guild > 0 or nil
+  end
+  table.sort(rows, function(a, b)
+    local x, y = a.day or -1, b.day or -1
+    if x ~= y then return x > y end
+    return a.shown > b.shown
+  end)
+  return rows
+end

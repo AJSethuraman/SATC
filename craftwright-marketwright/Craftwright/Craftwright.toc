@@ -1,0 +1,13 @@
+## Interface: 16001, 11507
+## Title: Craftwright
+## Notes: Levels a profession the cheapest way. One button always does the next thing: learn, buy, craft or sell. /cw
+## Author: AJ
+## Version: 0.7.12
+## Dependencies: Hammerprice, Hammerprice_Crafting, Marketwright
+## SavedVariables: CraftwrightDB
+
+Bindings.xml
+Core.lua
+Profit.lua
+UI.lua
+GearSets.lua
