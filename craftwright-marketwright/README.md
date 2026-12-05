@@ -2,26 +2,36 @@
 
 Two WoW Forever addons (Interface 16001, Lua 5.1). These are the exact files installed on 2026-12-05 at 5:14 PM ET.
 
-- **Craftwright 0.7.12**: crafting, leveling and money planner. Only the owner (AJ) uses it. Needs Hammerprice, Hammerprice_Crafting and Marketwright. Loads `Bindings.xml, Core.lua, Profit.lua, UI.lua, GearSets.lua`. Saved variables: `CraftwrightDB`.
-- **Marketwright 0.7.5**: auction house scans, prices, sales counting, guild sharing. A few guildmates also run it, some on older builds. Loads `Marketwright.lua, Restore.lua, Kit.lua, AH.lua, Inventory.lua, Sync.lua, Recipes.lua, Crafters.lua, History.lua, Charts.lua, Settings.lua`. Saved variables: `MarketwrightDB`.
+- **Craftwright 0.8.0**: crafting, leveling and money planner. Only the owner (AJ) uses it. Needs Hammerprice, Hammerprice_Crafting and Marketwright. Loads `Bindings.xml, Core.lua, Time.lua, Movement.lua, Profit.lua, UI.lua, GearSets.lua`. Saved variables: `CraftwrightDB`.
+- **Marketwright 0.7.7**: auction house scans, prices, sales counting, guild sharing. A few guildmates also run it, some on older builds. Loads `Marketwright.lua, Restore.lua, Kit.lua, AH.lua, Inventory.lua, Sync.lua, Recipes.lua, Crafters.lua, History.lua, Charts.lua, Settings.lua`. Saved variables: `MarketwrightDB`.
 
 Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\`. The owner reloads with `/reload`. Adding a new file to a TOC has also worked with `/reload` on this client.
 
 ## Layout
 - `Craftwright/`, `Marketwright/`: the addons.
-- `tests/`: a fake WoW API (`stubs.lua`) and 50 test files. `tests/SUITE.txt` lists the suite.
-- `run_tests.py`: runs the suite in Lua 5.1 and the newest Lua lupa has. Needs `pip install lupa`. All 50 pass in both, in New York time and in UTC. Run it before and after every change.
+- `tests/`: a fake WoW API (`stubs.lua`) and 52 test files. `tests/SUITE.txt` lists the suite.
+- `run_tests.py`: runs the suite in Lua 5.1 and the newest Lua lupa has. Needs `pip install lupa`. All 52 pass in both, in New York time and in UTC. Run it before and after every change.
 - `docs/redesign-handoff.md` and `../guild-addons/DESIGN-PRINCIPLES.md`: the owner's redesign brief and rulebook. The redesign in them is done (see below).
 
 ## Where things are
 - **Shared look** (`Marketwright/Kit.lua`): the color table `Kit.T`, 10 themes plus Custom, and the widgets both addons build from. Colors set through `Kit.Paint` and `Kit.Ink` are remembered and repainted when the theme changes. Keep all UI colors going through them.
 - **Craftwright**:
   - `Core.lua`: planning, the route, the AH buy flow, vendor flips, the master switch (`CW.SetOn`) and `/cw`.
-  - `Profit.lua`: the "Crafts that make money" figures, including recipes to learn.
+  - `Time.lua`: how long things take you (`CW.Time`): a recipe's cast time from the game, replaced by your own timing
+    after 3 runs (running median of the last 15, `CraftwrightDB.times`); auction house purchases and listings, and
+    trips by kind, timed the same way. Nothing is guessed: what isn't timed yet is left out and the tooltip says so.
+    Also a route's total (`Tm.Plan`) and the optional "My time is worth N gold an hour" (`DB.timeRate`, off by default).
+  - `Movement.lua`: how a money list item's market moves (`CW.Move`): listed and lowest at each look, kept 3 days in
+    `CraftwrightDB.supply`; draining, piling up, price direction, and listed on average for the TURN column.
+  - `Profit.lua`: the "Crafts that make money" figures, including recipes to learn, each row's time, gold an hour,
+    wait to sell and turn (`P.Timing`), and the cost of each craft you make, for Marketwright's sales profit.
   - `UI.lua`: every window: main window, settings (`CraftwrightSettings`), planner, money list, the AH list, log, arrow and minimap button.
 - **Marketwright**:
   - `Marketwright.lua`: scans and sales counting (`Sold`, long-gap rules), prices (`MW.Item`, `MW.NoteBrowse`, `MW.OnLook`), the scan bar, the master switch (`MW.SetOn`) and `/mw`.
   - `Settings.lua`: the `/mw` window and the minimap button.
+  - `Inventory.lua`: bank, mailbox, guild bank, your sales from the auction house's mail, and what you paid
+    (`Inventory.Lots`: purchases from the mail, and crafts Craftwright reports), matched to sales oldest first for
+    the profit in Your sales (`Charts.lua`, `C.MyWeek`).
   - `Sync.lua`: guild sharing. **Do not change its message format, version check, pacing or queue.** Guildmates run older copies.
   - `Restore.lua`: a one-time data fix on the owner's copy. It has run. Leave it, and leave it second in the TOC, unless the owner says otherwise.
 

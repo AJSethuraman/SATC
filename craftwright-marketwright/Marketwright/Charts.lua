@@ -226,16 +226,26 @@ function C.MyWeek()
   if not (inv and inv.Sales) then return nil end
   local today = MW.Today()
   local byDay, byItem = {}, {}
-  local out = { days = {}, items = {}, net = 0, n = 0 }
+  -- what each sale cost you: matched against what you bought or made, oldest first, across every character of yours
+  -- (one makes, another sells) and the month the mail keeps
+  local costs = inv.SaleCosts and inv.SaleCosts(inv.Sales(today - 29, today, true)) or {}
+  local out = { days = {}, items = {}, net = 0, n = 0, profit = 0, costed = 0, costedNet = 0 }
   for _, sale in ipairs(inv.Sales(today - C.WEEK + 1, today)) do
     local d = I.DayOf(sale.t)
     local e = byDay[d] or { net = 0, n = 0 }
     e.net, e.n = e.net + (sale.net or 0), e.n + (sale.n or 1)
     byDay[d] = e
     local it = byItem[sale.name]
-    if not it then it = { name = sale.name, id = sale.id, n = 0, net = 0 } byItem[sale.name] = it end
+    if not it then it = { name = sale.name, id = sale.id, n = 0, net = 0, costed = 0 } byItem[sale.name] = it end
     it.n, it.net = it.n + (sale.n or 1), it.net + (sale.net or 0)
     out.net, out.n = out.net + (sale.net or 0), out.n + (sale.n or 1)
+    local c = costs[sale]
+    if c then
+      -- the units that had a cost: their share of the sale, less what they cost
+      local part = (sale.net or 0) * c.n / (sale.n or 1)
+      it.profit, it.costed = (it.profit or 0) + part - c.cost, it.costed + c.n
+      out.profit, out.costed, out.costedNet = out.profit + part - c.cost, out.costed + c.n, out.costedNet + part
+    end
   end
   for d = today - C.WEEK + 1, today do
     local e = byDay[d] or { net = 0, n = 0 }
@@ -513,6 +523,7 @@ function C.Show(id, opts, mode)
   cf.weekBtn:Show() cf.dayBtn:Show()
   cf.weekBtn:SetOn(mode == "week") cf.dayBtn:SetOn(mode == "days")
   Fit(cf.title, ItemName(id) or ("Item " .. id))
+  Color(cf.sum, T.text)
   Fit(cf.line1, opts.line1 or DefaultLine(id))
   cf.c2:Show()
   for _, l in ipairs(cf.list) do l[1]:Hide() l[2]:Hide() end
@@ -577,7 +588,8 @@ function C.ShowMySales(anchor)
   Place(anchor)
   cf.weekBtn:Hide() cf.dayBtn:Hide()
   Fit(cf.title, "Your sales: the last week")
-  Fit(cf.line1, w.n > 0 and (w.n .. " sold for " .. MW.Money(w.net) .. ", after the house's cut") or "No sales yet this week")
+  Fit(cf.line1, w.n > 0 and (w.n .. " sold for " .. MW.Money(w.net) .. ", after the house's cut"
+    .. (w.costed > 0 and ("; profit " .. MW.Money(w.profit)) or "")) or "No sales yet this week")
   Fit(cf.t1, "GOLD A DAY, after the house's cut")
   local vals, labels = {}, {}
   for i, d in ipairs(w.days) do
@@ -593,14 +605,23 @@ function C.ShowMySales(anchor)
     local it = w.items[i]
     if it then
       Fit(l[1], it.n .. "  " .. (it.name or "?"))
-      Fit(l[2], MW.Money(it.net))
+      -- the gold, then the profit on those whose cost is known
+      Fit(l[2], MW.Money(it.net) .. (it.profit and ((it.profit < 0 and ", " or ", +") .. MW.Money(it.profit)) or ""))
+      Color(l[2], it.profit and it.profit < 0 and T.bad or T.good)
       l[1]:Show() l[2]:Show()
     else
       l[1]:Hide() l[2]:Hide()
     end
   end
-  Fit(cf.sum, "")
-  Fit(cf.note, "From the auction house's mail: open your mailbox and it's counted.")
+  if w.costed > 0 then
+    Fit(cf.sum, "Profit " .. MW.Money(w.profit) .. " on " .. w.costed .. " of " .. w.n .. " sold"
+      .. (w.costedNet > 0 and (" (" .. math.floor(w.profit / w.costedNet * 100 + 0.5) .. "% of what they brought)") or "") .. ".")
+    Color(cf.sum, w.profit < 0 and T.bad or T.text)
+  else
+    Fit(cf.sum, w.n > 0 and "Profit shows for what you buy or craft from now on." or "")
+    Color(cf.sum, T.dim)
+  end
+  Fit(cf.note, "Cost: what you paid, or the materials when you crafted it.")
   cf:Show()
   cf:Raise()
 end

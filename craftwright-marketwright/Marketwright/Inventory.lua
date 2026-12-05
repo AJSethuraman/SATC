@@ -7,6 +7,8 @@
 --   Marketwright.Inventory.GuildBank()     { [id] = n } in your guild's bank (the tabs you can see), and when read
 --   Marketwright.Inventory.Sales(from, to) your auction sales between two days: { { t, name, id, n, gross, net } },
 --                                           from the auction house's mail (read whenever the mailbox is open)
+--   Marketwright.Inventory.NoteMade(id, n, each)  you made n of an item, its materials costing `each` apiece then
+--   Marketwright.Inventory.SaleCosts(sales)       what each sale cost you: { [sale] = { cost, n (of them costed) } }
 --
 -- The guild bank is read when you're at it, tab by tab, and shared with guildmates who have Marketwright: whoever was
 -- there last, everyone has it.
@@ -65,6 +67,65 @@ end
 
 -- A sale's mail: when it came (it keeps 30 days), what sold, how many, for how much, after the house's cut. Each once.
 local SALE_KEEP = 30 * 86400
+
+-- What you paid for things, kept 30 days for every character of yours in a market (one makes, another sells):
+-- { [id] = { { t, n, each, how = "bought" or "made" }, ... } }, oldest first. "bought": the auction house's mail for
+-- what you won or bought; "made": what Craftwright says the materials of a craft cost when you made it.
+local LOTS_MAX = 40
+local function Lots()
+  local DB = I.DB()
+  if not DB then return nil end
+  local key = (MW.MarketKey and MW.MarketKey()) or "?"
+  DB.lots = DB.lots or {}
+  DB.lots[key] = DB.lots[key] or {}
+  return DB.lots[key]
+end
+Inv.Lots = Lots
+
+function Inv.NoteLot(id, n, each, t, how)
+  local L = Lots()
+  if not (L and id and n and n > 0 and each and each >= 0 and t) then return end
+  local list = L[id] or {}
+  list[#list + 1] = { t = t, n = n, each = each, how = how }
+  table.sort(list, function(a, b) return a.t < b.t end)
+  local now = I.Now()
+  while list[1] and (#list > LOTS_MAX or now - list[1].t > SALE_KEEP) do table.remove(list, 1) end
+  L[id] = list
+end
+function Inv.NoteMade(id, n, each) Inv.NoteLot(id, n, each, I.Now(), "made") end
+
+-- Each sale against what you paid, oldest first (what was bought or made first is sold first): { [sale] = { cost,
+-- n } }, n being how many of the sale's units had a cost (bought or made before it sold, and kept). sales: every one
+-- that could have used up a lot, oldest first doesn't matter (they're sorted here); the tables are only read.
+function Inv.SaleCosts(sales)
+  local L = Lots() or {}
+  local byId = {}
+  for _, sale in ipairs(sales or {}) do
+    if sale.id and L[sale.id] then
+      byId[sale.id] = byId[sale.id] or {}
+      table.insert(byId[sale.id], sale)
+    end
+  end
+  local out = {}
+  for id, list in pairs(byId) do
+    table.sort(list, function(a, b) return (a.t or 0) < (b.t or 0) end)
+    local left = {}
+    for i, lot in ipairs(L[id]) do left[i] = lot.n end
+    for _, sale in ipairs(list) do
+      local need, cost, got = sale.n or 1, 0, 0
+      for i, lot in ipairs(L[id]) do
+        if need <= 0 or lot.t > (sale.t or 0) then break end
+        local take = math.min(need, left[i])
+        if take > 0 then
+          left[i], need, got, cost = left[i] - take, need - take, got + take, cost + take * lot.each
+        end
+      end
+      if got > 0 then out[sale] = { cost = cost, n = got } end
+    end
+  end
+  return out
+end
+
 local function NoteSales()
   if not (GetInboxNumItems and GetInboxInvoiceInfo and GetInboxHeaderInfo) then return end
   local r = Rec()
@@ -75,8 +136,18 @@ local function NoteSales()
   -- there are more mails of its kind than at the last look: so two lots alike sold close together count twice, and a
   -- mail left in the mailbox isn't counted again the next day.
   local now_, info = {}, {}
+  local boughtNow, bought = {}, {}
   for i = 1, GetInboxNumItems() or 0 do
     local kind, name, _, bid, _, _, cut, _, _, _, count = GetInboxInvoiceInfo(i)
+    if kind == "buyer" and name and (bid or 0) > 0 then
+      local k = name .. "|" .. bid .. "|" .. (count or 1)
+      boughtNow[k] = (boughtNow[k] or 0) + 1
+      local daysLeft = select(7, GetInboxHeaderInfo(i))
+      local came = now
+      if type(daysLeft) == "number" and daysLeft % 1 ~= 0 then came = now - (30 - daysLeft) * 86400 end
+      bought[k] = bought[k] or { name = name, bid = bid, count = count or 1, came = {} }
+      table.insert(bought[k].came, math.floor(came))
+    end
     if kind == "seller" and name and (bid or 0) > 0 then
       local k = name .. "|" .. bid .. "|" .. (count or 1)
       now_[k] = (now_[k] or 0) + 1
@@ -111,13 +182,25 @@ local function NoteSales()
       r.sales[key] = { t = t, name = e.name, id = id, n = e.count, gross = e.bid, net = e.bid - e.cut }
     end
   end
+  -- what you bought: a lot each, the same way (a mail of its kind more than last time is a new one)
+  r.inboxBuy = r.inboxBuy or {}
+  for k, n in pairs(boughtNow) do
+    local e = bought[k]
+    table.sort(e.came)
+    local id = C_Item and C_Item.GetItemInfoInstant and C_Item.GetItemInfoInstant(e.name)
+    for x = (r.inboxBuy[k] or 0) + 1, n do
+      if id then Inv.NoteLot(id, e.count, e.bid / e.count, e.came[x] or now, "bought") end
+    end
+  end
   -- the mailbox seen whole: what's in it now; still loading, or more on the server than it shows: what's gone from
   -- view may just not be shown yet, so the counts only go up
   local shown, total = GetInboxNumItems()
   if (total or shown or 0) <= (shown or 0) and not first then
     r.inbox = now_
+    r.inboxBuy = boughtNow
   else
     for k, n in pairs(now_) do if n > (r.inbox[k] or 0) then r.inbox[k] = n end end
+    for k, n in pairs(boughtNow) do if n > (r.inboxBuy[k] or 0) then r.inboxBuy[k] = n end end
   end
   for key, sale in pairs(r.sales) do if now - (sale.t or 0) > SALE_KEEP then r.sales[key] = nil end end
 end
