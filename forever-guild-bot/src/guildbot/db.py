@@ -640,6 +640,12 @@ class Database:
             self.conn.execute("UPDATE addon_downloads SET told_build=?, told_at=? WHERE discord_id=? AND addon=?",
                               (build, at, discord_id, addon))
 
+    def set_addon_notify(self, discord_id: int, addon: str, on: bool) -> None:
+        """Turn someone's "new build" messages for one add-on on or off (only for an add-on they have taken)."""
+        with self.conn:
+            self.conn.execute("UPDATE addon_downloads SET notify=? WHERE discord_id=? AND addon=?",
+                              (int(on), discord_id, addon))
+
     def addon_notify(self, discord_id: int) -> dict[str, bool]:
         return {r["addon"]: bool(r["notify"]) for r in self.conn.execute(
             "SELECT addon, notify FROM addon_downloads WHERE discord_id=?", (discord_id,))}

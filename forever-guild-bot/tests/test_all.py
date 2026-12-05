@@ -2502,15 +2502,29 @@ def test_an_addon_zips_from_main_into_the_folder_wow_expects_and_its_build_follo
     assert "AddOns\\Gizmo\\Gizmo.toc" in steps and "`/gizmo`" in steps and "16001" in steps
 
 
-def test_every_catalog_addon_in_the_repository_packs():
-    """The built-in add-ons /addons offers exist in this repository and each has its .toc, so no guildie gets an
-    error. (Read from the files on disk: CI's checkout has no origin/main to read.)"""
-    import io, zipfile
+def test_nothing_is_offered_but_the_guild_list():
+    """The owner, 5 Dec 2026: "i said do not share dread or gauntlet". No add-on is built in: /addons offers only
+    what guild-addons/addons.json on the released branch lists."""
     from guildbot import addons as A
-    assert {a.key for a in A.CATALOG} >= {"gauntlet", "dread"}
-    for a in A.CATALOG:
-        data, _ = A.pack(a, ref=None)
-        assert f"{a.name}/{a.name}.toc" in zipfile.ZipFile(io.BytesIO(data)).namelist()
+    assert A.CATALOG == ()
+
+
+def _pick(bot, uid, key):
+    """Pick an add-on from the /addons dropdown. Returns what the bot sent (zip, text, the updates button)."""
+    from guildbot.bot import AddonsView
+    ix, sent = _cmd_ix(uid)
+    ix.data = {"values": [key]}
+    sel = [c for c in AddonsView(bot).children if hasattr(c, "options")][0]
+    assert key in [o.value for o in sel.options]
+    asyncio.run(sel.callback(ix))
+    return sent[-1]
+
+
+def _press(view, uid):
+    """Press the one button on a view (the updates button under a download). Returns what the bot sent."""
+    ix, sent = _cmd_ix(uid)
+    asyncio.run(view.children[0].callback(ix))
+    return sent[-1]
 
 
 def _addon_bot(tmp_path, monkeypatch):
@@ -2535,11 +2549,12 @@ def test_addons_lists_privately_hands_over_the_latest_and_says_when_yours_is_out
     f = sent[-1]["embed"].fields[0]
     assert sent[-1]["ephemeral"] and f.name == "Gizmo" and "`/gizmo`" in f.value and "First build" in f.value
     assert "newer" not in f.value and "have it" not in f.value
-    ix, sent = _cmd_ix(9)
-    asyncio.run(cmd(ix, "gizmo"))                 # take it
-    assert sent[-1]["ephemeral"] and sent[-1]["file"].filename == "Gizmo.zip"
-    assert "Load out of date AddOns" in sent[-1]["content"] and "What's new" in sent[-1]["content"]
-    assert "updates: True" in sent[-1]["content"]                        # offered, not switched on
+    assert "addon:" not in sent[-1]["embed"].description                 # nothing to type: a dropdown
+    got = _pick(bot, 9, "gizmo")                                         # take it from the dropdown
+    assert got["ephemeral"] and got["file"].filename == "Gizmo.zip"
+    assert "Load out of date AddOns" in got["content"] and "What's new" in got["content"]
+    assert "Press the button below" in got["content"]                    # offered, not switched on
+    assert got["view"].children[0].label == "Message me when it's updated"
     ix, sent = _cmd_ix(9)
     asyncio.run(cmd(ix))
     assert "You have the latest." in sent[-1]["embed"].fields[0].value
@@ -2561,11 +2576,16 @@ def test_a_new_build_messages_only_those_who_asked_and_only_once(tmp_path, monke
     _addon_repo(tmp_path / "repo")
     db, bot = _addon_bot(tmp_path, monkeypatch)
     cmd = bot.tree.get_command("addons").callback
-    take = lambda uid, updates=None: asyncio.run(cmd(_cmd_ix(uid)[0], "gizmo", updates))
-    take(1, True)                                                        # wants messages
+    def take(uid, press=0):
+        got = _pick(bot, uid, "gizmo")
+        view = got["view"]
+        for _ in range(press):
+            view = _press(view, uid)["view"]
+        return view
+    on = take(1, press=1)                                                # wants messages
+    assert on.children[0].label == "Stop update messages"
     take(2)                                                              # doesn't
-    take(3, True)
-    take(3, False)                                                       # changed their mind
+    take(3, press=2)                                                     # changed their mind
     log = []
     users = {u: _DmUser(u, log) for u in (1, 2, 3)}
     monkeypatch.setattr(type(bot), "get_user", lambda self, uid: users.get(uid))
@@ -2573,7 +2593,7 @@ def test_a_new_build_messages_only_those_who_asked_and_only_once(tmp_path, monke
     assert log == []                                                     # nothing new yet
     _addon_repo(tmp_path / "repo", lua="print(2)", note="Gizmo: faster bolts")
     asyncio.run(bot._watch_addons())
-    assert [u for u, _ in log] == [1] and "Faster bolts" in log[0][1] and "/addons addon:Gizmo" in log[0][1]
+    assert [u for u, _ in log] == [1] and "Faster bolts" in log[0][1] and "`/addons` and pick Gizmo" in log[0][1]
     asyncio.run(bot._watch_addons())
     assert len(log) == 1                                                 # once per build
     import guildbot.bot as botmod
@@ -2609,8 +2629,7 @@ GIZMO_ENTRY = {"name": "Gizmo", "title": "Gizmo Deluxe", "folder": "addons-src/G
 
 def test_an_addon_pushed_to_the_guild_list_is_offered_without_a_restart(tmp_path, monkeypatch):
     """The guild add-ons are listed in guild-addons/addons.json on the released branch. The bot re-reads it at each
-    fetch, so an add-on added there is offered (in the list, the autocomplete, and by key or title) with no
-    restart; one only on disk, unpushed, is not."""
+    fetch, so an add-on added there is offered (in the list and the dropdown) with no restart."""
     from guildbot import addons as A
     repo = tmp_path / "repo"
     _addon_repo(repo)
@@ -2622,15 +2641,15 @@ def test_an_addon_pushed_to_the_guild_list_is_offered_without_a_restart(tmp_path
     asyncio.run(bot._watch_addons())
     assert [a.key for a in A.catalog()] == ["gizmo"]
     assert A.by_key("gizmo") is A.by_key("GIZMO DELUXE") is A.catalog()[0]
-    choices = asyncio.run(bot.tree.get_command("addons")._params["addon"].autocomplete(_cmd_ix(9)[0], "delu"))
-    assert [(c.name, c.value) for c in choices] == [("Gizmo Deluxe", "gizmo")]
-    cmd = bot.tree.get_command("addons").callback
+    from guildbot.bot import AddonsView
+    sel = [c for c in AddonsView(bot).children if hasattr(c, "options")][0]
+    assert [(o.label, o.value) for o in sel.options] == [("Gizmo Deluxe", "gizmo")]
+    got = _pick(bot, 9, "gizmo")
+    assert got["file"].filename == "Gizmo.zip" and "`/gizmo`" in got["content"]
     ix, sent = _cmd_ix(9)
-    asyncio.run(cmd(ix, "Gizmo Deluxe"))                                 # typed, not picked: still found
-    assert sent[-1]["file"].filename == "Gizmo.zip" and "`/gizmo`" in sent[-1]["content"]
-    ix, sent = _cmd_ix(9)
-    asyncio.run(cmd(ix, "nope"))
-    assert "no add-on called nope" in sent[-1]["content"] and "file" not in sent[-1]
+    ix.data = {"values": ["gone"]}                                       # a pick from a list that has since changed
+    asyncio.run(sel.callback(ix))
+    assert "isn't available" in sent[-1]["content"] and "file" not in sent[-1]
 
 
 def test_a_bad_guild_list_entry_is_skipped_and_a_broken_list_keeps_the_last_good_one(tmp_path, monkeypatch):

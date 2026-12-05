@@ -6,8 +6,8 @@ restart. `main` catches up from that branch by pull request. The build label is 
 of the add-on's folder, so the same files give the same build and any change gives a new one. With ref=None
 the files are read from the folder on disk instead (tests, and a fallback if git is unavailable).
 
-Which add-ons are offered: the two built in below, plus every entry of guild-addons/addons.json on the released
-branch (LIST), re-read at each fetch. So a new guild add-on is offered once it is pushed there, with no restart.
+Which add-ons are offered: every entry of guild-addons/addons.json on the released branch (LIST), re-read at
+each fetch. So a new guild add-on is offered once it is pushed there, with no restart.
 That file is data (names and paths), checked entry by entry; an entry that fails a check is skipped and logged.
 """
 from __future__ import annotations
@@ -43,15 +43,9 @@ class Addon:
         return Path(self.folder).name
 
 
-CATALOG = (
-    Addon("gauntlet", "Gauntlet", "fps-addon/Gauntlet",
-          "A first-person shooter inside WoW: five levels of rooms, keys and locked doors, four guns, a boss at the end.",
-          "/gaunt"),
-    Addon("dread", "Dread", "dread-addon/Dread",
-          "An action RPG in a window (beta): play a Mage with a three-tree skill system, clear a moor of monsters, "
-          "then the boss in its cave.",
-          "/dread play"),
-)
+# Add-ons offered whatever the guild list says. None: the owner, 5 Dec 2026, "i said do not share dread or
+# gauntlet". Everything /addons offers comes from guild-addons/addons.json on the released branch.
+CATALOG: tuple[Addon, ...] = ()
 _listed: tuple[Addon, ...] = ()            # from LIST at the last successful refresh()
 
 

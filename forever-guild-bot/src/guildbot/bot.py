@@ -581,6 +581,94 @@ def gaps_for(db: Database, profession: str) -> discord.Embed:
     return e
 
 
+async def addons_overview(bot: "GuildBot", uid: int) -> discord.Embed:
+    """What /addons shows first: each add-on, how to start it, and whether yours is the latest."""
+    db = bot.db
+    mine, counts, notify = db.addon_builds(uid), db.addon_download_counts(), db.addon_notify(uid)
+    e = discord.Embed(title="The guild's own add-ons",
+                      description="Made in the guild, free, and entirely optional. Pick one below to download it.")
+    for a in A.catalog():
+        rel = await bot.addon_release(a)
+        if rel is None:
+            e.add_field(name=a.title, value="Not available right now.", inline=False)
+            continue
+        have = mine.get(a.key)
+        status = ("You have the latest." if have == rel.build else
+                  "**A newer build is out**: pick it below to update." if have else "")
+        if have and notify.get(a.key):
+            status += " You'll get a message when it's updated."
+        n = counts.get(a.key, 0)
+        last = f"Last updated {rel.changes[0]}" if rel.changes else ""
+        e.add_field(name=a.title, value="\n".join(x for x in (
+            a.blurb, f"Start it with `{a.start}`. Build `{rel.build}`"
+            + (f", {n} guildie{'s have' if n != 1 else ' has'} it." if n else "."), last,
+            status.strip()) if x), inline=False)
+    if not e.fields:
+        e.description = "No add-ons to hand out right now."
+    return e
+
+
+class AddonsView(discord.ui.View):
+    """The dropdown under /addons: pick one and its zip arrives privately, with a button for update messages."""
+
+    def __init__(self, bot: "GuildBot"):
+        super().__init__(timeout=900)
+        self.bot = bot
+        opts = [discord.SelectOption(label=a.title, value=a.key, description=a.blurb[:100]) for a in A.catalog()][:25]
+        if opts:
+            sel = discord.ui.Select(placeholder="Pick an add-on to download", options=opts)
+            sel.callback = self._picked
+            self.add_item(sel)
+
+    async def _picked(self, interaction: discord.Interaction) -> None:
+        await send_addon(self.bot, interaction, interaction.data["values"][0])
+
+
+class AddonFollow(discord.ui.View):
+    """One button under a download: turn the "new build" messages for that add-on on or off."""
+
+    def __init__(self, bot: "GuildBot", key: str, on: bool):
+        super().__init__(timeout=900)
+        self.bot, self.key, self.on = bot, key, on
+        b = discord.ui.Button(label="Stop update messages" if on else "Message me when it's updated",
+                              style=discord.ButtonStyle.secondary if on else discord.ButtonStyle.primary)
+        b.callback = self._toggle
+        self.add_item(b)
+
+    async def _toggle(self, interaction: discord.Interaction) -> None:
+        on = not self.on
+        self.bot.db.set_addon_notify(interaction.user.id, self.key, on)
+        a = A.by_key(self.key)
+        title = a.title if a else self.key
+        text = (f"You'll get a message when there's a new build of {title} (at most one a day)." if on
+                else f"No more update messages about {title}.")
+        await interaction.response.send_message(text, view=AddonFollow(self.bot, self.key, on), ephemeral=True)
+
+
+async def send_addon(bot: "GuildBot", interaction: discord.Interaction, key: str) -> None:
+    """Privately: the add-on's zip, what's new, install steps, and the update-messages button."""
+    uid = interaction.user.id
+    a = A.by_key(key)
+    rel = await bot.addon_release(a) if a else None
+    if rel is None:
+        await interaction.response.send_message("That add-on isn't available right now.", ephemeral=True)
+        return
+    had = bot.db.addon_builds(uid).get(a.key)
+    news = "\n".join(f"- {c}" for c in rel.changes[:3])
+    head = (f"**{a.title}**, build `{rel.build}`" + (" (the one you already have)" if had == rel.build else "")
+            + f"\n{a.blurb}"
+            + (f"\n\n**What's new**\n{news}" if news else "")
+            + "\n\n**Install**\n" + A.install_steps(a, rel.interface)
+            + f"\n\nTo remove it, delete the `{a.name}` folder from AddOns.")
+    on = bot.db.addon_notify(uid).get(a.key, False)
+    head += ("\n\nYou'll get a message when there's a new build." if on else
+             "\n\nWant a message when it's updated? Press the button below.")
+    await interaction.response.send_message(head[:2000],
+                                            file=discord.File(io.BytesIO(rel.zip), filename=f"{a.name}.zip"),
+                                            view=AddonFollow(bot, a.key, on), ephemeral=True)
+    bot.db.record_addon_download(uid, a.key, rel.build, utcnow())
+
+
 class GapsView(discord.ui.View):
     """Overview of every profession, with a dropdown to see what is missing in one."""
 
@@ -807,7 +895,7 @@ class GuildBot(discord.Client):
                 since = since or rel.changes[:3]                # a patch committed before they downloaded, merged after
                 text = (f"**{a.title}** has a new build (`{rel.build}`; you have `{row['build']}`)."
                         + ("\n" + "\n".join(f"- {c}" for c in since[:8]) if since else "")
-                        + f"\nGet it with `/addons addon:{a.title}`. To stop these, add `updates: False`.")
+                        + f"\nGet it with `/addons` and pick {a.title}. The button under the download stops these.")
                 try:
                     user = self.get_user(row["discord_id"]) or await self.fetch_user(row["discord_id"])
                     await user.send(text[:2000])
@@ -1998,65 +2086,10 @@ def register_commands(bot: GuildBot) -> None:
                           + data_as_of(rows, db.get_meta('last_sync_at')))
         await interaction.response.send_message(embed=e, ephemeral=True)
 
-    @tree.command(name="addons", description="The guild's own WoW add-ons: see them, or pick one to download it")
-    @app_commands.describe(addon="Pick one to get its download, what's new, and install steps (blank: see them all)",
-                           updates="Message me when a new build of it is out (yes / no; blank keeps your choice)")
-    async def addons(interaction: discord.Interaction, addon: str | None = None, updates: bool | None = None):
-        uid = interaction.user.id
-        if addon is None:
-            mine, counts, notify = db.addon_builds(uid), db.addon_download_counts(), db.addon_notify(uid)
-            e = discord.Embed(title="The guild's own add-ons",
-                              description="Made in the guild, free, and entirely optional. They're patched often: "
-                                          "pick one with `/addons addon:` to get the latest, and add `updates: True` "
-                                          "to get a message when there's a new build.")
-            for a in A.catalog():
-                rel = await bot.addon_release(a)
-                if rel is None:
-                    e.add_field(name=a.title, value="Not available right now.", inline=False)
-                    continue
-                have = mine.get(a.key)
-                status = ("You have the latest." if have == rel.build else
-                          "**A newer build is out**: get it again to update." if have else "")
-                if have and notify.get(a.key):
-                    status += " You'll get a message when it's updated."
-                n = counts.get(a.key, 0)
-                last = f" Last updated {rel.changes[0]}" if rel.changes else ""
-                e.add_field(name=a.title, value="\n".join(x for x in (
-                    a.blurb, f"Start it with `{a.start}`. Build `{rel.build}`"
-                    + (f", {n} guildie{'s have' if n != 1 else ' has'} it." if n else "."), last.strip(),
-                    status.strip()) if x), inline=False)
-            await interaction.response.send_message(embed=e, ephemeral=True)
-            return
-        a = A.by_key(addon)
-        if a is None:
-            await interaction.response.send_message(
-                f"There's no add-on called {addon[:60]}. `/addons` on its own lists them all.", ephemeral=True)
-            return
-        rel = await bot.addon_release(a)
-        if rel is None:
-            await interaction.response.send_message(f"{a.title} isn't available right now.", ephemeral=True)
-            return
-        had = db.addon_builds(uid).get(a.key)
-        news = "\n".join(f"- {c}" for c in rel.changes[:3])
-        head = (f"**{a.title}**, build `{rel.build}`" + (" (the one you already have)" if had == rel.build else "")
-                + f"\n{a.blurb}"
-                + (f"\n\n**What's new**\n{news}" if news else "")
-                + "\n\n**Install**\n" + A.install_steps(a, rel.interface)
-                + f"\n\nTo remove it, delete the `{a.name}` folder from AddOns.")
-        wants = updates if updates is not None else db.addon_notify(uid).get(a.key, False)
-        head += ("\n\nYou'll get a message when there's a new build (`updates: False` to stop)." if wants else
-                 "\n\nWant a message when it's updated? Run this again with `updates: True`.")
-        await interaction.response.send_message(head[:2000],
-                                                file=discord.File(io.BytesIO(rel.zip), filename=f"{a.name}.zip"),
-                                                ephemeral=True)
-        db.record_addon_download(uid, a.key, rel.build, utcnow(), updates)
-
-    @addons.autocomplete("addon")
-    async def _addon_choices(interaction: discord.Interaction, current: str):
-        """The list follows the add-ons on the branch, so a new one shows up without re-registering the command."""
-        want = (current or "").strip().lower()
-        return [app_commands.Choice(name=a.title, value=a.key) for a in A.catalog()
-                if want in a.title.lower() or want in a.key][:25]
+    @tree.command(name="addons", description="The guild's own WoW add-ons: see them, and pick one to download it")
+    async def addons(interaction: discord.Interaction):
+        await interaction.response.send_message(embed=await addons_overview(bot, interaction.user.id),
+                                                view=AddonsView(bot), ephemeral=True)
 
     # ---- raids ----------------------------------------------------------
     @tree.command(name="raid-create", description="Create a raid (step by step, or fill in everything at once)")
