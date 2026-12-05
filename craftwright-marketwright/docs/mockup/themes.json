@@ -1,0 +1,102 @@
+[
+ {
+  "name": "Forge",
+  "main": "#3B4263",
+  "accent": "#FF8C26",
+  "win": "#0F1117",
+  "rail": "#151720",
+  "card": "#1D1F2B",
+  "raised": "#272A3A",
+  "ink": "#0C0E18"
+ },
+ {
+  "name": "Navy and amber",
+  "main": "#1E3A6E",
+  "accent": "#F5B83D",
+  "win": "#0F1217",
+  "rail": "#151920",
+  "card": "#1D222B",
+  "raised": "#272E3A",
+  "ink": "#0C1018"
+ },
+ {
+  "name": "Plum and coral",
+  "main": "#4A2B5E",
+  "accent": "#FF7A6B",
+  "win": "#140F17",
+  "rail": "#1C1520",
+  "card": "#251D2B",
+  "raised": "#33273A",
+  "ink": "#130C18"
+ },
+ {
+  "name": "Deep teal",
+  "main": "#1D4E52",
+  "accent": "#4FD1B5",
+  "win": "#0F1617",
+  "rail": "#151F20",
+  "card": "#1D2A2B",
+  "raised": "#27393A",
+  "ink": "#0C1718"
+ },
+ {
+  "name": "Moss and gold",
+  "main": "#2F4A2B",
+  "accent": "#D9B44A",
+  "win": "#10170F",
+  "rail": "#172015",
+  "card": "#1E2B1D",
+  "raised": "#293A27",
+  "ink": "#0D180C"
+ },
+ {
+  "name": "Oxblood and sand",
+  "main": "#5A2229",
+  "accent": "#E7C9A0",
+  "win": "#170F10",
+  "rail": "#201517",
+  "card": "#2B1D1E",
+  "raised": "#3A2729",
+  "ink": "#180C0D"
+ },
+ {
+  "name": "Slate and ice",
+  "main": "#35424F",
+  "accent": "#7CC4F0",
+  "win": "#0F1317",
+  "rail": "#151B20",
+  "card": "#1D242B",
+  "raised": "#27303A",
+  "ink": "#0C1218"
+ },
+ {
+  "name": "Ink and violet",
+  "main": "#2B2B5A",
+  "accent": "#9D8CFF",
+  "win": "#0F0F17",
+  "rail": "#151520",
+  "card": "#1D1D2B",
+  "raised": "#27273A",
+  "ink": "#0C0C18"
+ },
+ {
+  "name": "Cocoa and copper",
+  "main": "#4A3326",
+  "accent": "#E08A4E",
+  "win": "#17120F",
+  "rail": "#201915",
+  "card": "#2B221D",
+  "raised": "#3A2E27",
+  "ink": "#18100C"
+ },
+ {
+  "name": "Graphite and lime",
+  "main": "#3A3D3A",
+  "accent": "#A6D65A",
+  "win": "#0F170F",
+  "rail": "#152015",
+  "card": "#1D2B1D",
+  "raised": "#273A27",
+  "ink": "#0C180C"
+ }
+]
