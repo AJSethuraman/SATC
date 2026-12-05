@@ -5410,6 +5410,8 @@ function CW.Build(skill, from, to, opts)
               local green = math.floor((r.yellow + r.grey) / 2)
               local span = math.max(1, math.min(to, green) - s)
               local score = (w.cost >= 0 and w.cost / w.points or w.cost) + lc / span
+              -- your time, when you've said what it's worth (settings): its crafting time at that rate
+              if (DB.timeRate or 0) > 0 and CW.Time then score = score + CW.Time.WayCost(r, w, DB.timeRate) end
               if CW.traceBuild then
                 CW.Log("plan %d: %s%s cost %d points %.2f learn %d score %d", s, CW.RecipeName(r.spell),
                   makeOn and " (makes)" or "", w.cost, w.points, lc, score)

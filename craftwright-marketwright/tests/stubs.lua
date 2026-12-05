@@ -385,7 +385,7 @@ function LoadAddon()
     Marketwright.Inventory.MailAt = function() return MAIL_AT end
   end
   local ns = {}
-  for _, f in ipairs({ "Core.lua", "Profit.lua", "UI.lua", "GearSets.lua" }) do
+  for _, f in ipairs({ "Core.lua", "Time.lua", "Movement.lua", "Profit.lua", "UI.lua", "GearSets.lua" }) do
     local chunk = loadfile(ADDON_ROOT .. "/" .. f)
     if chunk or f ~= "GearSets.lua" then assert(chunk, f)("Craftwright", ns) end
   end

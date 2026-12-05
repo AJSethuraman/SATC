@@ -130,8 +130,8 @@ check(seen["LEARN"], "the column says LEARN")
 local cnt for t in pairs(seen) do if t:find("to learn now", 1, true) and not t:find("^All") then cnt = t end end
 check(cnt and cnt:find("^3 to learn now, 2 not yet %(grey%)"), "the count says what this list is (got " .. tostring(cnt) .. ")")
 local rb = visible(9999)
-check(rb.have.text == "5s", "breastplate's fee in the cell (got " .. tostring(rb.have.text) .. ")")
-check(visible(9261).have.text == "12s", "buckle's plans in the cell")
+check(rb.spend.text == "5s", "breastplate's fee in the cell (got " .. tostring(rb.spend.text) .. ")")
+check(visible(9261).spend.text == "12s", "buckle's plans in the cell")
 local cut = false
 for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text:find("%.%.%.$") then cut = true print("  cut: " .. fs.text) end end
 check(not cut, "nothing cut short")
@@ -204,14 +204,14 @@ end
 -- big counts fit: 15.4k, 154k
 check(CW.UI.ShortCount(9999) == "9999" and CW.UI.ShortCount(15378) == "15.4k" and CW.UI.ShortCount(153782) == "154k"
   and CW.UI.ShortCount(1537820) == "1.5m", "short counts")
--- the auction house's own list shows fewer up than the scan did: UP follows it, by itself
+-- the auction house's own list shows fewer up than the scan did: the row (its turn and tooltip) follows it, by itself
 local rowB = visible(2853)
-check(rowB and rowB.up.text == "30", "bracers: 30 up at the scan (got " .. tostring(rowB and rowB.up.text) .. ")")
+check(rowB and rowB.row.listed == 30, "bracers: 30 up at the scan (got " .. tostring(rowB and rowB.row.listed) .. ")")
 PRICES[2853] = { 5000, 12, 5200 }
 C_AuctionHouse = C_AuctionHouse or {}
 C_AuctionHouse.GetItemKeyInfo = function() return { isCommodity = true } end
 MW.NoteBrowse({ { itemKey = { itemID = 2853, itemLevel = 0, itemSuffix = 0 }, minPrice = 5000, totalQuantity = 12 } })
 Advance(1)
 rowB = visible(2853)
-check(rowB and rowB.up.text == "12", "UP now what the list shows (got " .. tostring(rowB and rowB.up.text) .. ")")
+check(rowB and rowB.row.listed == 12, "up now what the list shows (got " .. tostring(rowB and rowB.row.listed) .. ")")
 print(fails == 0 and "MONEY LEARN OK" or ("MONEY LEARN FAILS " .. fails))

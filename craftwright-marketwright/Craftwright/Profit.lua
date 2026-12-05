@@ -123,6 +123,30 @@ end
 
 function P.Init() end
 
+-- A craft finished: Marketwright keeps what its materials cost then (at what buying them would cost: a vendor's
+-- price, else the auction house's), so your sales of it show a profit. Nothing when a material has no price.
+function P.MadeCost(spell)
+  local r = CW.K and CW.K.Known.Recipe(spell)
+  if not (r and r.item and r.reagents) then return nil end
+  local cost = 0
+  for i = 1, #r.reagents, 2 do
+    local each = P.BuyPrice(r.reagents[i])
+    if not each then return nil end
+    cost = cost + each * r.reagents[i + 1]
+  end
+  return r.item, r.makes or 1, cost / (r.makes or 1)
+end
+local made = CreateFrame("Frame")
+made:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+made:SetScript("OnEvent", function(_, _, unit, _, spell)
+  local DB = CW.DB()
+  if unit ~= "player" or not DB or DB.off or not CW.ready then return end
+  local mw = MW()
+  if not (mw and mw.Inventory and mw.Inventory.NoteMade) then return end
+  local ok, item, n, each = pcall(P.MadeCost, spell)
+  if ok and item and each then pcall(mw.Inventory.NoteMade, item, n, each) end
+end)
+
 ---------------------------------------------------------------------------------------------------------------------
 -- What a craft makes
 
@@ -208,13 +232,81 @@ function P.Figures(spell, makers)
   end
   local perDay, _, hours = CW.Demand(r.item)
   local f = {
-    spell = spell, item = r.item, skill = r.skill, makes = makes, low = m.lowest, listed = m.listed, sell = sell, vendor = vendor,
+    spell = spell, item = r.item, skill = r.skill, makes = makes, low = m.lowest, listed = m.listed, lookAt = m.t, sell = sell, vendor = vendor,
     cost = cost / makes, mats = mats, unpriced = unpriced, perDay = perDay, hours = hours,
   }
   f.profit = sell - f.cost
   -- from materials you hold: what it brings over selling them back
   f.profitHeld = worth and (sell - worth / makes) or nil
   return f
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- How long a row takes you, how long it takes to sell, and how its market is moving (CW.Time, CW.Move)
+
+-- Adds to a row of the list:
+--   net: what one costs you, after the materials you hold (what A DAY's SPEND pays for one)
+--   hands: seconds of your time for your share of a day's sales: crafting (and the materials made on the way), a
+--     purchase for each material bought at the auction house, the listing, and a trip to the auction house. Parts
+--     not timed yet are left out (handsLeft says which); handsAbout: some of it isn't measured yet
+--   gph: A DAY over those hours; wait: days until what you'd list sells, at your share of the sales
+--   move: CW.Move.Of (draining, piling up, the price); turn: sales a day over what's listed on average
+function P.Timing(f)
+  local Tm = CW.Time
+  local per = f.slice
+  if per and f.cooldown then per = math.min(per, #(f.who or {}) * (f.makes or 1)) end
+  -- what one costs you: SPEND over the day's crafts, or the materials' price when that isn't known
+  f.net = (per and per > 0 and f.dayCost) and f.dayCost / per or f.cost
+  if CW.Move then CW.Move.Note(f.item, f.listed, f.low, f.lookAt) end   -- this look, kept for the next ones
+  f.move = CW.Move and CW.Move.Of(f.item, f.perDay) or nil
+  local avg = f.move and f.move.avg or f.listed
+  f.turn = f.perDay and avg and avg > 0 and f.perDay / avg or nil
+  if f.slice and f.slice > 0 then
+    local mw = MW()
+    local up = (not f.haveUnknown and mw and mw.AH and mw.AH.Listed and mw.AH.Listed(f.item)) or 0
+    local want = f.cooldown and (f.makes or 1) or math.max(1, math.ceil(f.slice))
+    f.waitUnits = math.max(want, up + (f.makeN or 0))
+    f.wait = f.waitUnits / f.slice
+  end
+  if not (Tm and per and per > 0) then return end
+  local makes = math.max(1, f.makes or 1)
+  local crafts = math.max(1, math.ceil(per / makes - 1e-9))
+  local t = { crafts = crafts }
+  local left, about = {}, false
+  local each, how = Tm.Craft(f.spell)
+  t.craft = each and crafts * each or nil
+  if how ~= "measured" then about = true end
+  for _, m in ipairs(f.mats or {}) do
+    local mr = m.from == "make" and m.spell and CW.K.Known.Recipe(m.spell)
+    if mr and t.craft then
+      local e2, h2 = Tm.Craft(m.spell)
+      if e2 then t.craft = t.craft + math.ceil(m.n * crafts / math.max(1, mr.makes or 1) - 1e-9) * e2 else t.craft = nil end
+      if h2 ~= "measured" then about = true end
+    end
+  end
+  if not t.craft then f.hands, f.gph, f.handsParts = nil, nil, t return end
+  t.craftMeasured = not about
+  -- a purchase for each material bought at the auction house (none when what you hold covers the day)
+  local buys = 0
+  if (f.dayCost or 0) > 0 then
+    for _, m in ipairs(f.mats or {}) do if m.from ~= "vendor" and m.from ~= "make" then buys = buys + 1 end end
+  end
+  t.buys = buys
+  local buyEach = Tm.Click("buy")
+  if buys > 0 then
+    if buyEach then t.buy = buys * buyEach else left[#left + 1] = "buying" end
+  end
+  -- listing: one for a stack of them, one each for things that don't stack
+  local stack = CW.StackSize and CW.StackSize(f.item) or 1
+  t.lists = (stack or 1) > 1 and 1 or math.ceil(per - 1e-9)
+  local listEach = Tm.Click("list")
+  if listEach then t.list = t.lists * listEach else left[#left + 1] = "listing" end
+  local trip = Tm.Trip("ah")
+  if trip then t.trip = trip else left[#left + 1] = "the trip to the auction house" end
+  f.hands = t.craft + (t.buy or 0) + (t.list or 0) + (t.trip or 0)
+  f.handsParts, f.handsLeft = t, #left > 0 and left or nil
+  f.handsAbout = (about or #left > 0) or nil
+  f.gph = f.day and f.hands > 0 and f.day / (f.hands / 3600) or nil
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -504,6 +596,7 @@ function P.Find(scope, minPerDay, person, learn)
         end
       end
     end
+    P.Timing(f)
     -- learning it first: how many days of sales pay that back
     if f.learn and f.learn.cost then f.payback = (f.day and f.day > 0) and (f.learn.cost / f.day) or nil end
     f.batch = P.Batch(f, math.ceil(n / math.max(1, f.makes)), held)

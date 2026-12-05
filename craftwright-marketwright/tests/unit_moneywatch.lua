@@ -122,7 +122,7 @@ check(not twice, "nothing searched twice while it's fresh")
 -- UP on screen follows the search
 Advance(7)
 local rb = visible(2853)
-check(rb and rb.up.text == "12", "bracers' UP now 12 (got " .. tostring(rb and rb.up.text) .. ")")
+check(rb and rb.row.listed == 12, "bracers' listed now 12 (got " .. tostring(rb and rb.row.listed) .. ")")
 -- all fresh: quiet
 local n = #searches()
 Advance(30)

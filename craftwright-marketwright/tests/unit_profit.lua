@@ -183,11 +183,11 @@ if head then head:Click() end
 check(CraftwrightDB.moneyDesc == true, "click again: dearest first")
 overflow("sorted")
 -- two sorts: A DAY in quarters, each by COST
-local dayHead, marginHead
+local dayHead, profitHead
 for _, f in ipairs(ALLFRAMES) do
-  if rawget(f, "key") == "day" and rawget(f, "t") then dayHead = f elseif rawget(f, "key") == "margin" and rawget(f, "t") then marginHead = f end
+  if rawget(f, "key") == "day" and rawget(f, "t") then dayHead = f elseif rawget(f, "key") == "each" and rawget(f, "t") then profitHead = f end
 end
-check(dayHead and marginHead, "A DAY and MARGIN headers")
+check(dayHead and profitHead, "A DAY and PROFIT headers")
 dayHead:Click()
 check(CraftwrightDB.moneySort == "day" and CraftwrightDB.moneyThen == nil, "by a day")
 SHIFT = true head:Click() SHIFT = false
@@ -198,12 +198,15 @@ check(how == "By A DAY in quarters (orange), each quarter by COST (blue). Click 
 overflow("two sorts")
 SHIFT = true head:Click() SHIFT = false
 check(CraftwrightDB.moneyThenDesc == true, "shift-click again: dearest first")
-marginHead:Click()
-check(CraftwrightDB.moneySort == "margin" and CraftwrightDB.moneyThen == nil, "a plain click: one sort again")
+profitHead.scripts.OnClick(profitHead, "RightButton")
+check(CraftwrightDB.moneySort == "margin" and CraftwrightDB.moneyThen == nil, "PROFIT right-clicked: by the margin, one sort again")
+profitHead:Click()
+check(CraftwrightDB.moneySort == "each" and CraftwrightDB.moneyDesc == true, "PROFIT clicked: by profit, most first")
 -- the order itself: 9 rows, quarters of 3 by a day, each quarter cheapest first; no figure: last
 local R = {}
-for i = 1, 9 do R[i] = { name = "r" .. i, day = 1000 - i * 100, cost = (i % 3 == 1) and 500 or ((i % 3 == 2) and 100 or 300) } end
-R[10] = { name = "r10", cost = 1 }
+-- (COST is what one costs you after what you hold: the row's net)
+for i = 1, 9 do R[i] = { name = "r" .. i, day = 1000 - i * 100, net = (i % 3 == 1) and 500 or ((i % 3 == 2) and 100 or 300) } end
+R[10] = { name = "r10", net = 1 }
 local order, tiers = CW.UI.MoneyOrder(R, "day", true, "spend", false)
 local names = {}
 for i, r in ipairs(order) do names[i] = r.name .. "/" .. tiers[i] end
