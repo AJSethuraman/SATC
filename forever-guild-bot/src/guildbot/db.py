@@ -197,6 +197,12 @@ CREATE TABLE IF NOT EXISTS offers (
     dm_msg_id INTEGER, chan_msg_id INTEGER,     -- the DM, and the ping in the raid channel (if one was sent)
     cleaned INTEGER NOT NULL DEFAULT 0          -- 1 once those messages have been tidied up
 );
+
+-- Who took which build of the guild's own add-ons (/addons), so the bot can say when theirs is out of date.
+CREATE TABLE IF NOT EXISTS addon_downloads (
+    discord_id INTEGER NOT NULL, addon TEXT NOT NULL, build TEXT NOT NULL, at TEXT NOT NULL,
+    PRIMARY KEY (discord_id, addon)
+);
 """
 
 
@@ -601,6 +607,19 @@ class Database:
                FROM equipment e JOIN characters c ON c.slug=e.slug
                WHERE c.in_guild=1 AND lower(e.item_name) LIKE ?
                ORDER BY c.name, c.surname""", ("%" + text.lower() + "%",)).fetchall()
+
+    def record_addon_download(self, discord_id: int, addon: str, build: str, at: str) -> None:
+        with self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO addon_downloads VALUES (?,?,?,?)", (discord_id, addon, build, at))
+
+    def addon_builds(self, discord_id: int) -> dict[str, str]:
+        """{add-on key: the build this person last downloaded}."""
+        return {r["addon"]: r["build"] for r in self.conn.execute(
+            "SELECT addon, build FROM addon_downloads WHERE discord_id=?", (discord_id,))}
+
+    def addon_download_counts(self) -> dict[str, int]:
+        return {r["addon"]: r["n"] for r in self.conn.execute(
+            "SELECT addon, COUNT(*) AS n FROM addon_downloads GROUP BY addon")}
 
     def wielded_by_class(self, class_name: str):
         """Every equipped item with a known type on guild characters of one class (feeds /weapons)."""

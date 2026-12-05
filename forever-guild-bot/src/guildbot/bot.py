@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
 from datetime import datetime, timedelta, timezone
@@ -20,6 +21,7 @@ from .db import Database, ms_to_iso, utcnow
 from . import blizzard as bz
 from . import legacy as L
 from . import weapons as W
+from . import addons as A
 from .sync import (alt_question, board_players, likely_alt_news, sync_guild, sync_item_catalog, sync_legacy_catalog,
                    sync_recipe_catalog)
 
@@ -477,6 +479,9 @@ HELP_MEMBER = [
         ("/gaps", "what the guild is missing in professions"),
         ("/skillup", "what to craft to level a profession, cheapest first"),
         ("/legacy", "your Legacy points and what's next"),
+    ]),
+    ("Fun", [
+        ("/addons", "the guild's own add-ons: what they are, and download one"),
     ]),
 ]
 HELP_OFFICER = ("Officers", [
@@ -1933,6 +1938,48 @@ def register_commands(bot: GuildBot) -> None:
                           "✓ = a guild member of this class has one equipped, so it works here. "
                           + data_as_of(rows, db.get_meta('last_sync_at')))
         await interaction.response.send_message(embed=e, ephemeral=True)
+
+    @tree.command(name="addons", description="The guild's own WoW add-ons: see them, or pick one to download it")
+    @app_commands.describe(addon="Pick one to get its download and install steps (leave blank to see them all)")
+    @app_commands.choices(addon=[app_commands.Choice(name=a.title, value=a.key) for a in A.CATALOG])
+    async def addons(interaction: discord.Interaction, addon: app_commands.Choice[str] | None = None):
+        uid = interaction.user.id
+        if addon is None:
+            mine, counts = db.addon_builds(uid), db.addon_download_counts()
+            e = discord.Embed(title="The guild's own add-ons",
+                              description="Made in the guild, free, and entirely optional. Pick one with "
+                                          "`/addons addon:` to get the file and the install steps.")
+            for a in A.CATALOG:
+                try:
+                    _, build = A.pack(a)
+                except (OSError, ValueError):
+                    e.add_field(name=a.title, value="Not available right now.", inline=False)
+                    continue
+                have = mine.get(a.key)
+                status = ("You have the latest." if have == build else
+                          "**A newer build is out**: get it again to update." if have else "")
+                n = counts.get(a.key, 0)
+                e.add_field(name=a.title, value="\n".join(x for x in (
+                    a.blurb, f"Start it with `{a.start}`. Build `{build}`"
+                    + (f", {n} guildie{'s have' if n != 1 else ' has'} it." if n else "."), status) if x), inline=False)
+            await interaction.response.send_message(embed=e, ephemeral=True)
+            return
+        a = A.BY_KEY[addon.value]
+        try:
+            data, build = A.pack(a)
+            interface = A.toc(a).get("Interface")
+        except (OSError, ValueError):
+            log.exception("packing add-on %s", a.key)
+            await interaction.response.send_message(f"{a.title} isn't available right now.", ephemeral=True)
+            return
+        name = a.folder.rsplit("/", 1)[-1]
+        had = db.addon_builds(uid).get(a.key)
+        head = (f"**{a.title}**, build `{build}`" + (" (the one you already have)" if had == build else "")
+                + f"\n{a.blurb}\n\n**Install**\n" + A.install_steps(a, interface)
+                + "\n\nTo remove it, delete the `" + name + "` folder from AddOns.")
+        await interaction.response.send_message(head, file=discord.File(io.BytesIO(data), filename=f"{name}.zip"),
+                                                ephemeral=True)
+        db.record_addon_download(uid, a.key, build, utcnow())
 
     # ---- raids ----------------------------------------------------------
     @tree.command(name="raid-create", description="Create a raid (step by step, or fill in everything at once)")

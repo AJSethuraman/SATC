@@ -156,7 +156,7 @@ def test_bot_module_imports_and_registers_commands(tmp_path):
                      "raid-create", "raid-edit", "raid-cancel", "raids", "guild-sync",
                      "claim-panel", "claims", "unlink-member", "release",
                      "recipes", "whocan", "craftable", "gaps", "wanted", "raid-end", "help", "commands", "raid-attendance",
-                     "history", "attendance", "raid-repeat-stop", "skillup", "legacy", "legacy-board", "inactive", "weapons", "lookup"}
+                     "history", "attendance", "raid-repeat-stop", "skillup", "legacy", "legacy-board", "inactive", "weapons", "lookup", "addons"}
 
 
 def test_update_raid_changes_only_given_fields_and_rearms_reminder(tmp_path):
@@ -1195,7 +1195,7 @@ def test_help_lists_every_command_and_shows_officer_ones_only_to_officers(tmp_pa
     bot = GuildBot(cfg, make_db(tmp_path), blizzard=None)
     member = " ".join(f.value for f in help_embed(False).fields)
     officer = " ".join(f.value for f in help_embed(True).fields)
-    assert [f.name for f in help_embed(False).fields] == ["Claim and sign up", "Look stuff up"]
+    assert [f.name for f in help_embed(False).fields] == ["Claim and sign up", "Look stuff up", "Fun"]
     assert help_embed(True).fields[-1].name == "Officers"
     for c in bot.tree.get_commands():
         if c.name == "commands":                                              # an alias of /help
@@ -1358,7 +1358,9 @@ def test_repeating_raid_posts_next_week_and_asks_last_weeks_regulars_back(tmp_pa
     db = make_db(tmp_path)
     asyncio.run(sync_guild(db, FakeClient(ROSTER), "g"))
     cfg = load({"DISCORD_TOKEN": "a", "BLIZZARD_CLIENT_ID": "b", "BLIZZARD_CLIENT_SECRET": "c", "GUILD_SLUG": "g"})
-    first = db.create_raid("Weekly Run", "2026-11-12T01:00:00+00:00", 5, 9, {"dps": 3})          # Wed 8 PM New York
+    # Last week's raid, two days ago, so next week's is still to come whatever day the suite runs.
+    start = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) - timedelta(days=2)
+    first = db.create_raid("Weekly Run", start.isoformat(timespec="seconds"), 5, 9, {"dps": 3})
     db.set_raid_posted(first, 10, 20, None)
     db.create_series(db.get_raid(first), 10)
     db.claim(1, ["anduin-wrynn"])
@@ -1398,7 +1400,7 @@ def test_repeating_raid_posts_next_week_and_asks_last_weeks_regulars_back(tmp_pa
         assert await bot.spawn_next(first) is None                                               # not made twice
         assert new_id and posts == ["Weekly Run  (#2)"]
         new = db.get_raid(new_id)
-        assert new["starts_at"] == "2026-11-19T01:00:00+00:00" and new["series_id"] == db.get_raid(first)["series_id"]
+        assert new["starts_at"] == (start + timedelta(days=7)).isoformat(timespec="seconds") and new["series_id"] == db.get_raid(first)["series_id"]
         assert (new["size"], new["cap_dps"], new["message_id"], new["discord_event_id"]) == (5, 3, 900, 777)
         assert sorted((u, "on again" in t, v) for u, t, v in sent) == [(1, True, True), (2, True, True)]   # 3 said no: not asked
         assert db.get_invite(new_id, 1)["role"] == "dps" and db.get_invite(new_id, 2)["role"] == "tentative"
@@ -2453,3 +2455,75 @@ def test_lookup_is_for_officers_only(tmp_path):
     bot = _bot(make_db(tmp_path))
     checks = bot.tree.get_command("lookup").checks
     assert checks, "the /lookup command must carry the Manage Events check"
+
+
+def _addon_tree(root, folder="Gizmo", lua="print(1)"):
+    d = root / "addons-src" / folder
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{folder}.toc").write_text(f"## Interface: 16001\n## Title: {folder}\n{folder}.lua\n", encoding="utf-8")
+    (d / f"{folder}.lua").write_text(lua, encoding="utf-8")
+    (d / "notes.md").write_text("not for the game", encoding="utf-8")
+    return d
+
+
+def test_an_addon_zips_into_the_folder_wow_expects_and_its_build_follows_its_files(tmp_path):
+    """The zip must unpack to AddOns/<Name>/<Name>.toc (a doubled folder is the usual reason an add-on doesn't
+    show). The same files give the same build label; any change gives a new one, so "out of date" is real."""
+    import io, zipfile
+    from guildbot import addons as A
+    _addon_tree(tmp_path)
+    gizmo = A.Addon("gizmo", "Gizmo", "addons-src/Gizmo", "A test add-on.", "/gizmo")
+    data, build = A.pack(gizmo, tmp_path)
+    assert sorted(zipfile.ZipFile(io.BytesIO(data)).namelist()) == ["Gizmo/Gizmo.lua", "Gizmo/Gizmo.toc"]
+    assert A.pack(gizmo, tmp_path) == (data, build)                     # same files, same bytes, same build
+    _addon_tree(tmp_path, lua="print(2)")
+    assert A.pack(gizmo, tmp_path)[1] != build
+    assert A.toc(gizmo, tmp_path)["Interface"] == "16001"
+    steps = A.install_steps(gizmo, "16001")
+    assert "AddOns\\Gizmo\\Gizmo.toc" in steps and "`/gizmo`" in steps and "16001" in steps
+
+
+def test_every_catalog_addon_in_the_repository_packs():
+    """The add-ons /addons offers exist in this repository and each has its .toc, so no guildie gets an error."""
+    import io, zipfile
+    from guildbot import addons as A
+    assert {a.key for a in A.CATALOG} >= {"gauntlet", "dread"}
+    assert "service-inviter" not in {a.key for a in A.CATALOG}         # the owner's own business tool stays his
+    for a in A.CATALOG:
+        data, _ = A.pack(a)
+        name = a.folder.rsplit("/", 1)[-1]
+        assert f"{name}/{name}.toc" in zipfile.ZipFile(io.BytesIO(data)).namelist()
+
+
+def test_addons_lists_privately_hands_over_the_file_and_says_when_yours_is_out_of_date(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from guildbot import addons as A
+    _addon_tree(tmp_path)
+    gizmo = A.Addon("gizmo", "Gizmo", "addons-src/Gizmo", "A test add-on.", "/gizmo")
+    monkeypatch.setattr(A, "REPO", tmp_path)
+    monkeypatch.setattr(A, "CATALOG", (gizmo,))
+    monkeypatch.setattr(A, "BY_KEY", {"gizmo": gizmo})
+    monkeypatch.setattr(A.pack, "__defaults__", (tmp_path,))
+    monkeypatch.setattr(A.toc, "__defaults__", (tmp_path,))
+    db = make_db(tmp_path)
+    cmd = _bot(db).tree.get_command("addons").callback
+    ix, sent = _cmd_ix(9)
+    asyncio.run(cmd(ix))                                                 # the list, before taking anything
+    e = sent[-1]["embed"]
+    assert sent[-1]["ephemeral"] and e.fields[0].name == "Gizmo" and "`/gizmo`" in e.fields[0].value
+    assert "newer" not in e.fields[0].value and "have it" not in e.fields[0].value
+    ix, sent = _cmd_ix(9)
+    asyncio.run(cmd(ix, SimpleNamespace(value="gizmo")))                 # take it
+    assert sent[-1]["ephemeral"] and sent[-1]["file"].filename == "Gizmo.zip"
+    assert "Load out of date AddOns" in sent[-1]["content"]
+    ix, sent = _cmd_ix(9)
+    asyncio.run(cmd(ix))
+    assert "You have the latest." in sent[-1]["embed"].fields[0].value
+    assert "1 guildie has it" in sent[-1]["embed"].fields[0].value
+    _addon_tree(tmp_path, lua="print(2)")                               # the add-on changes
+    ix, sent = _cmd_ix(9)
+    asyncio.run(cmd(ix))
+    assert "A newer build is out" in sent[-1]["embed"].fields[0].value
+    ix, sent = _cmd_ix(10)                                               # someone who never took it is not told
+    asyncio.run(cmd(ix))
+    assert "newer" not in sent[-1]["embed"].fields[0].value
