@@ -89,8 +89,11 @@ The owner wants the add-ons to feel the same to use, even where their purposes d
 - **One UI kit**: buttons, tabs, checkboxes, text fitting and themes. There is one master copy here in
   `guild-addons/`, and a copy goes into each add-on, so every add-on works on its own. A test fails if a copy
   drifts. A kit change is the one commit that may touch several add-ons.
-- **One theme list**: the best of DezzStreak's ten and Marketwright's ten, which the owner picks. Old saved theme
-  names map to the nearest new one.
+- **One theme list**, picked by the owner on 5 Dec 2026 from the twenty the add-ons had
+  (`docs/theme-picker.html`): Forge (the default), Oxblood and sand, Slate and ice, Ink and violet, Jade, Midnight,
+  Sunset, Aurora, Champagne, Noir, plus Custom. Each keeps the exact colors it was picked by (fixed in the kit, not
+  worked out again). A saved theme that was dropped maps to the nearest pick (`Kit.RENAMED`). Done in Marketwright
+  and Craftwright (Marketwright/Kit.lua); DezzStreak and Service Inviter still to come.
 - **The bare command opens the add-on's main window.** That is settings, for add-ons whose main window is
   settings. Every add-on also has `settings` and `on|off|toggle`.
 - **ON/OFF sits in the settings header.**
