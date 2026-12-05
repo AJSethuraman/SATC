@@ -284,8 +284,9 @@ function P.Timing(f)
       if h2 ~= "measured" then about = true end
     end
   end
-  if not t.craft then f.hands, f.gph, f.handsParts = nil, nil, t return end
+  if not t.craft then f.hands, f.gph, f.handsParts, f.craftT = nil, nil, t, nil return end
   t.craftMeasured = not about
+  f.craftT = t.craft   -- TIME: crafting a day's share
   -- a purchase for each material bought at the auction house (none when what you hold covers the day)
   local buys = 0
   if (f.dayCost or 0) > 0 then

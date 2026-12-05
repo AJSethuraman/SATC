@@ -1,5 +1,5 @@
 -- How long things take: the time model (the game's cast time first, then what you take), the auction house's clicks,
--- trips, a route's total, and on the money list: gold an hour, the wait to sell, the turn, the market's flags, and
+-- trips, a route's total, and on the money list: gold an hour, the time to craft, the turn, the market's flags, and
 -- the new columns fitting their boxes.
 dofile(TEST_ROOT .. "/stubs.lua")
 ITEMS[2840] = { name = "Copper Bar", icon = 1, stack = 20, sell = 2 }
@@ -187,7 +187,9 @@ local rb, rp = visible(2996), visible(4343)
 check(rb and rp, "both rows on screen")
 if rb then
   check(rb.each.text:find("%(%d+%%%)$"), "PROFIT carries the margin (got " .. tostring(rb.each.text) .. ")")
-  check(rb.gph.text ~= "?" and rb.wait.text ~= "?" and rb.turn.text ~= "?", "gold an hour, the wait and the turn shown")
+  check(rb.gph.text ~= "?" and rb.turn.text ~= "?", "gold an hour and the turn shown")
+  check(rb.time.text == "2m", "TIME: 40 crafts at 2.5s, 100 seconds (got " .. tostring(rb.time.text) .. ")")
+  check(not rawget(rb, "wait"), "WAIT is gone")
   check(rb.spend.text ~= "?", "cost each shown")
   check(not rb.flag:IsShown(), "bolts: no flag")
 end
@@ -197,11 +199,11 @@ if rp then
   check(rp.row.move and rp.row.move.flag == "pile" and rp.flag:IsShown(), "the pants: piling up, marked (got "
     .. tostring(m and m.flag) .. ", shown " .. tostring(rp.flag:IsShown()) .. ", rise " .. tostring(m and m.rise) .. ", looks " .. tostring(m and m.looks) .. ")")
   check(rp.gph.text == "?", "the pants: no cast time, no gold an hour")
-  check(rp.wait.text == "2d", "the pants: 1 to list at half a day: 2 days (got " .. tostring(rp.wait.text) .. ")")
+  check(rp.time.text == "?", "the pants: no cast time, no time")
 end
 local heads = {}
 for _, f in ipairs(ALLFRAMES) do if rawget(f, "key") and rawget(f, "t") and f:IsVisible() then heads[f.key] = f.t.text end end
-check(heads.turn == "TURN" and heads.wait == "WAIT" and heads.gph == "G/HR" and heads.spend == "COST" and heads.each == "PROFIT",
+check(heads.turn == "TURN" and heads.time == "TIME" and not heads.wait and heads.gph == "G/HR" and heads.spend == "COST" and heads.each == "PROFIT",
   "the headings")
 check(not heads.have and not heads.up and not heads.margin, "HAVE, UP and MARGIN are gone")
 local seen = {}
@@ -220,17 +222,22 @@ end
 local probe = rb or rp
 if probe then
   for key, text in pairs({ each = CW.UI.ProfitText(-12340000, 99.99), spend = CW.UI.ShortMoney(9990000), gph = CW.UI.ShortMoney(9990000),
-                           turn = CW.UI.TurnText(0.355), wait = CW.UI.WaitText(9.95), sells = "15.4k" }) do
+                           turn = CW.UI.TurnText(0.355), time = CW.Time.Short(9 * 3600 + 59 * 60), sells = "15.4k" }) do
     local fs = probe[key]
     CW.UI.Fit(fs, text)
     check(fs:GetUnboundedStringWidth() <= fs.boxW + 0.5 and fs.text == text, key .. ": " .. text .. " fits")
   end
 end
--- a sort saved by the version before: UP is the turn now, HAVE a day
+-- a sort saved by the version before: UP is the turn now, HAVE a day, WAIT the time
 CraftwrightDB.moneySort, CraftwrightDB.moneyThen = "up", "have"
 CW.UI.RenderMoney()
 check(CraftwrightDB.moneySort == "turn" and CraftwrightDB.moneyThen == "day", "old sorts carried over (got "
   .. tostring(CraftwrightDB.moneySort) .. ", " .. tostring(CraftwrightDB.moneyThen) .. ")")
+CraftwrightDB.moneySort, CraftwrightDB.moneyThen = "wait", nil
+CW.UI.RenderMoney()
+check(CraftwrightDB.moneySort == "time", "the wait's sort is the time's now")
+local order0 = CW.UI.MoneyOnScreen()
+check(order0[1] and order0[1].item == 2996, "by time, least first, unknown last")
 -- sorted by gold an hour, the pants (unknown) last
 local gh
 for _, f in ipairs(ALLFRAMES) do if rawget(f, "key") == "gph" and rawget(f, "t") then gh = f end end

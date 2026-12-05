@@ -2053,16 +2053,18 @@ local MPW = 672
 local MPIW = MPW - 2 * P
 -- columns of a row: x, width. No wider than this: the auction house's own window sits in the middle of the screen.
 local MCOL = { name = { 28, 128 }, who = { 160, 72 }, spend = { 236, 50 }, each = { 290, 78 }, sells = { 372, 36 },
-               turn = { 412, 34 }, wait = { 450, 38 }, gph = { 492, 46 }, dayCost = { 542, 50 }, day = { 596, 52 } }
--- the columns you can sort by: the row's field, and which way first (cost and the wait least first, the rest most
+               turn = { 412, 34 }, time = { 450, 38 }, gph = { 492, 46 }, dayCost = { 542, 50 }, day = { 596, 52 } }
+-- MADE BY hidden (every row yours, made by the character you're on): CRAFT takes its room
+local MNAME_WIDE = MCOL.spend[1] - 4 - MCOL.name[1]
+-- the columns you can sort by: the row's field, and which way first (cost and the time least first, the rest most
 -- first). Margin has no column of its own (it's in PROFIT's brackets): a right-click on PROFIT sorts by it.
 local MSORT = { spend = { "net", false }, each = { "shown", true }, margin = { "margin", true }, sells = { "perDay", true },
-                turn = { "turn", true }, wait = { "wait", false }, gph = { "gph", true }, dayCost = { "dayCost", false },
+                turn = { "turn", true }, time = { "craftT", false }, gph = { "gph", true }, dayCost = { "dayCost", false },
                 day = { "day", true } }
-local MSHORT = { spend = "COST", each = "PROFIT", margin = "MARGIN", sells = "SELLS", turn = "TURN", wait = "WAIT",
+local MSHORT = { spend = "COST", each = "PROFIT", margin = "MARGIN", sells = "SELLS", turn = "TURN", time = "TIME",
                  gph = "G/HR", dayCost = "SPEND", day = "A DAY" }
 -- sorts saved by an older version, for columns now gone
-UI.MSORT_WAS = { have = "day", up = "turn" }
+UI.MSORT_WAS = { have = "day", up = "turn", wait = "time" }
 
 -- PROFIT's cell: "12.5g (40%)". Whole gold from 100g up, so a big one still fits.
 function UI.ProfitText(c, margin)
@@ -2104,6 +2106,89 @@ function UI.WaitWords(days)
   if days < 1 then local h = math.max(1, math.floor(days * 24 + 0.5)) return h .. (h == 1 and " hour" or " hours") end
   if days < 14 then local d = UI.Dec(days, 1) return d .. (d == "1" and " day" or " days") end
   return math.floor(days / 7 + 0.5) .. " weeks"
+end
+
+-- How many to make, asked when a money row is clicked: Craftwright's suggestion filled in (a day's sales, less what
+-- you have and have up, buying for no more than P.BATCH beyond your materials), any number typed over it. Enter or
+-- Make starts it; Escape closes it.
+UI.COUNT_STEP = 5
+function UI.CountCost(row, n)
+  local crafts = math.ceil(n / math.max(1, row.makes or 1))
+  local ok, b = pcall(CW.Profit.Batch, row, crafts, {})
+  if not (ok and b) then return "" end
+  if b.spend <= 0 then return "All from your materials." end
+  return "Materials to buy: " .. CW.Money(b.spend)
+end
+
+function UI.AskCount(row, anchor)
+  local K = UI.countBox
+  if not K then
+    K = CreateFrame("Frame", "CraftwrightMakeCount", UIParent)
+    K:SetSize(220, 96)
+    K:SetFrameStrata("DIALOG")
+    K:SetToplevel(true)
+    K:SetClampedToScreen(true)
+    K:EnableMouse(true)
+    Fill(K, "BACKGROUND", T.bg)
+    Border(K, T.line)
+    if UISpecialFrames then table.insert(UISpecialFrames, "CraftwrightMakeCount") end
+    K.title = Text(K, "GameFontHighlightSmall", 204, "LEFT", T.text)
+    K.title:SetPoint("TOPLEFT", 8, -8)
+    K.minus = SmallButton(K, 22, 20, "-")
+    K.minus:SetPoint("TOPLEFT", 8, -26)
+    local eb = CreateFrame("EditBox", nil, K)
+    eb:SetSize(44, 20)
+    eb:SetPoint("LEFT", K.minus, "RIGHT", 4, 0)
+    eb:SetFontObject(Font("GameFontHighlightSmall"))
+    eb:SetJustifyH("CENTER")
+    eb:SetAutoFocus(false)
+    eb:SetNumeric(true)
+    eb:SetMaxLetters(3)
+    Fill(eb, "BACKGROUND", T.bg)
+    Border(eb, T.line)
+    K.eb = eb
+    K.plus = SmallButton(K, 22, 20, "+")
+    K.plus:SetPoint("LEFT", eb, "RIGHT", 4, 0)
+    K.go = SmallButton(K, 64, 20, "Make")
+    K.go:SetPoint("TOPRIGHT", -8, -26)
+    K.go:SetOn(true)
+    K.hint = Text(K, "GameFontHighlightSmall", 204, "LEFT", T.faint)
+    K.hint:SetPoint("TOPLEFT", 8, -54)
+    K.cost = Text(K, "GameFontHighlightSmall", 204, "LEFT", T.dim)
+    K.cost:SetPoint("TOPLEFT", 8, -72)
+    local function n() return tonumber(eb:GetText() or "") or 0 end
+    local function set(v)
+      v = math.max(1, math.min(999, math.floor(v)))
+      eb:SetText(tostring(v))
+      UI.Fit(K.cost, UI.CountCost(K.row, v))
+    end
+    K.Set = set
+    local function go()
+      local v = n()
+      if v <= 0 or not K.row then return end
+      K:Hide()
+      CW.StartJob(K.row, v)
+    end
+    K.Go = go
+    eb:SetScript("OnEnterPressed", go)
+    eb:SetScript("OnEscapePressed", function() eb:ClearFocus() K:Hide() end)
+    eb:SetScript("OnTextChanged", function(_, user) if user and K.row and n() > 0 then UI.Fit(K.cost, UI.CountCost(K.row, n())) end end)
+    K.minus:SetScript("OnClick", function() set(n() - UI.COUNT_STEP) end)
+    K.plus:SetScript("OnClick", function() set(n() + UI.COUNT_STEP) end)
+    K.go:SetScript("OnClick", go)
+    UI.countBox = K
+  end
+  if mf and not K.hooked then mf:HookScript("OnHide", function() K:Hide() end) K.hooked = true end
+  local suggest = CW.Profit.MakeCount(row)
+  K.row = row
+  UI.Fit(K.title, "How many to make?")
+  UI.Fit(K.hint, suggest > 0 and ("Suggested: " .. suggest) or "You have a day's worth already.")
+  K:ClearAllPoints()
+  if anchor then K:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 24, -2) else K:SetPoint("CENTER") end
+  K:Show()
+  K.Set(suggest > 0 and suggest or math.max(1, row.makes or 1))
+  K.eb:SetFocus()
+  K.eb:HighlightText()
 end
 
 -- A money row's tooltip: your time for a day's share of its sales, gold an hour of it, and how long it waits to sell.
@@ -2334,10 +2419,14 @@ local function MoneyTip(self)
     local n, up = MakeCount(row)
     if n > 0 then
       local held = (row.have or 0) * (row.makes or 1)
-      Line("Click to make " .. n .. (n <= held and ", from your materials" or "") .. ". Then list them at the auction house.", T.accent)
+      Line("Click to pick how many to make: " .. n .. " suggested" .. (n <= held and ", from your materials" or "") .. ".", T.accent)
     elseif (row.have or 0) == 0 and row.profit <= 0 then
       Line("Buying the materials for it doesn't pay at these prices.", T.faint)
-    else Line("You have a day's worth" .. (up > 0 and " up" or "") .. " already.", T.accent) end
+      Line("Click to make some anyway.", T.faint)
+    else
+      Line("You have a day's worth" .. (up > 0 and " up" or "") .. " already.", T.accent)
+      Line("Click to make more anyway.", T.faint)
+    end
   elseif not row.who[1].mine then
     Line("Ask " .. row.who[1].name .. ", or send them the materials.", T.faint)
   else
@@ -2364,7 +2453,7 @@ local function MakeMoneyRow(i)
   col("each", "RIGHT", T.good)
   col("sells", "RIGHT", T.text)
   col("turn", "RIGHT", T.dim)
-  col("wait", "RIGHT", T.dim)
+  col("time", "RIGHT", T.dim)
   col("gph", "RIGHT", T.text)
   col("dayCost", "RIGHT", T.text)
   col("day", "RIGHT", T.good)
@@ -2394,10 +2483,8 @@ local function MakeMoneyRow(i)
       if UIErrorsFrame then UIErrorsFrame:AddMessage(text, 1, 0.8, 0.25) end
       return
     end
-    local n = MakeCount(row)
-    if n <= 0 then CW.Msg("You have a day's worth already. List them at the auction house.") return end
     GameTooltip:Hide()
-    CW.StartJob(row, n)
+    UI.AskCount(row, self)
   end)
   moneyRows[i] = r
   return r
@@ -2494,13 +2581,13 @@ local function BuildMoney()
 
   local heads = { { "CRAFT", "name", "LEFT" }, { "MADE BY", "who", "LEFT" }, { "COST", "spend", "RIGHT" },
                   { "PROFIT", "each", "RIGHT" }, { "SELLS", "sells", "RIGHT" }, { "TURN", "turn", "RIGHT" },
-                  { "WAIT", "wait", "RIGHT" }, { "G/HR", "gph", "RIGHT" }, { "SPEND", "dayCost", "RIGHT" }, { "A DAY", "day", "RIGHT" } }
+                  { "TIME", "time", "RIGHT" }, { "G/HR", "gph", "RIGHT" }, { "SPEND", "dayCost", "RIGHT" }, { "A DAY", "day", "RIGHT" } }
   local tips = {
     spend = { "Cost each", "What one costs you in materials, after what you hold in your bags, bank and mailbox (those count as paid for). Green: some are yours." },
     each = { "Profit each (margin)", "What one brings in at the lowest listing, less the house's 5%, less its materials. In brackets, that over what its materials cost: 100% and every gold you put in comes back as two. Orange: from materials you have, over selling them back." },
     sells = { "Sells a day", "How many sold a day in the scans: yours and your guildmates'." },
     turn = { "Turn", "A day's sales over what's listed on average lately. 2: what's up sells through twice a day. Under 0.33: more than 3 days' sales are waiting (orange)." },
-    wait = { "Wait to sell", "How long what you'd list (and what you have up) takes to sell at your share of the sales. Not counted as your time." },
+    time = { "Time to craft", "How long crafting your share of a day's sales takes you: the game's cast time, then your own once Craftwright has timed you. Buying, listing and the trip are in G/HR." },
     gph = { "Gold an hour", "A DAY over your hands-on time for it: crafting, buying, listing and the trip to the auction house. Grey: partly an estimate until Craftwright has timed you." },
     dayCost = { "Spend for a day's sales", "What making your share of a day's sales costs in materials: the gold behind A DAY. Materials you have count as paid for." },
     day = { "Your day's sales", "Profit each times your share of a day's sales: about 1 in (others selling near the lowest + 1). Profit, after SPEND comes back." },
@@ -2687,6 +2774,14 @@ function UI.RenderMoney()
     for i, r in ipairs(lr) do rows[#rows + 1] = r tiers[#tiers + 1] = top + lt[i] end
   end
   mf.nowN, mf.laterN = #now, #later
+  -- MADE BY: hidden when every row is made by the character you're on, and CRAFT takes its room
+  local solo = #rows > 0
+  for _, r in ipairs(rows) do if #r.who > 1 or not r.who[1].me then solo = false break end end
+  mf.solo = solo
+  for _, h in ipairs(mf.heads) do
+    if h.key == "who" then h:SetShown(not solo)
+    elseif h.key == "name" then local w = solo and MNAME_WIDE or MCOL.name[2] h:SetWidth(w) h.t.boxW = w h.t:SetWidth(w) end
+  end
   local function lit(k) return k == "margin" and "each" or k end
   for _, h in ipairs(mf.heads) do Color(h.t, h.key == lit(key) and T.accent or (h.key == lit(thenKey) and T.blue or T.faint)) end
 
@@ -2730,6 +2825,9 @@ function UI.RenderMoney()
         r.icon:Set(CW.ItemIcon(row.item))
         local grey = row.blocked and T.faint or nil
         SetColor(r.name, grey or (row.learn and T.warn or (CanMake(row) and T.text or T.dim)))
+        local nw = mf.solo and MNAME_WIDE or MCOL.name[2]
+        if r.name.boxW ~= nw then r.name.boxW = nw r.name:SetWidth(nw) end
+        r.who:SetShown(not mf.solo)
         UI.Fit(r.name, CW.ItemName(row.item))
         local first = row.who[1]
         SetColor(r.who, grey or (first.me and T.good or (first.mine and T.text or T.blue)))
@@ -2764,8 +2862,8 @@ function UI.RenderMoney()
           or tostring(math.floor(row.perDay * 10 + 0.5) / 10)) or "?")
         SetColor(r.turn, grey or (row.turn and row.turn < 1 / 3 and T.warn or T.dim))
         UI.Fit(r.turn, UI.TurnText(row.turn))
-        SetColor(r.wait, grey or (row.wait and row.wait > 3 and T.warn or T.dim))
-        UI.Fit(r.wait, UI.WaitText(row.wait))
+        SetColor(r.time, grey or T.dim)
+        UI.Fit(r.time, row.craftT and CW.Time.Short(row.craftT) or "?")
         SetColor(r.gph, grey or (row.handsAbout and T.dim or T.text))
         UI.Fit(r.gph, row.gph and UI.ShortMoney(row.gph) or "?")
         local mv = row.move and row.move.flag

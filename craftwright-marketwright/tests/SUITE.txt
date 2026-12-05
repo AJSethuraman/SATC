@@ -50,4 +50,5 @@ unit_trainer_titles.lua
 unit_trip.lua
 unit_whotrains.lua
 unit_time.lua
+unit_moneypick.lua
 mw_saleprofit_test.lua
