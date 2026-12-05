@@ -2,14 +2,14 @@
 
 Two WoW Forever addons (Interface 16001, Lua 5.1). These are the exact files installed on 2026-12-05 at 5:14 PM ET.
 
-- **Craftwright 0.8.0**: crafting, leveling and money planner. Only the owner (AJ) uses it. Needs Hammerprice, Hammerprice_Crafting and Marketwright. Loads `Bindings.xml, Core.lua, Time.lua, Movement.lua, Profit.lua, UI.lua, GearSets.lua`. Saved variables: `CraftwrightDB`.
+- **Craftwright 0.8.1**: crafting, leveling and money planner. Only the owner (AJ) uses it. Needs Hammerprice, Hammerprice_Crafting and Marketwright. Loads `Bindings.xml, Core.lua, Time.lua, Movement.lua, Profit.lua, UI.lua, GearSets.lua`. Saved variables: `CraftwrightDB`.
 - **Marketwright 0.7.7**: auction house scans, prices, sales counting, guild sharing. A few guildmates also run it, some on older builds. Loads `Marketwright.lua, Restore.lua, Kit.lua, AH.lua, Inventory.lua, Sync.lua, Recipes.lua, Crafters.lua, History.lua, Charts.lua, Settings.lua`. Saved variables: `MarketwrightDB`.
 
 Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\`. The owner reloads with `/reload`. Adding a new file to a TOC has also worked with `/reload` on this client.
 
 ## Layout
 - `Craftwright/`, `Marketwright/`: the addons.
-- `tests/`: a fake WoW API (`stubs.lua`) and 52 test files. `tests/SUITE.txt` lists the suite.
+- `tests/`: a fake WoW API (`stubs.lua`) and 53 test files. `tests/SUITE.txt` lists the suite.
 - `run_tests.py`: runs the suite in Lua 5.1 and the newest Lua lupa has. Needs `pip install lupa`. All 52 pass in both, in New York time and in UTC. Run it before and after every change.
 - `docs/redesign-handoff.md` and `../guild-addons/DESIGN-PRINCIPLES.md`: the owner's redesign brief and rulebook. The redesign in them is done (see below).
 

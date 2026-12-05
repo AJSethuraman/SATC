@@ -99,12 +99,45 @@ function CW.StackSize(id)
   return n
 end
 
+-- Items whose game data gives a vendor price that vendors won't pay: "The merchant doesn't want that item". The
+-- game's figure can't be trusted for these, so they count as selling to a vendor for nothing.
+--   5530 Blinding Powder: the data says 1s 25c (Wowhead's Classic and Forever pages say the same), and a Forever
+--        player's comment there, bought off the auction house to vendor: "The vendor does not want that item".
+--        The owner, 5 Dec 2026: "it cannot be sold to vendors".
+-- More are learned as you play: a vendor refusing one adds it to DB.noVendor (CW.NoVendor, below).
+CW.NO_VENDOR = { [5530] = true }
+
+-- What a vendor pays, as kept: nothing for one a vendor won't take, whatever the game's data says.
+function CW.VendorPrice(id, sell)
+  if CW.NO_VENDOR[id] or (DB and DB.noVendor and DB.noVendor[id]) then return 0 end
+  return sell
+end
+
+-- A vendor refused an item: kept, so it never shows as a vendor flip or counts at a vendor's price again.
+function CW.NoVendor(id)
+  if not (id and DB) then return end
+  DB.noVendor = DB.noVendor or {}
+  local new = not DB.noVendor[id] and not CW.NO_VENDOR[id]
+  DB.noVendor[id] = true
+  DB.sellPrices = DB.sellPrices or {}
+  DB.sellPrices[id] = 0
+  if S.flips then S.flips = nil end
+  if new then
+    CW.Log("vendor refused %s: kept as not sold to vendors", CW.ItemName(id))
+    local say = CW.ItemName(id) .. ": vendors won't buy it, whatever its price says. It's off vendor flips for good."
+    CW.Msg(say, "bad")
+    CW.Say(say)
+  end
+  CW.Changed()
+end
+
 -- What a vendor pays for one: the game's own figure, kept once it's known (it never changes, and the game forgets
 -- items it hasn't shown for a while). nil: not known yet (CW.WantSellPrice asks for it).
 function CW.SellPrice(id)
   local known = DB and DB.sellPrices and DB.sellPrices[id]
   if known then return known end
   local sell = C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(id)) or nil
+  if sell then sell = CW.VendorPrice(id, sell) end
   if sell and DB then
     DB.sellPrices = DB.sellPrices or {}
     DB.sellPrices[id] = sell
@@ -129,7 +162,7 @@ local function SellArrived(id)
   local sell = C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(id))
   if sell then
     DB.sellPrices = DB.sellPrices or {}
-    DB.sellPrices[id] = sell
+    DB.sellPrices[id] = CW.VendorPrice(id, sell)
     sellNew = sellNew + 1
   end
 end
@@ -142,7 +175,7 @@ function CW.PumpSellPrices()
       local sell = C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(id))
       if sell then
         DB.sellPrices = DB.sellPrices or {}
-        DB.sellPrices[id] = sell
+        DB.sellPrices[id] = CW.VendorPrice(id, sell)
         sellNew = sellNew + 1
       else
         sellWaiting[id] = GetTime()
@@ -2496,6 +2529,17 @@ function CW.FlipWatch()
   CW.Changed()
 end
 
+-- Something used from your bags at a vendor (a right-click, Craftwright's sell button, another addon): what, kept a
+-- moment, so a vendor refusing it ("doesn't want that item") knows which item it was. After the call, the slot still
+-- holds it when the vendor didn't take it.
+if hooksecurefunc and C_Container and C_Container.UseContainerItem then
+  pcall(hooksecurefunc, C_Container, "UseContainerItem", function(bag, slot)
+    if not (S.ctx and S.ctx.merchant) then return end
+    local info = C_Container.GetContainerItemInfo(bag, slot)
+    if info and info.itemID then S.lastUse = { id = info.itemID, t = GetTime() } end
+  end)
+end
+
 -- A vendor closed: what was sold there, said once.
 function CW.FlipWatchEnd()
   CW.FlipWatch()
@@ -4327,6 +4371,10 @@ local function Init()
   end
   -- charts moved to Marketwright, which keeps prices through the day for every item
   if DB.version < 7 then DB.intraday, DB.watch = nil, nil DB.version = 7 end
+  -- vendor prices kept before an item was known not to sell to vendors: nothing
+  for id in pairs(DB.sellPrices or {}) do
+    if CW.VendorPrice(id, 1) == 0 then DB.sellPrices[id] = 0 end
+  end
 end
 
 On("ADDON_LOADED", function(name) if name == "Craftwright" then Init() DB.log = {} end end)
@@ -4704,6 +4752,12 @@ end)
 -- "Inventory is full." and the like, while crafting
 On("UI_ERROR_MESSAGE", function(_, msg)
   if type(msg) ~= "string" then return end
+  -- "The merchant doesn't want that item": what was just sold from your bags isn't bought by vendors
+  local low0 = msg:lower()
+  if S.ctx.merchant and (msg == (ERR_VENDOR_DOESNT_BUY or "") or low0:find("want that item", 1, true)) then
+    local u = S.lastUse
+    if u and GetTime() - u.t < 3 then CW.NoVendor(u.id) end
+  end
   local full = msg == (ERR_INV_FULL or "") or msg == (ERR_BAG_FULL or "") or msg:lower():find("full") ~= nil
   S.lastError = { msg = msg, t = GetTime(), full = full }
   if full and S.crafting then CW.CraftStopped("bags") end
