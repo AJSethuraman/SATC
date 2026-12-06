@@ -76,3 +76,5 @@ unit_flipfloors_off.lua
 unit_flipdirect.lua
 unit_flipheard.lua
 unit_watchshort.lua
+mw_record_test.lua
+mw_record_scan_test.lua

@@ -1,0 +1,235 @@
+-- The record kept for the Forge (Marketwright/Record.lua, docs/forge-link.md). The collector (the copy with the
+-- Forge's MarketwrightBrain loaded) writes sweeps' changes, searches with their sellers, and every scan into
+-- MarketwrightDB.outbox, and drops what the Forge says it has. Everyone else holds their last 10 scans and sends them
+-- to a collector over guild sync, dropping each once the collector says it has it. The owner, 5 Dec 2026: "Limit
+-- theirs to enough to hold like 10 scans and then it can start dumping old ones at that point. As it shares with me
+-- it purges from theirs".
+dofile(TEST_ROOT .. "/stubs.lua")
+local failures = 0
+local function check(cond, msg) if not cond then failures = failures + 1 print("FAIL: " .. msg) end end
+
+C_ChatInfo = C_ChatInfo or {}
+C_ChatInfo.RegisterAddonMessagePrefix = function() return true end
+C_ChatInfo.SendAddonMessage = function() return 0 end
+function IsInGuild() return true end
+
+COMMODITY = {}
+C_AuctionHouse = C_AuctionHouse or {}
+local A = C_AuctionHouse
+A.IsThrottledMessageSystemReady = function() return true end
+A.MakeItemKey = function(id) return { itemID = id, itemLevel = 0, itemSuffix = 0 } end
+A.SendSearchQuery = function() end
+A.GetItemKeyInfo = function() return { isCommodity = true } end
+A.GetNumCommoditySearchResults = function(id) return #(COMMODITY[id] or {}) end
+A.GetCommoditySearchResultInfo = function(id, i)
+  local r = COMMODITY[id][i]
+  return { unitPrice = r[1], quantity = r[2], auctionID = 100 + i, owners = r[3], timeLeftSeconds = r[4] }
+end
+A.HasFullCommoditySearchResults = function() return true end
+
+-- the collector: the Forge's add-on, loaded first
+MarketwrightBrain = { v = 1, collector = true }
+for _, f in ipairs({ "Marketwright.lua", "Kit.lua", "AH.lua", "Inventory.lua", "Sync.lua", "Record.lua", "Recipes.lua", "Crafters.lua", "History.lua", "Settings.lua" }) do
+  assert(loadfile(MW_ROOT .. "/" .. f))("Marketwright", {})
+end
+local MW = Marketwright
+local R = MW.Record
+-- guild sync as the record uses it: what's sent, and the handlers for the three new kinds
+local SENT, HANDLER = {}, {}
+local register = MW.Sync.Register
+MW.Sync.Register = function(kind, fn) HANDLER[kind] = fn return register(kind, fn) end
+MW.Sync.Send = function(kind, key, make) SENT[#SENT + 1] = { kind = kind, key = key, text = make(), urgent = true } end
+MW.Sync.SendLater = function(kind, key, make) SENT[#SENT + 1] = { kind = kind, key = key, text = make() } end
+MW.Sync.On = function() return true end
+FireEvent("ADDON_LOADED", "Marketwright")
+MarketwrightDB.autoScan = false
+FireEvent("PLAYER_LOGIN")
+Advance(0.1)
+check(R.Collector() and MW.Brain == MarketwrightBrain, "the Forge's add-on: a collector")
+check(HANDLER.K and HANDLER.X and HANDLER.x, "the three new kinds are listened for")
+local O = MarketwrightDB.outbox
+local function batches(k)
+  local out = {}
+  for _, b in ipairs(MarketwrightDB.outbox.b) do if not k or b.k == k then out[#out + 1] = b end end
+  return out
+end
+local function text(b) return MW.I.Unpack(b.enc, b.data) end
+local function lines(b)
+  local out, head = {}, nil
+  for l in (text(b) .. "\n"):gmatch("([^\n]*)\n") do if head == nil then head = l elseif l ~= "" then out[#out + 1] = l end end
+  return head, out
+end
+local function has(list, x) for _, v in ipairs(list) do if v == x then return true end end return false end
+
+-- "I collect", a moment after logging in
+Advance(16)
+local said
+for _, x in ipairs(SENT) do if x.kind == "K" and x.text == MW.MarketKey() then said = true end end
+check(said, "says it collects")
+
+-- sweeps: the first has every item, the next only what changed, and what's gone as listed 0
+FireEvent("AUCTION_HOUSE_SHOW")
+local sweeping, pages = nil, 3
+MW.AH.Sweeping = function() return sweeping end
+MW.AH.LastSweep = function() return GetTime(), 40, 3, pages end
+local function key(id) return { itemID = id, itemLevel = 0, itemSuffix = 0 } end
+local function sweep(at, list)
+  sweeping = at
+  -- two pages
+  local half = math.ceil(#list / 2)
+  local p1, p2 = {}, {}
+  for i, e in ipairs(list) do
+    local r = { itemKey = key(e[1]), minPrice = e[2], totalQuantity = e[3] }
+    if i <= half then p1[#p1 + 1] = r else p2[#p2 + 1] = r end
+  end
+  MW.NoteBrowse(p1)
+  MW.NoteBrowse(p2)
+  sweeping = nil
+  R.Swept(40, #list)
+end
+sweep(100, { { 2589, 50, 400 }, { 2592, 80, 200 }, { 4306, 120, 90 } })
+local w = batches("w")
+check(#w == 1, "a sweep: one batch")
+local head, ls = lines(w[1])
+check(head:find("\tfull\t3$") and #ls == 3 and has(ls, "2589,50,400"), "the first: every item (got " .. tostring(head) .. " / " .. table.concat(ls, " ") .. ")")
+sweep(200, { { 2589, 50, 380 }, { 2592, 80, 200 }, { 14047, 60, 30 } })
+w = batches("w")
+head, ls = lines(w[2])
+check(head:find("\tchanges\t") and #ls == 3 and has(ls, "2589,50,380") and has(ls, "14047,60,30") and has(ls, "4306,0,0"),
+  "the next: what changed, what's new, what's gone (got " .. table.concat(ls, " ") .. ")")
+check(not has(ls, "2592,80,200"), "unchanged: left out")
+-- your own browsing (no sweep): nothing recorded
+local nw = #batches("w")
+MW.NoteBrowse({ { itemKey = key(2589), minPrice = 10, totalQuantity = 1 } })
+R.Swept(1, 1)
+check(#batches("w") == nw, "your own browsing: not a sweep, nothing recorded")
+-- a sweep cut short (you browsed) leaves nothing half-done for the next
+sweeping = 300
+MW.NoteBrowse({ { itemKey = key(2589), minPrice = 1, totalQuantity = 1 } })
+sweeping = nil
+sweep(400, { { 2589, 50, 380 }, { 2592, 80, 200 }, { 14047, 60, 30 } })
+head, ls = lines(batches("w")[#batches("w")])
+check(#ls == 0 and head:find("\tchanges\t"), "a whole sweep after a cut-short one: compared with the last whole one (got " .. table.concat(ls, " ") .. ")")
+
+-- searches: every listing with who sells it and its time left; only when they changed; as one batch
+COMMODITY[2589] = { { 48, 20, { "Abe", "Bo" }, 7200 }, { 50, 100, { "player" }, 172800 } }
+MW.AH.Search(2589)
+FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+MW.AH.Search(2589)
+FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)   -- the same again
+COMMODITY[2589][1][2] = 15
+MW.AH.Search(2589)
+FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+check(#batches("q") == 0, "searches wait to go as one batch")
+FireEvent("AUCTION_HOUSE_CLOSED")
+local q = batches("q")
+check(#q == 1, "the house closed: they go in")
+head, ls = lines(q[1])
+check(#ls == 2, "two searches: the repeat left out (got " .. #ls .. ")")
+check(ls[1] and ls[1]:find("^%d+,2589,c,48:20:Abe/Bo:7200;50:100:player:172800$"), "sellers and time left kept (got " .. tostring(ls[1]) .. ")")
+check(ls[2] and ls[2]:find(",48:15:Abe/Bo:7200;"), "the change (got " .. tostring(ls[2]) .. ")")
+-- past Q_MAX they go in at once
+R.Q_MAX = 2
+for i = 1, 2 do COMMODITY[2592] = { { 80 + i, 5, { "Cy" }, 600 } } MW.AH.Search(2592) FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 2592) end
+check(#batches("q") == 2, "past the most at once: in")
+R.Q_MAX = 400
+-- at most ROWS_MAX listings
+local many = {}
+for i = 1, 80 do many[i] = { 100 + i, 1, { "Dee" }, 600 } end
+COMMODITY[4306] = many
+MW.AH.Search(4306) FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 4306)
+R.FlushSearches()
+head, ls = lines(batches("q")[#batches("q")])
+local n = 0
+for _ in ls[1]:gmatch(";") do n = n + 1 end
+check(n + 1 == R.ROWS_MAX, "the cheapest " .. R.ROWS_MAX .. " kept (got " .. (n + 1) .. ")")
+
+-- our scan: its prices and its listings
+local m = MW.I.Market()
+m.items, m.scanAt, m.auctions, m.itemCount = "2589,50,400,55\n2592,80,200,90", 5000, 600, 2
+m.prev = { t = 5000, enc = "csv", data = "key,count,buyout,minBid,timeLeft,owner\n2589,20,1000,0,4,Abe\n2592,5,400,0,3,Bo", veryLong = 4 }
+R.Scanned(m)
+local s, p = batches("s"), batches("p")
+check(#s == 1 and #p == 1, "a scan: its prices and its listings")
+head, ls = lines(s[1])
+check(head == table.concat({ MW.MarketKey(), 5000, 600, 2, MW.Me() }, "\t") and #ls == 2, "prices: as guild sync sends them (got " .. head .. ")")
+head, ls = lines(p[1])
+check(p[1].h == table.concat({ MW.MarketKey(), 5000, 4 }, "\t") and head == "key,count,buyout,minBid,timeLeft,owner"
+  and ls[1] == "2589,20,1000,0,4,Abe" and #ls == 2, "listings, with their sellers, as the scan kept them (header beside)")
+check(p[1].data == m.prev.data, "not packed again")
+R.Scanned(m)
+check(#batches("s") == 1, "the same scan twice: once")
+
+-- a guildmate's scan, live or held: recorded once, and "got it" back to them
+SENT = {}
+local mate = table.concat({ MW.MarketKey(), 6000, 700, 3, "Mate-Realm" }, "\t") .. "\n2589,49,410,55"
+HANDLER.X("Mate", mate)
+check(#batches("s") == 2 and batches("s")[2].by == "Mate-Realm", "a held scan from a guildmate: recorded")
+check(SENT[1] and SENT[1].kind == "x" and SENT[1].text == "Mate-Realm\t6000", "and the guildmate told it's here")
+HANDLER.X("Mate", mate)
+check(#batches("s") == 2, "the same one again: not twice")
+check(#SENT == 2, "but told again (their last word may not have reached them)")
+
+-- what the Forge has is dropped, for this outbox only
+local before = #MarketwrightDB.outbox.b
+local id = MarketwrightDB.outbox.id
+MarketwrightBrain.outbox, MarketwrightBrain.acked = id + 1, 3
+check(R.Acked() == 0 and #MarketwrightDB.outbox.b == before, "another outbox's word: nothing dropped")
+MarketwrightBrain.outbox = id
+local third = MarketwrightDB.outbox.b[3].n
+MarketwrightBrain.acked = third
+check(R.Acked() == 3 and #MarketwrightDB.outbox.b == before - 3 and MarketwrightDB.outbox.b[1].n == third + 1, "the Forge's first three: dropped")
+local bytes = 0
+for _, b in ipairs(MarketwrightDB.outbox.b) do bytes = bytes + #b.data end
+check(MarketwrightDB.outbox.bytes == bytes, "its size kept right")
+-- full: the oldest go
+R.OUTBOX_MAX = bytes + 10
+R.Add("w", "x", { string.rep("1", 40) })
+check(MarketwrightDB.outbox.bytes <= R.OUTBOX_MAX and MarketwrightDB.outbox.b[#MarketwrightDB.outbox.b].data:find("1111"), "full: the oldest dropped, the newest kept")
+R.OUTBOX_MAX = 12 * 1024 * 1024
+
+-- not a collector: nothing recorded; our scans held, at most 10, and sent to a collector one at a time
+MarketwrightBrain = nil
+R.Reset()
+local nb = #MarketwrightDB.outbox.b
+sweep(500, { { 2589, 50, 380 } })
+check(#MarketwrightDB.outbox.b == nb, "not a collector: no record")
+SENT = {}
+for i = 1, 12 do
+  m.scanAt, m.items = 7000 + i, "2589," .. (40 + i) .. ",10,50"
+  R.Scanned(m)
+end
+local held = MarketwrightDB.held
+check(#held == 10 and held[1].t == 7003 and held[10].t == 7012, "10 held, the oldest dropped (got " .. #held .. ", first " .. tostring(held[1] and held[1].t) .. ")")
+check(#SENT == 0, "no collector heard: nothing sent")
+HANDLER.K("Boss", MW.MarketKey())
+check(#SENT == 1 and SENT[1].kind == "X" and not SENT[1].urgent and SENT[1].text:find("^[^\n]*\t7003\t"), "a collector: the oldest sent, behind anything else waiting")
+HANDLER.K("Boss", "another market")
+check(#SENT == 1, "a collector for another market: not to them")
+-- their "got it" for someone else: nothing
+HANDLER.x("Boss", "Someone-Else\t7003")
+check(#MarketwrightDB.held == 10, "another's 'got it': ours stay")
+HANDLER.x("Boss", MW.Me() .. "\t7003")
+check(#MarketwrightDB.held == 9 and MarketwrightDB.held[1].t == 7004, "got it: dropped from ours")
+check(#SENT == 2 and SENT[2].text:find("\t7004\t"), "and the next one goes")
+-- the collector gone quiet a long while: not sent
+Advance(R.ANNOUNCE * 2 + 1)
+SENT = {}
+HANDLER.x("Boss", MW.Me() .. "\t7004")
+check(#SENT == 0 and #MarketwrightDB.held == 8, "the collector not heard for 20 minutes: kept, not sent")
+
+-- a guildmate's live scan through guild sync itself (S): recorded by a collector, and "got it" back
+MarketwrightBrain = { v = 1, collector = true }
+R.Reset()
+C_EncodingUtil = { CompressString = function(x) return x end, EncodeBase64 = function(x) return x end,
+                   DecodeBase64 = function(x) return x end, DecompressString = function(x) return x end }
+SENT = {}
+local live = table.concat({ MW.MarketKey(), 8000, 700, 1, "Mate2-Realm" }, "\t") .. "\n2589,47,400,55"
+local nS = #batches("s")
+FireEvent("CHAT_MSG_ADDON", "Marketwright1", "77:1:1:S" .. live, "GUILD", "Mate2-Realm")
+check(#batches("s") == nS + 1 and batches("s")[nS + 1].by == "Mate2-Realm", "a live scan from a guildmate: recorded")
+local acked
+for _, x in ipairs(SENT) do if x.kind == "x" and x.text == "Mate2-Realm\t8000" then acked = true end end
+check(acked, "and they're told it's here, so they drop it from what they hold")
+
+print(failures == 0 and "RECORD OK" or ("RECORD FAILS " .. failures))

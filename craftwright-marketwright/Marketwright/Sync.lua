@@ -240,10 +240,13 @@ end
 -- For other addons (Craftwright): their own kinds of message over the same channel, paced the same.
 --   Sync.Register(kind, fn)    fn(sender, text) for each message of that kind (one letter; S P D H h are taken)
 --   Sync.Send(kind, key, make) sends make()'s text to the guild, ahead of any prices on their way; one per key at once
+--   Sync.SendLater(kind, key, make)   the same, after them
 --   Sync.OnHello(fn)           fn(sender) when a guildmate says hello on logging in: they may lack what you have
 local custom, helloFns = {}, {}
 function Sync.Register(kind, fn) custom[kind] = fn end
 function Sync.Send(kind, key, make) Queue(kind, kind .. "@" .. key, make, nil, true) end
+-- the same, behind whatever is waiting already (a held scan for the Forge's collector: big, and in no hurry)
+function Sync.SendLater(kind, key, make) Queue(kind, kind .. "@" .. key, make) end
 function Sync.OnHello(fn) helloFns[#helloFns + 1] = fn end
 function Sync.On() return On() and true or false end
 
@@ -289,6 +292,8 @@ local function GotSnapshot(sender, text)
     I.Say(who .. "'s scan from " .. MW.Ago(scanAt) .. " came in: " .. (BreakUpLargeNumbers and BreakUpLargeNumbers(itemCount or 0) or tostring(itemCount or 0))
       .. " items" .. (newer and ", prices now from it." or (". The prices you have are newer" .. ((m.from and m.from:gsub("%-.*$", "") ~= Short(MW.Me())) and (" (" .. m.from:gsub("%-.*$", "") .. "'s)") or " (yours)") .. ", so they stay.")))
   end
+  -- the Forge's collector keeps every scan that comes in, newer or not (MW.Record)
+  if MW.Record and MW.Record.GotScan then pcall(MW.Record.GotScan, by or Short(sender), scanAt, text) end
   if not newer then return end
   m.items, m.scanAt, m.auctions, m.itemCount, m.from = items, scanAt, auctions, itemCount, by or Short(sender)
   if MW.NoteDaily then MW.NoteDaily(items, scanAt) end

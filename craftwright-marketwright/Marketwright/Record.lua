@@ -1,0 +1,326 @@
+-- The record kept for the Forge (docs/forge-link.md). Marketwright keeps only the latest of everything; the Forge, the
+-- owner's always-on PC, keeps all of it. The owner, 5 Dec 2026: "i would certainly like to save as much info as we
+-- can about these without being ridiculous for storage size".
+--
+--   The collector (the copy with the Forge's MarketwrightBrain add-on loaded) writes into MarketwrightDB.outbox:
+--     each scan's prices, yours and guildmates' (s), your scans listing by listing (p), what changed between sweeps
+--     of the auction house's list (w), and single searches whose listings changed, with who sells them (q).
+--     The Forge's answer says which it has (MarketwrightBrain.acked): those are dropped at login.
+--   Everyone else holds their own last 10 scans (MarketwrightDB.held) and sends them to a collector over guild sync
+--     when one is online, oldest first. Each is dropped once the collector says it has it ("As it shares with me it
+--     purges from theirs").
+--
+--   Marketwright.Record.Collector()   true with the Forge's add-on loaded
+--   Marketwright.Brain                the Forge's answer (nil without it)
+
+local MW = Marketwright
+local I = MW.I
+local Record = {}
+MW.Record = Record
+
+Record.OUTBOX_MAX = 12 * 1024 * 1024   -- bytes of packed batches; past this the oldest go
+Record.HELD_MAX = 10                   -- a guildmate's scans held for a collector: "enough to hold like 10 scans"
+Record.ROWS_MAX = 60                   -- listings kept from one search, cheapest first
+Record.Q_EVERY = 300                   -- seconds: searches go into the outbox as one batch this often
+Record.Q_MAX = 400                     -- or once this many have changed
+Record.ANNOUNCE = 600                  -- seconds between a collector's "I collect"
+local K_COLLECT, K_HELD, K_GOT = "K", "X", "x"
+
+local function DB() return I.DB and I.DB() end
+local function Short(name) return (name or ""):gsub("%-.*$", "") end
+
+function Record.Brain()
+  local b = rawget(_G, "MarketwrightBrain")
+  return type(b) == "table" and b or nil
+end
+function Record.Collector()
+  local b = Record.Brain()
+  return b and b.collector == true or false
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- The outbox (the collector's)
+
+local function Outbox()
+  local d = DB()
+  if not d then return nil end
+  local o = d.outbox
+  if type(o) ~= "table" or o.v ~= 1 or type(o.b) ~= "table" then
+    o = { v = 1, id = I.Now(), seq = 0, bytes = 0, b = {} }
+    d.outbox = o
+  end
+  return o
+end
+Record.Outbox = Outbox
+
+-- A batch: a header line, then lines. Packed as Marketwright packs a scan.
+function Record.Add(k, header, lines, by)
+  if not Record.Collector() then return nil end
+  local o = Outbox()
+  if not o then return nil end
+  local body = type(lines) == "table" and table.concat(lines, "\n") or (lines or "")
+  local enc, data = I.Pack(header .. "\n" .. body)
+  o.seq = o.seq + 1
+  o.b[#o.b + 1] = { n = o.seq, k = k, t = I.Now(), by = by or MW.Me(), enc = enc, data = data }
+  o.bytes = (o.bytes or 0) + #data
+  Record.Trim()
+  return o.seq
+end
+
+-- Past OUTBOX_MAX, the oldest go.
+function Record.Trim()
+  local o = Outbox()
+  local dropped = 0
+  while o.bytes > Record.OUTBOX_MAX and #o.b > 1 do
+    local x = table.remove(o.b, 1)
+    o.bytes, dropped = o.bytes - #x.data, dropped + 1
+  end
+  if dropped > 0 then I.Log("record: outbox full, %d oldest dropped (the Forge hasn't had them)", dropped) end
+end
+
+-- A batch packed already (a scan's listings, as Marketwright keeps them): its header in h, its text's first line the
+-- columns' names.
+function Record.AddPacked(k, header, enc, data)
+  if not (Record.Collector() and data) then return nil end
+  local o = Outbox()
+  if not o then return nil end
+  o.seq = o.seq + 1
+  o.b[#o.b + 1] = { n = o.seq, k = k, t = I.Now(), by = MW.Me(), h = header, enc = enc, data = data }
+  o.bytes = (o.bytes or 0) + #data
+  Record.Trim()
+  return o.seq
+end
+
+-- What the Forge has: dropped. Only for this outbox (a wiped saved file starts a new one).
+function Record.Acked()
+  local b, d = Record.Brain(), DB()
+  local o = d and d.outbox
+  local upTo = b and tonumber(b.acked)
+  if not (upTo and o and type(o.b) == "table" and b.outbox == o.id) then return 0 end
+  local keep, bytes, dropped = {}, 0, 0
+  for _, x in ipairs(o.b) do
+    if x.n <= upTo then dropped = dropped + 1 else keep[#keep + 1] = x bytes = bytes + #x.data end
+  end
+  o.b, o.bytes = keep, bytes
+  if dropped > 0 then I.Log("record: the Forge has %d batches; dropped from the outbox", dropped) end
+  return dropped
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Sweeps: what changed since the sweep before. The first after loading has every item (there's nothing to compare).
+
+local cur, base   -- this sweep's items so far { [id] = { b, q } } (and .at), the last whole sweep's
+
+function Record.Looked(ids, kind)
+  if kind ~= "browse" or not Record.Collector() then return end
+  local A = MW.AH
+  local at = A and A.Sweeping and A.Sweeping()
+  if not at then return end   -- your own browsing: not a whole list, nothing to compare
+  if not cur or cur.at ~= at then cur = { at = at, items = {} } end
+  -- a page at a time; an item met again (another page, or the whole list so far) takes the newer figures
+  for id, e in pairs(ids or {}) do cur.items[id] = { e.b, e.q } end
+end
+
+function Record.Swept(_, _)
+  local c = cur
+  cur = nil
+  if not (c and Record.Collector()) then return end
+  local lines, full = {}, base == nil
+  for id, e in pairs(c.items) do
+    local was = base and base[id]
+    if full or not was or was[1] ~= e[1] or was[2] ~= e[2] then lines[#lines + 1] = id .. "," .. e[1] .. "," .. e[2] end
+  end
+  if not full then
+    for id in pairs(base) do if not c.items[id] then lines[#lines + 1] = id .. ",0,0" end end
+  end
+  base = c.items
+  table.sort(lines)
+  local A, pages = MW.AH, nil
+  if A and A.LastSweep then pages = select(4, A.LastSweep()) end   -- not through "and": that keeps only the first
+  Record.Add("w", table.concat({ MW.MarketKey(), I.Now(), full and "full" or "changes", pages or 0 }, "\t"), lines)
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Searches: an item's listings, with who sells them, when they've changed since its last search.
+
+local lastRows, qlines, qfirst, qlast = {}, {}, nil, nil
+
+local function RowsText(ls)
+  local out = {}
+  for i = 1, math.min(#ls, Record.ROWS_MAX) do
+    local l = ls[i]
+    out[i] = (l.price or 0) .. ":" .. (l.qty or 0) .. ":" .. (l.owners or "") .. ":" .. (l.left or "")
+  end
+  return table.concat(out, ";")
+end
+
+function Record.FlushSearches()
+  if #qlines == 0 then return end
+  local lines = qlines
+  qlines = {}
+  Record.Add("q", table.concat({ MW.MarketKey(), qfirst or I.Now(), qlast or I.Now() }, "\t"), lines)
+  qfirst, qlast = nil, nil
+end
+
+function Record.Searched(kind, id, ls, full)
+  if not (full and id and Record.Collector()) then return end
+  local text = RowsText(ls or {})
+  if lastRows[id] == text then return end
+  lastRows[id] = text
+  local now = I.Now()
+  qlines[#qlines + 1] = now .. "," .. id .. "," .. (kind == "commodity" and "c" or "i") .. "," .. text
+  qfirst, qlast = qfirst or now, now
+  if #qlines >= Record.Q_MAX or now - qfirst >= Record.Q_EVERY then Record.FlushSearches() end
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Scans
+
+local function SnapshotText(m, by)
+  return table.concat({ MW.MarketKey(), m.scanAt, m.auctions or 0, m.itemCount or 0, by or m.from or MW.Me() }, "\t") .. "\n" .. m.items
+end
+
+local recorded = {}   -- [by .. "@" .. scan time]: in the outbox this session
+
+local function RecordScan(by, scanAt, text)
+  local key = Short(by) .. "@" .. scanAt
+  if recorded[key] then return end
+  recorded[key] = true
+  local head, rest = text:match("^([^\n]*)\n?(.*)$")
+  Record.Add("s", head or "", rest or "", by)
+end
+
+local function HoldScan(t, text)
+  local d = DB()
+  if not d then return end
+  d.held = type(d.held) == "table" and d.held or {}
+  for _, h in ipairs(d.held) do if h.t == t then return end end
+  local enc, data = I.Pack(text)
+  d.held[#d.held + 1] = { t = t, enc = enc, data = data }
+  while #d.held > Record.HELD_MAX do table.remove(d.held, 1) end
+end
+
+-- One of ours was read (m: the market it went into).
+function Record.Scanned(m)
+  if not (m and m.items and m.scanAt) then return end
+  local text = SnapshotText(m, MW.Me())
+  if Record.Collector() then
+    RecordScan(MW.Me(), m.scanAt, text)
+    -- its listings as they were kept, packed already (not packed again: 6 MB would stall the game), the header beside
+    local p = m.prev
+    if p and p.t == m.scanAt and p.data then
+      Record.AddPacked("p", table.concat({ MW.MarketKey(), p.t, p.veryLong or 4 }, "\t"), p.enc, p.data)
+    end
+  else
+    HoldScan(m.scanAt, text)
+    Record.SendHeld()
+  end
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Guild sync: K "I collect", X a held scan, x "got it"
+
+local collector, collectorAt, sending   -- who collects (heard lately), when, the held scan on its way (its time)
+
+local function Ack(by, t)
+  local S = MW.Sync
+  if not (S and S.Send) then return end
+  S.Send(K_GOT, Short(by) .. "@" .. t, function() return by .. "\t" .. t end)
+end
+
+-- A guildmate's scan reached us, live (S) or held (X): into the outbox, and say we have it.
+function Record.GotScan(by, scanAt, text)
+  if not (Record.Collector() and by and scanAt and text) then return end
+  RecordScan(by, scanAt, text)
+  Ack(by, scanAt)
+end
+
+function Record.SendHeld()
+  local S, d = MW.Sync, DB()
+  if not (S and S.SendLater and d and type(d.held) == "table" and d.held[1]) then return end
+  if Record.Collector() or not collector or not collectorAt or GetTime() - collectorAt > Record.ANNOUNCE * 2 then return end
+  local h = d.held[1]
+  if sending == h.t then return end
+  local text = I.Unpack(h.enc, h.data)
+  if not text then table.remove(d.held, 1) return Record.SendHeld() end
+  sending = h.t
+  S.SendLater(K_HELD, tostring(h.t), function() return text end)
+  I.Log("record: sending a held scan (%d of %d) to %s", 1, #d.held, Short(collector))
+end
+
+local function GotCollect(sender, text)
+  if text ~= MW.MarketKey() then return end
+  collector, collectorAt = sender, GetTime()
+  sending = nil   -- whatever was on its way may not have reached them: from the oldest again
+  Record.SendHeld()
+end
+
+local function GotHeld(sender, text)
+  local head = text:match("^([^\n]*)") or ""
+  local f = {}
+  for v in head:gmatch("[^\t]+") do f[#f + 1] = v end
+  local scanAt = tonumber(f[2])
+  if not scanAt then return end
+  Record.GotScan(f[5] or sender, scanAt, text)
+end
+
+local function GotAck(_, text)
+  local name, t = text:match("^([^\t]+)\t(%d+)$")
+  t = tonumber(t)
+  local d = DB()
+  if not (name and t and d and type(d.held) == "table") then return end
+  if name ~= MW.Me() and name ~= Short(MW.Me()) then return end
+  for i, h in ipairs(d.held) do
+    if h.t == t then
+      table.remove(d.held, i)
+      I.Log("record: the collector has our scan from %s; %d still held", MW.Ago and MW.Ago(t) or tostring(t), #d.held)
+      break
+    end
+  end
+  if sending == t then sending = nil end
+  Record.SendHeld()
+end
+
+function Record.Announce()
+  local S = MW.Sync
+  if not (Record.Collector() and S and S.Send and S.On and S.On()) then return end
+  S.Send(K_COLLECT, "K", function() return MW.MarketKey() end)
+end
+
+---------------------------------------------------------------------------------------------------------------------
+
+function Record.Start()
+  MW.Brain = Record.Brain()
+  Record.Acked()
+  if MW.OnLook then MW.OnLook(function(ids, kind) pcall(Record.Looked, ids, kind) end) end
+  local A = MW.AH
+  if A and A.OnSwept then A.OnSwept(function(took, seen) pcall(Record.Swept, took, seen) end) end
+  if A and A.OnResults then A.OnResults(function(kind, id, ls, full) pcall(Record.Searched, kind, id, ls, full) end) end
+  local S = MW.Sync
+  if S and S.Register then
+    S.Register(K_COLLECT, GotCollect)
+    S.Register(K_HELD, GotHeld)
+    S.Register(K_GOT, GotAck)
+  end
+  if Record.Collector() then
+    I.Log("record: collecting for the Forge (outbox %d batches)", #(Outbox() and Outbox().b or {}))
+    C_Timer.After(15, Record.Announce)
+    C_Timer.NewTicker(Record.ANNOUNCE, Record.Announce)
+  end
+end
+
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("PLAYER_LOGIN")
+ev:RegisterEvent("PLAYER_LOGOUT")
+ev:RegisterEvent("AUCTION_HOUSE_CLOSED")
+ev:SetScript("OnEvent", function(_, e)
+  if e == "PLAYER_LOGIN" then
+    local ok, err = pcall(Record.Start)
+    if not ok then I.Log("record: %s", tostring(err)) end
+  else
+    pcall(Record.FlushSearches)   -- the saved file is written after logout (and a /reload)
+  end
+end)
+
+-- for tests
+function Record.Reset() cur, base, lastRows, qlines, qfirst, qlast, recorded, collector, collectorAt, sending = nil, nil, {}, {}, nil, nil, {}, nil, nil, nil end

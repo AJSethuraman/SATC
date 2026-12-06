@@ -3,13 +3,13 @@
 Two WoW Forever addons (Interface 16001, Lua 5.1). These are the exact files installed on 2026-12-05 at 5:14 PM ET.
 
 - **Craftwright 0.8.24**: crafting, leveling and money planner. Only the owner (AJ) uses it. Needs Hammerprice, Hammerprice_Crafting and Marketwright. Loads `Bindings.xml, Core.lua, Time.lua, Movement.lua, Profit.lua, UI.lua, GearSets.lua`. Saved variables: `CraftwrightDB`.
-- **Marketwright 0.7.18**: auction house scans, prices, sales counting, guild sharing. A few guildmates also run it, some on older builds. Loads `Marketwright.lua, Restore.lua, Kit.lua, AH.lua, Inventory.lua, Sync.lua, Recipes.lua, Crafters.lua, History.lua, Repair.lua, Charts.lua, Settings.lua`. Saved variables: `MarketwrightDB`.
+- **Marketwright 0.7.19**: auction house scans, prices, sales counting, guild sharing. A few guildmates also run it, some on older builds. Loads `Marketwright.lua, Restore.lua, Kit.lua, AH.lua, Inventory.lua, Sync.lua, Record.lua, Recipes.lua, Crafters.lua, History.lua, Repair.lua, Charts.lua, Settings.lua`. Saved variables: `MarketwrightDB`.
 
 Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\`. The owner reloads with `/reload`. Adding a new file to a TOC has also worked with `/reload` on this client.
 
 ## Layout
 - `Craftwright/`, `Marketwright/`: the addons.
-- `tests/`: a fake WoW API (`stubs.lua`) and 78 test files. `tests/SUITE.txt` lists the suite.
+- `tests/`: a fake WoW API (`stubs.lua`) and 80 test files. `tests/SUITE.txt` lists the suite.
 - `run_tests.py`: runs the suite in Lua 5.1 and the newest Lua lupa has. Needs `pip install lupa`. All 52 pass in both, in New York time and in UTC. Run it before and after every change.
 - `docs/redesign-handoff.md` and `../guild-addons/DESIGN-PRINCIPLES.md`: the owner's redesign brief and rulebook. The redesign in them is done (see below).
 
@@ -35,6 +35,15 @@ Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\Ad
     (`Inventory.Lots`: purchases from the mail, and crafts Craftwright reports), matched to sales oldest first for
     the profit in Your sales (`Charts.lua`, `C.MyWeek`).
   - `Sync.lua`: guild sharing. **Do not change its message format, version check, pacing or queue.** Guildmates run older copies.
+  - `Record.lua`: the record kept for the Forge (`docs/forge-link.md`, and `forge/` for the Python on each PC). A
+    collector (the copy with the Forge's `MarketwrightBrain` add-on loaded, which says `collector = true`) writes
+    every scan's prices (`s`), its own scans listing by listing (`p`), what changed between sweeps (`w`) and
+    searches with their sellers and time left (`q`) into `MarketwrightDB.outbox`, capped at 12 MB, and drops what
+    the Forge says it has (`MarketwrightBrain.acked`, for that outbox's `id`). Everyone else holds their last 10
+    scans (`MarketwrightDB.held`) and sends them to a collector over guild sync, oldest first, dropping each once
+    the collector says it has it. Three new sync kinds through `Sync.Register`: `K` "I collect", `X` a held scan,
+    `x` "got it"; older copies ignore them. `Sync.SendLater` queues behind what's waiting. The item tooltip shows
+    the Forge's count when it has one ("Forge: about 412 a day, 9 days", re-posted, taken down).
   - `Restore.lua`: a one-time data fix on the owner's copy. It has run. Leave it, and leave it second in the TOC, unless the owner says otherwise.
   - `Repair.lua`: one-time repairs on every copy (`MW.REPAIRS`, run once each, `MarketwrightDB.repaired`). The first takes the Dec 5 Booty Bay scan (7:47 PM) out of the Horde's market: scan, sales, prices, searches, deposits. Checked against the owner's saved data from before it: every price history entry and the day's sales match. Safe to delete once every copy has run it.
 

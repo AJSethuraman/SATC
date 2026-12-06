@@ -1382,6 +1382,10 @@ local function ReadScan()
     m.from = nil
     if MW.History then MW.History.NoteSnapshot(result.items, at) end
     m.prev = result.prev
+    if MW.Record and MW.Record.Scanned then
+      local okR, errR = pcall(MW.Record.Scanned, m)
+      if not okR then Log("record: %s", tostring(errR)) end
+    end
     local pairId
     if result.sold then
       pairId = MW.Me() .. "@" .. at
@@ -1534,14 +1538,21 @@ local function TooltipLines(tt, id)
     row("Price", "none listed" .. (typical and ("  (usually " .. MW.Money(typical)
       .. (seenAt and (", seen " .. Ago(seenAt)) or "") .. ")") or ""), MUTED)
   end
+  -- under one a day: one decimal, or "under 0.1" (none only when none were seen)
+  local function aDay(n)
+    if n >= 0.95 then return "about " .. Commas(math.floor(n + 0.5)) .. " a day" end
+    if n >= 0.05 then return "about " .. (math.floor(n * 10 + 0.5) / 10) .. " a day" end
+    return "under 0.1 a day"
+  end
   if perDay then
-    -- under one a day: one decimal, or "under 0.1" (none only when none were seen)
-    local text
-    if perDay >= 0.95 then text = "about " .. Commas(math.floor(perDay + 0.5)) .. " a day"
-    elseif perDay >= 0.05 then text = "about " .. (math.floor(perDay * 10 + 0.5) / 10) .. " a day"
-    elseif perDay > 0 then text = "under 0.1 a day"
-    else text = "none in your scans" end
-    row("Sells", text, perDay >= 0.05 and VALUE or MUTED)
+    row("Sells", perDay > 0 and aDay(perDay) or "none in your scans", perDay >= 0.05 and VALUE or MUTED)
+  end
+  -- the Forge's answer, from every sweep and search it has (MW.Record): one fact a line
+  local b = MW.Brain and type(MW.Brain.items) == "table" and MW.Brain.items[id]
+  if type(b) == "table" and tonumber(b.sold) and tonumber(b.days) and b.days > 0 then
+    row("Forge", (b.sold > 0 and aDay(b.sold) or "none sold") .. ", " .. b.days .. (b.days == 1 and " day" or " days"))
+    if (tonumber(b.reups) or 0) > 0 then row("Re-posted", b.reups .. (b.reups == 1 and " time" or " times")) end
+    if (tonumber(b.takedowns) or 0) > 0 then row("Taken down", b.takedowns .. (b.takedowns == 1 and " time" or " times")) end
   end
 end
 

@@ -55,12 +55,19 @@ function AH.Ready()
     and C_AuctionHouse.IsThrottledMessageSystemReady() or false
 end
 
+-- Who's selling, for the record kept for the Forge (MW.Record): the names joined by "/" ("player" is you).
+local function Owners(r)
+  if type(r.owners) ~= "table" or #r.owners == 0 then return nil end
+  return table.concat(r.owners, "/")
+end
+
 local function Commodity(itemID)
   local out = {}
   for i = 1, C_AuctionHouse.GetNumCommoditySearchResults(itemID) or 0 do
     local r = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)
     if r and (r.unitPrice or 0) > 0 then
-      out[#out + 1] = { price = r.unitPrice, qty = r.quantity or 1, auctionID = r.auctionID, own = r.containsOwnerItem }
+      out[#out + 1] = { price = r.unitPrice, qty = r.quantity or 1, auctionID = r.auctionID, own = r.containsOwnerItem,
+                        owners = Owners(r), left = r.timeLeftSeconds }
     end
   end
   return out
@@ -76,7 +83,7 @@ local function Items(key)
       local qty = (r.quantity or 0) > 0 and r.quantity or 1
       local each = single and qty > 1
       out[#out + 1] = { price = each and r.buyoutAmount or r.buyoutAmount / qty, qty = qty, buyout = r.buyoutAmount,
-                        each = each or nil, auctionID = r.auctionID, own = r.containsOwnerItem }
+                        each = each or nil, auctionID = r.auctionID, own = r.containsOwnerItem, owners = Owners(r), left = r.timeLeft }
     end
   end
   table.sort(out, function(a, b) return a.price < b.price end)

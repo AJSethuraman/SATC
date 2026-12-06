@@ -1,0 +1,98 @@
+# The Forge link: what Marketwright records, and how it reaches the Forge and comes back
+
+The owner, 5 Dec 2026: *"if i can get all my friends to send their data over to each other including me and i am
+also scanning i would certainly like to save as much info as we can about these without being ridiculous for
+storage size"*, and *"Limit theirs to enough to hold like 10 scans and then it can start dumping old ones at that
+point. As it shares with me it purges from theirs"*.
+
+Marketwright in game keeps only the latest of everything. The Forge (the owner's always-on PC, `satc-forge` on
+their Tailscale network) keeps all of it and works out what needs weeks of data. Three parts:
+
+1. **In game** (`Marketwright/Record.lua`): the collector's copy writes what it sees into `MarketwrightDB.outbox`.
+   Guildmates' copies hold their own last 10 scans (`MarketwrightDB.held`) and send them to the collector over
+   guild sync; each one sent is dropped from theirs when the collector says it has it.
+2. **The gaming PC** (`forge/gamepc.py`): when the game saves `Marketwright.lua` (every /reload and logout), a copy
+   goes to the Forge with Taildrop (`tailscale file cp`). A brain file the Forge sends back is put in place as its
+   own small add-on, `Interface\AddOns\MarketwrightBrain`, outside this repository.
+3. **The Forge** (`forge/forge.py`): archives each saved file, reads the outbox into a database, works out
+   sales, takedowns and re-ups, and sends back `MarketwrightBrain` with what it has (so the game can drop it).
+
+The saved file in `WTF\...\SavedVariables` is only ever read, never written, by anything here.
+
+## Who collects
+
+The copy that has `MarketwrightBrain` loaded is a collector (the Forge's own file says so: `MarketwrightBrain.collector
+= true`). Only a collector records sweeps and searches. Anyone can be one; today it's the owner.
+
+## `MarketwrightDB.outbox` (the collector's)
+
+```lua
+MarketwrightDB.outbox = {
+  v = 1,
+  id = 1796400000,     -- when this outbox was made: the Forge's acknowledgement names it
+  seq = 41,            -- the last batch number given out; never goes back
+  bytes = 123456,      -- the size of every batch's data, kept as batches come and go
+  b = {                -- oldest first
+    { n = 40, k = "w", t = 1796500000, by = "Name-Realm", enc = "deflate+base64", data = "..." },
+    ...
+  },
+}
+```
+
+`enc` and `data` are Marketwright's own packing (`I.Pack`): `deflate+base64` is `C_EncodingUtil.CompressString`
+then `EncodeBase64`; `csv` is the text as it is. Every batch's text is lines; the first line is a header of
+tab-separated fields.
+
+| `k` | What | Header (tab-separated) | Each line after |
+|---|---|---|---|
+| `s` | A scan's prices: yours, or a guildmate's that came in | market key, scan time, auctions, items, whose scan | `id,lowest,listed,typical` (Marketwright's snapshot lines) |
+| `p` | One of your full scans, listing by listing | in the batch's own `h` field, since the text is stored as the scan kept it (not packed again): market key, scan time, very-long band (3 or 4). The text's first line is the columns' names | `key,count,buyout,minBid,timeLeft,owner` (the scan's own rows, as kept in `m.prev`) |
+| `w` | A sweep of the auction house's list: what changed since the sweep before | market key, sweep end time, `full` or `changes`, pages | `id,lowest,listed`; listed `0` is gone since the last sweep. `full`: every item seen (the first sweep after loading). No lines: nothing changed, and that time was still watched |
+| `q` | Single searches whose listings changed since that item's last search | market key, first time, last time | `time,id,c` or `i` (commodity or item), then `;`-separated listings `price:qty:owners:left`. `owners` is `/`-joined names (`player` is you); `left` is seconds for a commodity, the game's time-left band 0-3 for an item |
+
+The outbox is capped at `OUTBOX_MAX` bytes (12 MB); past that the oldest batches go. The collector's copy drops
+every batch numbered at or below `MarketwrightBrain.acked` when it loads, if `MarketwrightBrain.outbox` is its `id`:
+the Forge has them. (A wiped saved file starts a new outbox, which an old acknowledgement doesn't touch.)
+
+## `MarketwrightDB.held` (everyone else's)
+
+```lua
+MarketwrightDB.held = { { t = 1796500000, enc = "deflate+base64", data = "..." }, ... }   -- oldest first, at most 10
+```
+
+Each is the same text as a guild sync scan (`S`): header then `id,lowest,listed,typical` lines.
+
+## Guild sync, three new kinds
+
+Old copies ignore kinds they don't know.
+
+- `K` (collector, small): "I collect". Sent a moment after logging in and every 10 minutes while online. Text: market key.
+- `X` (guildmate, a held scan): the same text as `S`. Sent oldest first after a `K`, one at a time.
+- `x` (collector, small): "got it". Text: `name-realm\tscan time`. The named guildmate drops that held scan.
+
+A guildmate's live scan (`S`) that reaches the collector is recorded in the outbox too, and acknowledged with `x`.
+
+## `MarketwrightBrain` (the Forge's answer)
+
+`Interface\AddOns\MarketwrightBrain\MarketwrightBrain.toc` and `Brain.lua`:
+
+```lua
+MarketwrightBrain = {
+  v = 1, at = 1796500000, collector = true,
+  outbox = 1796400000,  -- the outbox it's about (its id)
+  acked = 40,           -- every batch of it up to this one is on the Forge
+  scans = 312, days = 9, -- what it's from
+  items = {             -- per item, from weeks of sweeps and searches
+    [2589] = { sold = 412.5, days = 9, takedowns = 3, reups = 11, sellers = 14, low = 52, typ = 61 },
+  },
+}
+```
+
+Marketwright reads it at login (`MW.Brain`). A new add-on folder is picked up on /reload (warcraft.wiki.gg,
+TOC_format: "Newly created/added files (and even complete addons) are detected when doing a /reload").
+
+## Taildrop
+
+`tailscale file cp <file> <device>:` sends between the owner's own devices; on Windows a received file lands in the
+receiver's Downloads folder (tailscale.com/kb/1106/taildrop, Tailscale 1.34 and later). Tried from the gaming PC
+to `satc-forge` on 5 Dec 2026: sent.
