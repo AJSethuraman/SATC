@@ -41,9 +41,22 @@ check(not CW.S.route, "and it stays off while closed")
 CW.UI.Show() Advance(3)
 check(CW.S.route, "open again: the arrow starts")
 CW.EndRoute(true) Advance(0.1)
-check(CW.S.msg and CW.S.msg.text:find("No more trips on their own"), "said so")
+check(CW.S.msg and CW.S.msg.text == "Stopped. Nothing planned.", "said so (got " .. tostring(CW.S.msg and CW.S.msg.text) .. ")")
+check(CW.S.plan and CW.S.plan.idle and CW.Action().label == "Nothing planned", "nothing planned")
+-- the key does nothing then (it's spammed for flips at the auction house)
+CW.S.msg = nil
+Craftwright_Next() Advance(0.1)
+check(CW.Idle() and not CW.S.route, "the key: nothing")
+check(not CW.S.msg, "and says nothing (got " .. tostring(CW.S.msg and CW.S.msg.text) .. ")")
 Advance(15)
 check(not CW.S.route, "stopped by hand: no trip starts by itself again")
+-- after a /reload: still nothing
+CW.Replan()
+check(CW.S.plan.idle, "worked out again: still nothing planned")
+-- a click on the button: leveling again
+CW.Action().run() Advance(0.1)
+check(not CW.Idle() and not (CW.S.plan and CW.S.plan.idle), "a click: leveling again")
+check(not CW.S.autoOff, "and trips start by themselves again")
 local a2 = CW.Action()
 if a2 and a2.go and a2.run then a2.run() end
 Advance(0.1)

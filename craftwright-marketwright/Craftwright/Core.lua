@@ -504,7 +504,22 @@ end
 function CW.StopJob()
   if not CW.Job() then return end
   DB.job[CW.Char()] = nil
-  CW.Msg("Stopped making it. Back to leveling.")
+  CW.SetIdle(true, "Stopped making it. Nothing planned.")
+end
+
+-- Nothing planned (per character, kept across /reload): no leveling route, no trips, the big button and its key idle
+-- except at the auction house and the like. Set by stopping a job or a trip by hand; ended by asking to level again
+-- (the big button, a new target, /cw level) or by starting something from the money list. The owner, 5 Dec 2026:
+-- "when i say i want to clear a route i just want NOTHING on the route".
+function CW.Idle() return DB and DB.idle and DB.idle[CW.Char()] or false end
+function CW.SetIdle(on, say)
+  if not DB then return end
+  DB.idle = DB.idle or {}
+  DB.idle[CW.Char()] = on and true or nil
+  if on and S.route and not (S.plan and S.plan.job) then CW.EndRoute() end
+  if not on then S.autoOff = nil end
+  CW.Log("nothing planned: %s", on and "on" or "off")
+  if say then CW.Msg(say, "dim") end
   CW.Replan()
 end
 
@@ -1179,6 +1194,12 @@ function CW.Replan()
     DB.job[CW.Char()] = nil
     if r then CW.Msg("Made " .. math.max(job.done or 0, job.n) .. " " .. CW.ItemName(r.item) .. ". List them at the auction house.", "good") end
   end
+  if CW.Idle() then
+    S.plan = { steps = {}, cost = 0, crafts = 0, reached = rank, idle = true }
+    if CW.PreviewFollow then CW.PreviewFollow() end
+    CW.Changed()
+    return
+  end
   local to = math.min(target, max)
   if rank >= to then
     S.plan = { steps = {}, cost = 0, crafts = 0, reached = rank, done = true }
@@ -1412,7 +1433,7 @@ function CW.SetTarget(n)
   n = math.floor(n)
   if n < 1 then n = 1 end
   DB.target[S.prof.skill] = n
-  CW.Replan()
+  if CW.Idle() then CW.SetIdle(false) else CW.Replan() end
 end
 
 function CW.Skip(spell)
@@ -3782,6 +3803,10 @@ function CW.Action()
   if S.err == "plan" then return Info("Couldn't work out a plan", "Type /cw log and send the text", BOOK) end
   local plan = S.plan
   if not plan then return Info("Working out a plan", "One moment", p.icon) end
+  if plan.idle then
+    return { kind = "info", label = "Nothing planned", sub = "Click to level " .. p.skill .. " again", icon = p.icon,
+             run = function() CW.SetIdle(false, "Leveling " .. p.skill .. " again.") end, key = false, quiet = true }
+  end
   -- At the mailbox: take out what the route needs first.
   if S.ctx.mail then
     local wants = CW.MailWants()
@@ -4516,7 +4541,8 @@ function CW.EndRoute(byHand)
     -- stopped by hand: nothing starts by itself again until you press the big button for a trip yourself
     S.autoOff = true
     CW.Log("route to %s stopped by hand: no trips on their own until one is asked for", r.name)
-    CW.Msg("Stopped. No more trips on their own until you press the button for one.", "dim")
+    if S.plan and S.plan.job then CW.Msg("Stopped. No more trips on their own until you press the button for one.", "dim")
+    else S.idleAfter = true end
   end
   if r.npc then PlatesOff(r) end
   if r.waypoint and C_Map and C_Map.ClearUserWaypoint then pcall(C_Map.ClearUserWaypoint) end
@@ -4525,6 +4551,7 @@ function CW.EndRoute(byHand)
     if map and map.UnloadManualFrames then pcall(map.UnloadManualFrames, map, r.npc or r.object, "Craftwright") end
   end
   if CW.UI.HideArrow then CW.UI.HideArrow() end
+  if S.idleAfter then S.idleAfter = nil CW.SetIdle(true, "Stopped. Nothing planned.") return end
   CW.Changed()
 end
 
@@ -4604,6 +4631,7 @@ function Craftwright_Next()
   -- closed, Craftwright does nothing on its own, the key included: it opens the window, to show what's next
   if not CW.UI.Shown() then CW.Replan() CW.UI.Show() return end
   local a = CW.Action()
+  if a.quiet and a.key == false then return end   -- nothing planned: the key does nothing, a click on the button asks
   if a.run and a.key ~= false then
     a.run()
     CW.Changed()
@@ -5536,6 +5564,8 @@ SlashCmdList.CRAFTWRIGHT = function(msg)
       CW.Say((mw and mw.ChatFrame and mw.ChatFrame(tab)) and ("chat lines go to the " .. tab .. " tab now.") or ("no chat tab called " .. tab .. ": the main one for now."))
     end
   elseif msg == "stop" then CW.StopJob()
+  elseif msg == "clear" then CW.SetIdle(true, "Nothing planned. /cw level to level again.")
+  elseif msg == "level" then CW.SetIdle(false, "Leveling again.")
   elseif msg == "plan" or msg:find("^plan ") then
     local want = strtrim(msg:sub(5))
     local skill

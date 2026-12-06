@@ -1521,7 +1521,8 @@ local function RenderRoute(top)
     routeF.thumb:Hide()
   end
   routeF.empty:SetShown(#steps == 0)
-  UI.Fit(routeF.empty, plan and plan.done and "Nothing left to craft for this target." or "No route yet.")
+  UI.Fit(routeF.empty, plan and plan.idle and "Nothing planned. Click the button above to level."
+    or (plan and plan.done and "Nothing left to craft for this target." or "No route yet."))
 end
 
 local function RenderFoot(c)

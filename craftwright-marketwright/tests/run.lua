@@ -797,7 +797,11 @@ check(btn.label.text:find("^Going to"), "button shows the trip")
 btn:Click() Advance(3.5)
 a = show("auto: stopped")
 check(not CW.S.route, "stopped by hand")
-check(btn.label.text == "Go to the bank", "not restarted after stopping (got " .. btn.label.text .. ")")
+check(btn.label.text == "Nothing planned", "stopped by hand: nothing planned (got " .. btn.label.text .. ")")
+check(CraftwrightDB.idle and CraftwrightDB.idle[CW.Char()], "kept for the character")
+btn:Click() Advance(3.5)
+check(not CraftwrightDB.idle[CW.Char()], "a click plans again")
+check(btn.label.text == "Go to the bank", "the trip stopped isn't restarted by itself (got " .. btn.label.text .. ")")
 FireEvent("BANKFRAME_OPENED") Advance(0.1) FireEvent("BANKFRAME_CLOSED")
 for sl = 1, BANKSIZE do BAGS[-1][sl] = nil end
 CraftwrightDB.autoTravel = false
