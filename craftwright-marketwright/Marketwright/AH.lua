@@ -10,6 +10,15 @@
 --   Marketwright.AH.OnBought(fn)               fn(auctionID) when an item auction is bought
 -- Every full answer also goes into Marketwright's prices (MW.NoteSearch).
 --
+-- A sweep: the auction house's own list of everything (one browse, then a page at a time), each thing's lowest price
+-- and how many are up, many hundreds an answer where a search is one item. Into Marketwright's prices (MW.NoteBrowse)
+-- and to anyone listening there (MW.OnLook). It shares the list with the auction house window, so it waits while
+-- you're browsing there yourself (AH.SWEEP_QUIET after your last browse).
+--   Marketwright.AH.Sweep()                    starts one: true, or false and why ("busy", "browsing", "closed")
+--   Marketwright.AH.Sweeping()                 one is under way: when it started, pages so far
+--   Marketwright.AH.LastSweep()                when the last one finished, how long it took, things seen
+--   Marketwright.AH.OnSwept(fn)                fn(seconds, things seen) when one finishes
+--
 -- Selling, from your bags. The game wants a key or mouse press behind every post, so each is one click.
 --   Marketwright.AH.PostPrice(itemID, price)   the price as the auction house takes it (see Step)
 --   Marketwright.AH.Post(itemID, n, unit)      posts n at unit each for 24 hours: true; "confirm" (the game asks
@@ -125,14 +134,22 @@ local handlers = {
   COMMODITY_SEARCH_RESULTS_ADDED = function(itemID) Answer("commodity", itemID, nil, true) end,
   ITEM_SEARCH_RESULTS_UPDATED = function(key) if key then Answer("item", key.itemID, key, false) end end,
   ITEM_SEARCH_RESULTS_ADDED = function(key) if key then Answer("item", key.itemID, key, true) end end,
-  AUCTION_HOUSE_THROTTLED_SYSTEM_READY = function() if cur and cur.waiting then AskMore() end end,
+  AUCTION_HOUSE_THROTTLED_SYSTEM_READY = function() if cur and cur.waiting then AskMore() end AH.SweepMore() end,
   AUCTION_HOUSE_PURCHASE_COMPLETED = function(auctionID)
     for _, fn in ipairs(bought) do pcall(fn, auctionID) end
   end,
-  AUCTION_HOUSE_CLOSED = function() cur = nil end,
-  -- the auction house's own list (a name typed, a category opened): the lowest and how many are up of each thing in it
-  AUCTION_HOUSE_BROWSE_RESULTS_UPDATED = function() if C_AuctionHouse.GetBrowseResults then MW.NoteBrowse(C_AuctionHouse.GetBrowseResults()) end end,
-  AUCTION_HOUSE_BROWSE_RESULTS_ADDED = function() if C_AuctionHouse.GetBrowseResults then MW.NoteBrowse(C_AuctionHouse.GetBrowseResults()) end end,
+  AUCTION_HOUSE_CLOSED = function() cur = nil AH.SweepEnd(false) end,
+  -- the auction house's own list (a name typed, a category opened, a sweep): the lowest and how many are up of each
+  -- thing in it. Added to it: just what was added, when the game says.
+  AUCTION_HOUSE_BROWSE_RESULTS_UPDATED = function()
+    if C_AuctionHouse.GetBrowseResults then MW.NoteBrowse(C_AuctionHouse.GetBrowseResults()) end
+    AH.SweepPage()
+  end,
+  AUCTION_HOUSE_BROWSE_RESULTS_ADDED = function(added)
+    local list = type(added) == "table" and added or (C_AuctionHouse.GetBrowseResults and C_AuctionHouse.GetBrowseResults())
+    if list then MW.NoteBrowse(list) end
+    AH.SweepPage()
+  end,
 }
 for e in pairs(handlers) do ev:RegisterEvent(e) end
 ev:SetScript("OnEvent", function(_, e, ...)
@@ -153,6 +170,75 @@ C_Timer.NewTicker(1, function()
 end)
 
 AH.Deliver = Deliver   -- for tests
+
+AH.SWEEP_QUIET = 120     -- seconds after you last browsed yourself before a sweep may use the list again
+AH.SWEEP_PAGE_WAIT = 10  -- seconds a page may take before the sweep counts as done with what came
+local sweep, lastSweep, userBrowse, sending = nil, nil, nil, false
+local swept = {}
+function AH.OnSwept(fn) swept[#swept + 1] = fn end
+function AH.Sweeping() if sweep then return sweep.at, sweep.pages end end
+function AH.LastSweep() if lastSweep then return lastSweep.at, lastSweep.took, lastSweep.seen end end
+
+-- a browse that isn't ours: you, in the auction house window
+if hooksecurefunc and C_AuctionHouse and C_AuctionHouse.SendBrowseQuery then
+  pcall(hooksecurefunc, C_AuctionHouse, "SendBrowseQuery", function()
+    if not sending then
+      userBrowse = GetTime()
+      if sweep then AH.SweepEnd(false) end
+    end
+  end)
+end
+
+function AH.Sweep()
+  if not (MW.S.ahOpen and C_AuctionHouse and C_AuctionHouse.SendBrowseQuery) then return false, "closed" end
+  if sweep then return false, "busy" end
+  if userBrowse and GetTime() - userBrowse < AH.SWEEP_QUIET then return false, "browsing" end
+  if not AH.Ready() then return false, "busy" end
+  sweep = { at = GetTime(), pages = 1, asked = GetTime(), seen = 0 }
+  sending = true
+  local ok, err = pcall(C_AuctionHouse.SendBrowseQuery, { searchString = "", sorts = SORTS, filters = {}, itemClassFilters = {} })
+  sending = false
+  if not ok then sweep = nil I.Log("sweep: %s", tostring(err)) return false, "busy" end
+  return true
+end
+
+-- A page came: the next is asked for when the game allows, until it says that's all.
+function AH.SweepPage()
+  local s = sweep
+  if not s then return end
+  s.got = GetTime()
+  s.seen = C_AuctionHouse.GetBrowseResults and #(C_AuctionHouse.GetBrowseResults() or {}) or s.seen
+  if C_AuctionHouse.HasFullBrowseResults and C_AuctionHouse.HasFullBrowseResults() then return AH.SweepEnd(true) end
+  s.more = true
+  AH.SweepMore()
+end
+
+function AH.SweepMore()
+  local s = sweep
+  if not (s and s.more) or not AH.Ready() then return end
+  s.more, s.pages, s.asked = false, s.pages + 1, GetTime()
+  sending = true
+  local ok = pcall(C_AuctionHouse.RequestMoreBrowseResults)
+  sending = false
+  if not ok then AH.SweepEnd(true) end
+end
+
+function AH.SweepEnd(done)
+  local s = sweep
+  if not s then return end
+  sweep = nil
+  if not done then return end
+  lastSweep = { at = GetTime(), took = GetTime() - s.at, seen = s.seen }
+  I.Log("sweep: %d things in %d pages, %.1f s", s.seen, s.pages, lastSweep.took)
+  for _, fn in ipairs(swept) do pcall(fn, lastSweep.took, s.seen) end
+end
+
+C_Timer.NewTicker(0.25, function()
+  local s = sweep
+  if not s then return end
+  if s.more then AH.SweepMore()
+  elseif GetTime() - (s.asked or s.at) > AH.SWEEP_PAGE_WAIT then AH.SweepEnd(true) end
+end)
 
 function AH.StartCommodityPurchase(itemID, n) C_AuctionHouse.StartCommoditiesPurchase(itemID, n) end
 function AH.ConfirmCommodityPurchase(itemID, n) C_AuctionHouse.ConfirmCommoditiesPurchase(itemID, n) end

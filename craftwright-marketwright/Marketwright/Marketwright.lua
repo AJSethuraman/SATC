@@ -85,16 +85,26 @@ function MW.On() return not (DB and DB.off) end
 local AUTO_SCAN_DEFAULT = true
 MW.Say = Say
 
+-- The log: this session's last 200 lines for /mw log, and the last MW.LOG_KEEP kept across reloads and logins in
+-- MarketwrightDB.log (about 200 KB at most), each with its date, a line marking where each session starts.
 local LOG = {}
+MW.LOG_KEEP = 2000
+function MW.LogTrim(t, keep)
+  if #t <= keep then return t end
+  local out = {}
+  for i = #t - keep + 1, #t do out[#out + 1] = t[i] end
+  return out
+end
 local function Log(fmt, ...)
   local ok, line = pcall(string.format, fmt, ...)
-  line = date("%H:%M:%S ") .. (ok and line or tostring(fmt))
+  line = date("%m-%d %H:%M:%S ") .. (ok and line or tostring(fmt))
   LOG[#LOG + 1] = line
-  if #LOG > 200 then table.remove(LOG, 1) end
+  if #LOG > 250 then LOG = MW.LogTrim(LOG, 200) end
   if DB then
     DB.log = DB.log or {}
     DB.log[#DB.log + 1] = line
-    if #DB.log > 200 then table.remove(DB.log, 1) end
+    -- trimmed a few hundred at a time, not a line at a time
+    if #DB.log > MW.LOG_KEEP + 200 then DB.log = MW.LogTrim(DB.log, MW.LOG_KEEP) end
   end
   if DB and DB.debug then Out("|cff888888MW|r " .. line) end
 end
@@ -1597,7 +1607,10 @@ On("ADDON_LOADED", function(name)
   end
 
   DB.version = 1
-  DB.log = {}
+  DB.log = MW.LogTrim(DB.log or {}, MW.LOG_KEEP)
+  local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+  local okV, v = pcall(get or function() end, "Marketwright", "Version")
+  Log("=== session: %s, Marketwright %s ===", MW.Me(), okV and tostring(v) or "?")
   HookTooltips()
   if MW.Kit then MW.Kit.Load() end
 end)
