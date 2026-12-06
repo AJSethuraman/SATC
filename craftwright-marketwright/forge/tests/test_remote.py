@@ -1,0 +1,307 @@
+"""Signed code updates and job requests from the gaming PC to the Forge (signing.py, forge.py, remote.py)."""
+import io
+import json
+import os
+import zipfile
+
+import forge
+import remote
+import signing
+
+KEY = bytes(range(32))
+OTHER = bytes(range(1, 33))
+
+
+def setup(tmp_path, key=KEY):
+    inbox, data, code = tmp_path / 'in', tmp_path / 'data', tmp_path / 'code'
+    for d in (inbox, data, code):
+        d.mkdir()
+    if key:
+        (data / 'forge.key').write_text(key.hex() + '\n')
+    (code / 'analyze.py').write_text('OLD = 1\n')
+    return str(inbox), str(data), str(code)
+
+
+def old(path):
+    os.utime(path, (1, 1))   # settled: Taildrop finished long ago
+
+
+def src(tmp_path, files):
+    d = tmp_path / 'src'
+    d.mkdir(exist_ok=True)
+    for n, body in files.items():
+        (d / n).write_text(body)
+    return str(d)
+
+
+def put_update(inbox, body, t):
+    p = os.path.join(inbox, 'MarketwrightForge-%d.zip' % t)
+    with open(p, 'wb') as f:
+        f.write(body)
+    old(p)
+    return p
+
+
+def refused(data):
+    d = os.path.join(data, 'refused')
+    return sorted(os.listdir(d)) if os.path.isdir(d) else []
+
+
+# -- updates ------------------------------------------------------------------------------------------------------
+def test_a_signed_update_is_put_in_place_and_the_old_code_kept(tmp_path):
+    inbox, data, code = setup(tmp_path)
+    s = src(tmp_path, {'analyze.py': 'NEW = 2\n', 'signing.py': 'X = 1\n'})
+    put_update(inbox, signing.make_update(KEY, s, ['analyze.py', 'signing.py'], 100), 100)
+    logs = []
+    assert forge.apply_update(inbox, data, code, logs.append) == 100
+    assert open(os.path.join(code, 'analyze.py')).read() == 'NEW = 2\n'
+    assert open(os.path.join(code, 'signing.py')).read() == 'X = 1\n'
+    assert open(os.path.join(data, 'code-backup', '100', 'analyze.py')).read() == 'OLD = 1\n'
+    assert os.listdir(inbox) == []
+    assert os.listdir(os.path.join(data, 'updates-done')) == ['MarketwrightForge-100.zip']
+    assert refused(data) == []
+
+
+def _refused_and_untouched(tmp_path, body, t=100, key=KEY):
+    inbox, data, code = setup(tmp_path, key)
+    put_update(inbox, body, t)
+    assert forge.apply_update(inbox, data, code, lambda m: None) == 0
+    assert open(os.path.join(code, 'analyze.py')).read() == 'OLD = 1\n'
+    assert refused(data) == ['MarketwrightForge-%d.zip' % t]
+
+
+def test_an_update_signed_with_another_key_is_refused(tmp_path):
+    s = src(tmp_path, {'analyze.py': 'BAD\n'})
+    _refused_and_untouched(tmp_path, signing.make_update(OTHER, s, ['analyze.py'], 100))
+
+
+def test_without_a_key_on_the_forge_nothing_is_taken(tmp_path):
+    s = src(tmp_path, {'analyze.py': 'BAD\n'})
+    _refused_and_untouched(tmp_path, signing.make_update(KEY, s, ['analyze.py'], 100), key=None)
+
+
+def _rezip(body, change):
+    """The zip's entries, changed by change(dict), zipped again (the signature kept as it was)."""
+    z = zipfile.ZipFile(io.BytesIO(body))
+    files = {n: z.read(n) for n in z.namelist()}
+    change(files)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w') as w:
+        for n, b in files.items():
+            w.writestr(n, b)
+    return out.getvalue()
+
+
+def test_a_file_changed_after_signing_is_refused(tmp_path):
+    s = src(tmp_path, {'analyze.py': 'NEW\n'})
+    body = signing.make_update(KEY, s, ['analyze.py'], 100)
+    _refused_and_untouched(tmp_path, _rezip(body, lambda f: f.__setitem__('forge/analyze.py', b'BAD\n')))
+
+
+def test_a_file_not_in_the_manifest_is_refused(tmp_path):
+    s = src(tmp_path, {'analyze.py': 'NEW\n'})
+    body = signing.make_update(KEY, s, ['analyze.py'], 100)
+    _refused_and_untouched(tmp_path, _rezip(body, lambda f: f.__setitem__('forge/evil.py', b'BAD\n')))
+
+
+def test_a_signed_name_outside_the_code_folder_is_refused(tmp_path):
+    # even signed with the right key: nothing is written anywhere but forge/<name>.py
+    body = b'BAD\n'
+    for name in ('forge/../evil.py', '../evil.py', 'forge/sub/x.py', 'forge/x.exe'):
+        manifest = json.dumps({'t': 100, 'files': {name: signing._sha(body)}}, sort_keys=True).encode()
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w') as w:
+            w.writestr(name, body)
+            w.writestr('manifest.json', manifest)
+            w.writestr('manifest.sig', signing.sign(KEY, manifest))
+        sub = tmp_path / name.replace('/', '_').replace('.', '_')
+        sub.mkdir()
+        _refused_and_untouched(sub, out.getvalue())
+        assert not (tmp_path / 'evil.py').exists()
+
+
+def test_the_same_update_sent_again_does_nothing(tmp_path):
+    inbox, data, code = setup(tmp_path)
+    s = src(tmp_path, {'analyze.py': 'NEW = 2\n'})
+    body = signing.make_update(KEY, s, ['analyze.py'], 100)
+    put_update(inbox, body, 100)
+    assert forge.apply_update(inbox, data, code, lambda m: None) == 100
+    (tmp_path / 'code' / 'analyze.py').write_text('LATER\n')
+    put_update(inbox, body, 101)    # renamed, but signed as 100
+    assert forge.apply_update(inbox, data, code, lambda m: None) == 0
+    assert open(os.path.join(code, 'analyze.py')).read() == 'LATER\n'
+    assert refused(data) == ['MarketwrightForge-101.zip']
+
+
+def test_a_zip_still_arriving_is_left_alone(tmp_path):
+    inbox, data, code = setup(tmp_path)
+    s = src(tmp_path, {'analyze.py': 'NEW\n'})
+    p = os.path.join(inbox, 'MarketwrightForge-100.zip')
+    with open(p, 'wb') as f:
+        f.write(signing.make_update(KEY, s, ['analyze.py'], 100))
+    assert forge.apply_update(inbox, data, code, lambda m: None) == 0
+    assert os.path.exists(p)
+
+
+def test_the_update_remote_builds_is_one_the_forge_takes(tmp_path):
+    out = tmp_path / 'out'
+    out.mkdir()
+    path = remote.build_update(KEY, str(out), t=200)
+    t, files = signing.open_update(KEY, path)
+    assert t == 200 and set(files) == set(remote.CODE)
+    here = os.path.dirname(os.path.abspath(forge.__file__))
+    for n in remote.CODE:
+        assert files[n] == open(os.path.join(here, n), 'rb').read()
+
+
+def test_every_module_the_forge_runs_is_sent_and_reloaded():
+    here = os.path.dirname(os.path.abspath(forge.__file__))
+    on_forge = {'analyze', 'backtest', 'brain', 'forge', 'link', 'luasv', 'pack', 'signing', 'store'}
+    assert {n[:-3] for n in remote.CODE if n.endswith('.py')} == on_forge
+    assert set(forge.RELOAD) == on_forge
+    assert forge.RELOAD[-1] == 'forge'
+    for n in on_forge:
+        assert os.path.exists(os.path.join(here, n + '.py'))
+
+
+# -- requests -----------------------------------------------------------------------------------------------------
+def put_request(inbox, text, t):
+    p = os.path.join(inbox, 'Marketwright-request-%d.txt' % t)
+    with open(p, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(text)
+    old(p)
+    return p
+
+
+def test_a_signed_status_request_runs_and_the_reply_is_sent_back(tmp_path):
+    inbox, data, _ = setup(tmp_path)
+    with open(os.path.join(data, 'forge.log'), 'w') as f:
+        f.write('a line of the log\n')
+    put_request(inbox, signing.make_request(KEY, 'status', 300), 300)
+    sent = []
+    assert forge.requests(inbox, data, 'gamepc', send=lambda p, d, log: sent.append((p, d)) or True,
+                          log=lambda m: None) == ['status']
+    assert [(os.path.basename(p), d) for p, d in sent] == [('Marketwright-reply-300-status.txt', 'gamepc')]
+    text = open(sent[0][0], encoding='utf-8').read()
+    assert 'a line of the log' in text and 'forge.py' in text
+    assert os.listdir(inbox) == []
+
+
+def _request_refused(tmp_path, text, t=300, key=KEY):
+    inbox, data, _ = setup(tmp_path, key)
+    put_request(inbox, text, t)
+    sent = []
+    assert forge.requests(inbox, data, 'gamepc', send=lambda p, d, log: sent.append(p) or True,
+                          log=lambda m: None) == []
+    assert sent == []
+    assert refused(data) == ['Marketwright-request-%d.txt' % t]
+    return inbox, data
+
+
+def test_a_request_signed_with_another_key_is_refused(tmp_path):
+    _request_refused(tmp_path, signing.make_request(OTHER, 'status', 300))
+
+
+def test_a_request_changed_after_signing_is_refused(tmp_path):
+    text = signing.make_request(KEY, 'status', 300).replace('status', 'rebuild')
+    _request_refused(tmp_path, text)
+
+
+def test_a_job_not_on_the_list_is_refused_even_signed(tmp_path):
+    line = json.dumps({'t': 300, 'job': 'shell', 'args': {}}, sort_keys=True)
+    _request_refused(tmp_path, line + '\n' + signing.sign(KEY, line.encode()) + '\n')
+
+
+def test_names_with_other_characters_are_refused_even_signed(tmp_path):
+    line = json.dumps({'t': 300, 'job': 'backtest', 'args': {'names': 'The" & del'}}, sort_keys=True)
+    _request_refused(tmp_path, line + '\n' + signing.sign(KEY, line.encode()) + '\n')
+
+
+def test_the_same_request_sent_again_does_nothing(tmp_path):
+    inbox, data, _ = setup(tmp_path)
+    text = signing.make_request(KEY, 'status', 300)
+    put_request(inbox, text, 300)
+    assert forge.requests(inbox, data, None, log=lambda m: None) == ['status']
+    put_request(inbox, text, 301)    # renamed, but signed as 300
+    assert forge.requests(inbox, data, None, log=lambda m: None) == []
+    assert refused(data) == ['Marketwright-request-301.txt']
+
+
+def test_a_backtest_request_passes_the_names_on(tmp_path, monkeypatch):
+    import backtest
+    inbox, data, _ = setup(tmp_path)
+    got = []
+    monkeypatch.setattr(backtest, 'main', lambda argv: got.append(argv) or print('BACKTEST RAN'))
+    put_request(inbox, signing.make_request(KEY, 'backtest', 300, {'names': 'The,Alt'}), 300)
+    assert forge.requests(inbox, data, None, log=lambda m: None) == ['backtest']
+    assert got == [['--data', data, '--names', 'The,Alt']]
+    reply = os.path.join(data, 'replies', 'Marketwright-reply-300-backtest.txt')
+    assert 'BACKTEST RAN' in open(reply, encoding='utf-8').read()
+
+
+def test_a_request_remote_builds_is_one_the_forge_takes(tmp_path):
+    path = remote.build_request(KEY, 'backtest', str(tmp_path), names='The', t=400)
+    r = signing.open_request(KEY, open(path, encoding='utf-8').read())
+    assert r == {'t': 400, 'job': 'backtest', 'args': {'names': 'The'}}
+
+
+def test_saved_files_and_messages_do_not_mix(tmp_path):
+    # a request or an update is never read as a saved Marketwright file, and a saved file is never a request
+    inbox, data, _ = setup(tmp_path)
+    put_request(inbox, signing.make_request(KEY, 'status', 300), 300)
+    put_update(inbox, b'x', 100)
+    assert forge.pending(inbox) == []
+
+
+# -- the key ------------------------------------------------------------------------------------------------------
+def test_a_key_is_made_once_and_never_replaced(tmp_path):
+    p = str(tmp_path / 'k' / 'key')
+    assert signing.new_key(p) is True
+    k = signing.read_key(p)
+    assert k and len(k) == 32
+    assert signing.new_key(p) is False
+    assert signing.read_key(p) == k
+
+
+def test_a_short_or_broken_key_is_no_key(tmp_path):
+    p = tmp_path / 'key'
+    p.write_text('abcd\n')
+    assert signing.read_key(str(p)) is None
+    p.write_text('not hex at all ' * 5)
+    assert signing.read_key(str(p)) is None
+    assert signing.read_key(str(tmp_path / 'none')) is None
+
+
+def test_the_running_forge_switches_to_the_new_code_without_a_restart(tmp_path):
+    """A copy of the Forge, run as the scheduled task runs it: an update arrives, and the same process runs the
+    new code on its next pass."""
+    import shutil
+    import subprocess
+    import sys
+    here = os.path.dirname(os.path.abspath(forge.__file__))
+    run = tmp_path / 'run'
+    run.mkdir()
+    for n in remote.CODE:
+        shutil.copyfile(os.path.join(here, n), run / n)
+    inbox, data, _ = setup(tmp_path)
+    new = tmp_path / 'new'
+    new.mkdir()
+    for n in remote.CODE:
+        shutil.copyfile(os.path.join(here, n), new / n)
+    body = (new / 'forge.py').read_text(encoding='utf-8')
+    marker = "    log('NEW CODE RUNNING with %s' % getattr(signing, 'MARK', 'the old signing.py'))\n"
+    with open(new / 'signing.py', 'a', encoding='utf-8') as f:
+        f.write("MARK = 'the new signing.py'\n")
+    body = body.replace('def tick(inbox, data, send_to, log=print):\n',
+                        'def tick(inbox, data, send_to, log=print):\n' + marker, 1)
+    assert marker in body
+    (new / 'forge.py').write_text(body, encoding='utf-8')
+    put_update(inbox, signing.make_update(KEY, str(new), list(remote.CODE), 500), 500)
+    r = subprocess.run([sys.executable, str(run / 'forge.py'), '--inbox', inbox, '--data', data,
+                        '--send-to', 'nowhere', '--once'], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    log = open(os.path.join(data, 'forge.log'), encoding='utf-8').read()
+    assert 'code updated (500)' in log
+    assert 'running the new code' in log
+    assert 'NEW CODE RUNNING with the new signing.py' in log   # what it imports was reloaded too
+    assert marker in (run / 'forge.py').read_text(encoding='utf-8')

@@ -7,7 +7,8 @@ weeks of it say. The data format is in `../docs/forge-link.md`. Python 3, nothin
 |---|---|---|
 | `gamepc.py` | the gaming PC | When the game saves `Marketwright.lua` (every /reload and logout), sends a copy to the Forge. Puts the brain the Forge sends back into `Interface\AddOns\MarketwrightBrain`. On its first run it puts in a starter brain, which turns recording on. It only ever reads the saved file. |
 | `forge.py` | the Forge | Takes each copy from Downloads, keeps it (gzipped, in `raw\`), reads it into `archive.sqlite`, works out sales, takedowns and re-ups, and sends the brain back. |
-| `store.py`, `analyze.py`, `brain.py`, `luasv.py`, `pack.py`, `link.py` | | The archive, the rules (written out at the top of `analyze.py`), the brain file, the saved-file reader, Marketwright's packing, and sending. |
+| `remote.py` | the gaming PC | Sends the Forge new code and job requests, signed, and reads its replies. |
+| `store.py`, `analyze.py`, `brain.py`, `luasv.py`, `pack.py`, `link.py`, `signing.py`, `backtest.py` | | The archive, the rules (written out at the top of `analyze.py`), the brain file, the saved-file reader, Marketwright's packing, sending, signing, and the back test. |
 
 Files go between the two machines with Taildrop (`tailscale file cp`). On Windows a file you're sent lands in your
 Downloads folder. "Send Files" has to be on in the Tailscale admin console. It already worked from the gaming PC
@@ -48,16 +49,37 @@ administrator PowerShell, and without `-User` that is what you get ("Access is d
 - Forge log: `C:\Users\ajish\Marketwright-Forge\forge.log` (each file read, how many new batches, each brain sent).
 - Try either by hand once: add `--once` to the command.
 
-## Updating the Forge's code
+## Sending the Forge code and jobs
 
-The Forge runs these scripts from a zip sent over Taildrop (`MarketwrightForge.zip`, the files above plus `backtest.py` under
-`forge\`). With the new zip in Downloads, in PowerShell on the Forge:
+Nobody has to sit at the Forge. From the gaming PC:
+
+```powershell
+python remote.py update                     # this folder's code goes to the Forge, which switches to it
+python remote.py ask status                 # its log, its archive's counts, which code it runs
+python remote.py ask backtest --names The   # backtest.py, on the Forge's archive
+python remote.py ask rebuild                # the archive made again from every file kept
+python remote.py replies                    # what came back (the Forge looks every 30 seconds)
+```
+
+Both ends hold the same key: `%USERPROFILE%\.marketwright-forge\key` here, `<data>\forge.key` on the Forge. It is
+never in the repository. The Forge takes only what is signed with it, only jobs on its fixed list (`signing.JOBS`),
+and only something newer than the last it took, so a file sent twice does nothing. Anything else is logged and moved
+to `<data>\refused`. Before new code goes in, the old is copied to `<data>\code-backup\<time>`; to go back, copy
+that folder over `code\forge` and run `python remote.py ask status` to check.
+
+**Once, by hand.** The first time, the Forge needs the key and the code that knows about it. `python remote.py key`
+makes the key here; send it and an update with `tailscale file cp`, then on the Forge in PowerShell:
 
 ```powershell
 Stop-ScheduledTask -TaskName "Marketwright Forge"
-Expand-Archive "$env:USERPROFILE\Downloads\MarketwrightForge.zip" "$env:USERPROFILE\Marketwright-Forge\code" -Force
+$dl = "$env:USERPROFILE\Downloads"; $home2 = "$env:USERPROFILE\Marketwright-Forge"
+$zip = Get-ChildItem "$dl\MarketwrightForge-*.zip" | Sort-Object LastWriteTime | Select-Object -Last 1
+Expand-Archive $zip.FullName "$home2\code" -Force
+Move-Item "$dl\marketwright-forge.key" "$home2\forge.key" -Force
 Start-ScheduledTask -TaskName "Marketwright Forge"
 ```
+
+The Forge then also takes that zip as its first signed update, which changes nothing.
 
 ## Checking the figures against the real house
 

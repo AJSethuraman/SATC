@@ -14,6 +14,17 @@ changes, the archive is made again from them all:
 
 (the old archive is kept as archive.sqlite.old). The owner, 6 Dec 2026: "so that our data stays in place and we can
 change or re create sales data if we find more issues later".
+
+With a key at <data>\\forge.key, it also takes signed messages from the gaming PC (signing.py; sent by remote.py):
+
+  MarketwrightForge-<time>.zip   new code. Checked, the old code kept in <data>\\code-backup\\<time>, the new written
+                                 over this folder, and from the next pass on the new code runs (no restart).
+  Marketwright-request-<time>.txt  a job from a fixed list (signing.JOBS). Its output goes back to the gaming PC as
+                                 Marketwright-reply-<time>-<job>.txt.
+
+Anything unsigned, signed with another key, or no newer than the last one taken is refused, logged and moved to
+<data>\\refused. The owner, 6 Dec 2026: "i need you to run things on the forge ... would prefer i dont have to do
+anything there".
 """
 import argparse
 import glob
@@ -26,9 +37,15 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import brain  # noqa: E402
 import link  # noqa: E402
+import signing  # noqa: E402
 from store import Store  # noqa: E402
 
 NAME = re.compile(r'^Marketwright-(?:(?P<acct>.+)-)?(?P<t>\d+)\.lua$')
+UPDATE = re.compile(r'^MarketwrightForge-(?P<t>\d+)\.zip$')
+REQUEST = re.compile(r'^Marketwright-request-(?P<t>\d+)\.txt$')
+HERE = os.path.dirname(os.path.abspath(__file__))
+# the order modules are reloaded in after an update: each one before anything that imports it
+RELOAD = ('pack', 'luasv', 'link', 'signing', 'store', 'analyze', 'brain', 'backtest', 'forge')
 
 
 def pending(inbox):
@@ -82,6 +99,182 @@ def once(inbox, data, send_to, send=None, log=print, now=None):
         return sent
     finally:
         st.close()
+
+
+def _settled(path):
+    """False while Taildrop may still be writing it."""
+    try:
+        return time.time() - os.path.getmtime(path) >= 3
+    except OSError:
+        return False
+
+
+def _last(data, kind):
+    try:
+        with open(os.path.join(data, 'last-%s.txt' % kind), encoding='ascii') as f:
+            return int(f.read().strip() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def _set_last(data, kind, t):
+    with open(os.path.join(data, 'last-%s.txt' % kind), 'w', encoding='ascii') as f:
+        f.write('%d\n' % t)
+
+
+def _refuse(data, path, why, log):
+    log('refused %s: %s' % (os.path.basename(path), why))
+    d = os.path.join(data, 'refused')
+    os.makedirs(d, exist_ok=True)
+    try:
+        shutil.move(path, os.path.join(d, os.path.basename(path)))
+    except OSError:
+        pass
+
+
+def apply_update(inbox, data, code_dir=HERE, log=print):
+    """Each signed code update in the inbox, oldest first. Returns the time of the last one applied (0: none)."""
+    key = signing.read_key(os.path.join(data, 'forge.key'))
+    todo = sorted((int(m.group('t')), p) for p in glob.glob(os.path.join(inbox, 'MarketwrightForge-*.zip'))
+                  for m in [UPDATE.match(os.path.basename(p))] if m)
+    applied = 0
+    for _, path in todo:
+        if not _settled(path):
+            continue
+        if not key:
+            _refuse(data, path, 'no key at %s' % os.path.join(data, 'forge.key'), log)
+            continue
+        try:
+            t, files = signing.open_update(key, path)
+            if t <= _last(data, 'update'):
+                raise signing.Refused('not newer than the code already taken (%d)' % _last(data, 'update'))
+        except signing.Refused as e:
+            _refuse(data, path, e, log)
+            continue
+        backup = os.path.join(data, 'code-backup', str(t))
+        os.makedirs(backup, exist_ok=True)
+        for name in sorted(os.listdir(code_dir)):
+            if name.endswith(('.py', '.md')) and os.path.isfile(os.path.join(code_dir, name)):
+                shutil.copyfile(os.path.join(code_dir, name), os.path.join(backup, name))
+        for name, body in sorted(files.items()):
+            tmp = os.path.join(code_dir, name + '.new')
+            with open(tmp, 'wb') as f:
+                f.write(body)
+            os.replace(tmp, os.path.join(code_dir, name))
+        _set_last(data, 'update', t)
+        done = os.path.join(data, 'updates-done')
+        os.makedirs(done, exist_ok=True)
+        shutil.move(path, os.path.join(done, os.path.basename(path)))
+        log('code updated (%d): %s; the old code is in %s' % (t, ', '.join(sorted(files)), backup))
+        applied = t
+    return applied
+
+
+def _status(data):
+    lines = ['code: %s' % HERE]
+    for name in sorted(os.listdir(HERE)):
+        if name.endswith('.py'):
+            with open(os.path.join(HERE, name), 'rb') as f:
+                lines.append('  %s %s' % (name, signing._sha(f.read())[:12]))
+    lines.append('last update taken: %d, last request: %d' % (_last(data, 'update'), _last(data, 'request')))
+    db = os.path.join(data, 'archive.sqlite')
+    if os.path.exists(db):
+        st = Store(db)
+        try:
+            lines.append('archive: ' + ', '.join('%s %d' % kv for kv in st.counts().items()))
+        finally:
+            st.close()
+    for sub in ('inbox-done', 'raw', 'refused'):
+        d = os.path.join(data, sub)
+        lines.append('%s: %d files' % (sub, len(os.listdir(d)) if os.path.isdir(d) else 0))
+    try:
+        with open(os.path.join(data, 'forge.log'), encoding='utf-8', errors='replace') as f:
+            tail = f.read().splitlines()[-40:]
+    except OSError:
+        tail = []
+    return '\n'.join(lines + ['', 'forge.log, last %d lines:' % len(tail)] + tail)
+
+
+def run_job(job, args, data):
+    """The output of one job from signing.JOBS, as text."""
+    import contextlib
+    import io
+    if job == 'status':
+        return _status(data)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        if job == 'backtest':
+            import backtest
+            argv = ['--data', data]
+            if args.get('names'):
+                argv += ['--names', args['names']]
+            backtest.main(argv)
+        elif job == 'rebuild':
+            rebuild(data, log=print)
+    return out.getvalue()
+
+
+def requests(inbox, data, send_to, send=None, log=print):
+    """Each signed job request in the inbox, oldest first: run, and its output sent back. Returns the jobs run."""
+    send = send or link.send
+    key = signing.read_key(os.path.join(data, 'forge.key'))
+    todo = sorted((int(m.group('t')), p) for p in glob.glob(os.path.join(inbox, 'Marketwright-request-*.txt'))
+                  for m in [REQUEST.match(os.path.basename(p))] if m)
+    ran = []
+    for _, path in todo:
+        if not _settled(path):
+            continue
+        if not key:
+            _refuse(data, path, 'no key at %s' % os.path.join(data, 'forge.key'), log)
+            continue
+        try:
+            with open(path, encoding='utf-8', errors='replace') as f:
+                r = signing.open_request(key, f.read())
+            if r['t'] <= _last(data, 'request'):
+                raise signing.Refused('not newer than the last request taken (%d)' % _last(data, 'request'))
+        except signing.Refused as e:
+            _refuse(data, path, e, log)
+            continue
+        _set_last(data, 'request', r['t'])
+        done = os.path.join(data, 'requests-done')
+        os.makedirs(done, exist_ok=True)
+        shutil.move(path, os.path.join(done, os.path.basename(path)))
+        log('request %d: %s' % (r['t'], r['job']))
+        try:
+            text = run_job(r['job'], r['args'], data)
+        except Exception as e:   # the reply says so rather than nothing coming back
+            text = 'the job stopped: %r' % e
+        replies = os.path.join(data, 'replies')
+        os.makedirs(replies, exist_ok=True)
+        out = os.path.join(replies, 'Marketwright-reply-%d-%s.txt' % (r['t'], r['job']))
+        with open(out, 'w', encoding='utf-8') as f:
+            f.write(text)
+        if send_to:
+            send(out, send_to, log)
+        ran.append(r['job'])
+    return ran
+
+
+def reload_code():
+    """After an update: the new code loaded in place, leaf modules first. Returns the new forge module."""
+    import importlib
+    for name in RELOAD:
+        mod = sys.modules.get(name)
+        if mod is not None:
+            importlib.reload(mod)
+        else:
+            importlib.import_module(name)
+    return sys.modules['forge']
+
+
+def tick(inbox, data, send_to, log=print):
+    """One pass of everything. Returns True when the code was updated (the caller then reloads)."""
+    updated = apply_update(inbox, data, log=log)
+    if updated:
+        return True
+    requests(inbox, data, send_to, log=log)
+    once(inbox, data, send_to, log=log)
+    return False
 
 
 def rebuild(data, log=print):
@@ -138,9 +331,13 @@ def main(argv=None):
     if not a.send_to:
         ap.error('--send-to is needed')
     log('watching %s' % a.inbox)
+    mod = sys.modules[__name__]
     while True:
         try:
-            once(a.inbox, a.data, a.send_to, log=log)
+            if mod.tick(a.inbox, a.data, a.send_to, log=log):
+                mod = reload_code()
+                log('running the new code')
+                continue
         except Exception as e:
             log('error: %s' % e)
         if a.once:
