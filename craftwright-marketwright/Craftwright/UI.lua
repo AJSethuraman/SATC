@@ -229,7 +229,7 @@ function UI.Breakdown(st)
   end
   if b.back > 0 or b.backHow == "nodemand" then
     local m, how = b.backMarket, b.backHow
-    local sells = b.backPerDay and (math.floor(b.backPerDay + 0.5) .. " a day sell, " .. (b.backFrom == "network" and "network" or "your scans") .. "; ") or ""
+    local sells = b.backPerDay and (math.floor(b.backPerDay + 0.5) .. " a day sell, " .. (b.backFrom == "network" and "network" or b.backFrom == "forge" and "the Forge" or "your scans") .. "; ") or ""
     local text
     if how == "market" then
       text = b.backMade .. " at the lowest listing, " .. CW.Money(m.lowest) .. " (" .. sells .. m.listed .. " listed)"
@@ -3209,7 +3209,19 @@ function UI.ShowOpts()
   if not opts and not f and UI.Build then UI.Build() end   -- /cw settings before the main window was ever built
   if opts then UI.SyncOpts() PlaceOpts() opts:Show() end
 end
-function UI.MoneyStale() if mf then mf.rows = nil end if UI.RenderMoney then UI.RenderMoney() end end
+-- worked out again: logged when it takes long enough to be felt (a frame is about 16 ms), at most every 30 s
+local moneySlowAt = -100
+function UI.MoneyStale()
+  if mf then mf.rows = nil end
+  if not UI.RenderMoney then return end
+  local t0 = debugprofilestop and debugprofilestop() or 0
+  UI.RenderMoney()
+  local ms = (debugprofilestop and debugprofilestop() or 0) - t0
+  if ms > 10 and GetTime() - moneySlowAt > 30 then
+    moneySlowAt = GetTime()
+    CW.Log("work: the money list took %d ms", math.floor(ms + 0.5))
+  end
+end
 
 ---------------------------------------------------------------------------------------------------------------------
 -- At the auction house: everything to do there from here on (CW.AHList), beside the main window. Kept as it is while

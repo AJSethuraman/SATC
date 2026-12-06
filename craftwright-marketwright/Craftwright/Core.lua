@@ -782,8 +782,20 @@ function CW.ScanDemand(id)
   return sold / hours * 24, hours
 end
 
--- How many of an item sell in a day: number, where from ("network" or "scans"), hours of scans. nil when unknown.
+-- How many of an item sell in a day: number, where from ("forge", "network" or "scans"), hours watched. nil when
+-- unknown. The Forge's figure comes first and, once it has figures for this house, is the only one: an item without
+-- enough watching yet has none, not a guess (MW.SoldPerDay). The owner, 6 Dec 2026: "I don't want to keep making
+-- these huge sales assumptions when they're clearly not true".
 function CW.Demand(id)
+  local MWF = rawget(_G, "Marketwright")
+  if MWF and MWF.ForgeItems then
+    local okF, items = pcall(MWF.ForgeItems)
+    if okF and items then
+      local okS, pd, hours = pcall(MWF.ForgeSold, id)
+      if okS and pd then return pd, "forge", hours end
+      return nil
+    end
+  end
   local ok, cur = pcall(function() return HP.Sources and HP.Sources.Current and HP.Sources.Current(tostring(id)) end)
   if ok and type(cur) == "table" and cur.sold then return cur.sold, "network" end
   local MW = rawget(_G, "Marketwright")
@@ -961,13 +973,16 @@ function CW.UpdateDemand()
       cache[t.a.id] = nil   -- each scan is read once more at most
     end
   end)
+  local spent, frames = 0, 0   -- for the log: how much of the game's time this took (the lag the owner saw)
   local function step()
     local t0 = debugprofilestop and debugprofilestop() or 0
     repeat
       local ok, err = coroutine.resume(co)
       if not ok then CW.Log("demand error: %s", tostring(err)) break end
     until coroutine.status(co) == "dead" or not debugprofilestop or debugprofilestop() - t0 > 8
+    spent, frames = spent + ((debugprofilestop and debugprofilestop() or 0) - t0), frames + 1
     if coroutine.status(co) ~= "dead" then C_Timer.After(0, step) return end
+    CW.Log("work: sales from scans took %d ms over %d frames", math.floor(spent + 0.5), frames)
     demandRunning = false
     -- the newest pairs, and none too old
     local keep = {}
@@ -1317,6 +1332,7 @@ function CW.PlanAny(skill, from, to)
                                           owned = owned, yield = true, progress = pv.progress })
   end)
   CW.Log("plan any: %s %d->%d (learn %s)", skill, from, to, tostring(learn))
+  local spent, frames = 0, 0
   local function step()
     if CW.preview ~= pv then return end
     local t0 = debugprofilestop and debugprofilestop() or 0
@@ -1328,11 +1344,13 @@ function CW.PlanAny(skill, from, to)
       if err then pv.err = tostring(err) end
       pv.s = pv.progress.s or pv.s
     until coroutine.status(co) == "dead" or not debugprofilestop or debugprofilestop() - t0 > 12
+    spent, frames = spent + ((debugprofilestop and debugprofilestop() or 0) - t0), frames + 1
     if coroutine.status(co) == "dead" then
       pv.running = false
       local plan = pv.plan
       CW.Log("plan any: %s %d->%d: %s steps, cost %s", skill, from, to, plan and #plan.steps or "no",
         plan and CW.Money(plan.cost) or "-")
+      CW.Log("work: the plan took %d ms over %d frames", math.floor(spent + 0.5), frames)
     else
       C_Timer.After(0, step)
     end
@@ -2528,7 +2546,7 @@ function CW.FlipSweep()
   if not (A and A.Sweep and S.ctx.ah and CW.FlipsOn()) then return end
   if not S.flipLooker and mw.OnLook then
     S.flipLooker = true
-    mw.OnLook(function(ids, kind) if kind == "browse" then pcall(CW.FlipLooked, ids) end end)
+    mw.OnLook(function(ids, kind) if kind == "browse" then pcall(CW.FlipLooked, ids) end end, "flips")
   end
   if CW.BgWait() or S.flipWant then
     if A.Sweeping() and A.SweepEnd then A.SweepEnd(false) end   -- its next pages would take your post's (or check's) turn
@@ -5183,7 +5201,7 @@ On("PLAYER_LOGIN", function()
           pending, lastAt = nil, GetTime()
           if CW.UI.MoneyShown() then CW.UI.MoneyStale() end
         end)
-      end)
+      end, "money list")
     end
 
   end)

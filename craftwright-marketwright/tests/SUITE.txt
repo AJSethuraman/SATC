@@ -79,3 +79,4 @@ unit_watchshort.lua
 mw_record_test.lua
 mw_record_scan_test.lua
 unit_browsequiet.lua
+unit_forgedemand.lua

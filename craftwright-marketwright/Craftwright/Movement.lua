@@ -102,7 +102,7 @@ ev:SetScript("OnEvent", function()
       for id, e in pairs(ids or {}) do
         if s[id] and e.t then M.Note(id, e.q or 0, e.b, e.t) end
       end
-    end)
+    end, "movement")
   end
   pcall(M.Prune, CW.Now())
   -- looks taken at a neutral auction house before Marketwright 0.7.14 told them apart: not your faction's supply
