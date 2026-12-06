@@ -244,7 +244,7 @@ function C.MyWeek()
     if not it then it = { name = sale.name, id = sale.id, n = 0, net = 0, costed = 0, vendor = sale.vendor } byItem[k] = it end
     it.n, it.net = it.n + (sale.n or 1), it.net + (sale.net or 0)
     out.net, out.n = out.net + (sale.net or 0), out.n + (sale.n or 1)
-    local c = costs[sale]
+    local c = sale.cost and { cost = sale.cost, n = sale.n or 1 } or costs[sale]
     if c then
       -- the units that had a cost: their share of the sale, less what they cost
       local part = (sale.net or 0) * c.n / (sale.n or 1)

@@ -98,12 +98,13 @@ function Inv.NoteMade(id, n, each) Inv.NoteLot(id, n, each, I.Now(), "made") end
 
 -- Each sale against what you paid, oldest first (what was bought or made first is sold first): { [sale] = { cost,
 -- n } }, n being how many of the sale's units had a cost (bought or made before it sold, and kept). sales: every one
--- that could have used up a lot, oldest first doesn't matter (they're sorted here); the tables are only read.
+-- that could have used up a lot, oldest first doesn't matter (they're sorted here); the tables are only read. A sale
+-- that carries its own cost (a vendor flip Craftwright paid for) has it, and uses up no lot.
 function Inv.SaleCosts(sales)
   local L = Lots() or {}
   local byId = {}
   for _, sale in ipairs(sales or {}) do
-    if sale.id and L[sale.id] then
+    if sale.id and L[sale.id] and not sale.cost then
       byId[sale.id] = byId[sale.id] or {}
       table.insert(byId[sale.id], sale)
     end
@@ -208,8 +209,10 @@ local function NoteSales()
 end
 
 -- Something sold to a vendor that was bought to sell there (Craftwright's vendor flips): kept with your sales, marked
--- vendor, for what the vendor paid (no cut). Its cost comes from the auction house's mail for buying it, like any.
-function Inv.NoteVendorSale(id, n, got, name)
+-- vendor, for what the vendor paid (no cut), and what those cost when Craftwright says (what it paid for them at the
+-- auction house). Without a cost, it's matched against the auction house's mail for buying it, like any sale; but
+-- what you buy that comes straight to your bags (commodities) sends no mail.
+function Inv.NoteVendorSale(id, n, got, name, cost)
   local r = Rec()
   if not (r and id and n and n > 0 and got) then return end
   r.sales = r.sales or {}
@@ -217,7 +220,8 @@ function Inv.NoteVendorSale(id, n, got, name)
   local key = "vendor|" .. id .. "|" .. t
   while r.sales[key] do key = key .. "+" end
   name = name or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or ("item " .. id)
-  r.sales[key] = { t = t, name = name, id = id, n = n, gross = got, net = got, vendor = true }
+  r.sales[key] = { t = t, name = name, id = id, n = n, gross = got, net = got, vendor = true,
+                   cost = type(cost) == "number" and cost >= 0 and math.floor(cost + 0.5) or nil }
 end
 
 -- Your sales from the auction house's mail, these days: this character's, or (all) every character of yours in this

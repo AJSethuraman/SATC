@@ -2601,7 +2601,8 @@ function CW.FlipNoteSold(id, n, got)
   CW.Log("flip: sold %d x %d to a vendor for %s (cost %s)", n, id, CW.Money(got), CW.Money(cost))
   -- in Marketwright's Your sales too
   local mw = MW()
-  if mw and mw.Inventory and mw.Inventory.NoteVendorSale then pcall(mw.Inventory.NoteVendorSale, id, n, got, CW.ItemName(id)) end
+  -- with what they cost: what you buy that comes straight to your bags sends no mail to take it from
+  if mw and mw.Inventory and mw.Inventory.NoteVendorSale then pcall(mw.Inventory.NoteVendorSale, id, n, got, CW.ItemName(id), cost) end
   return got - cost
 end
 

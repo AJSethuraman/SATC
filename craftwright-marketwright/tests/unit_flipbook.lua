@@ -37,8 +37,8 @@ FireEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", 11) Advance(0.1)
 local life = CraftwrightDB.flipBook.life
 check(life.bought == 41 and life.paid == 6300, "bought: 41 for 63s (got " .. life.bought .. ", " .. life.paid .. ")")
 FireEvent("AUCTION_HOUSE_CLOSED") Advance(0.1)
--- they come by mail (the auction house's mail says what you paid: Marketwright keeps it); 20 linen of your own besides
-MAILS = { { kind = "buyer", name = "Linen Cloth", bid = 3300, n = 40, daysLeft = 30 }, { kind = "buyer", name = "Green Sword", bid = 3000, n = 1, daysLeft = 30 } }
+-- the linen came straight to your bags (a commodity: no mail, as on Forever); the sword's mail says what you paid
+MAILS = { { kind = "buyer", name = "Green Sword", bid = 3000, n = 1, daysLeft = 30 } }
 function GetInboxNumItems() return #MAILS end
 function GetInboxInvoiceInfo(i) local m = MAILS[i] return m.kind or "seller", m.name, nil, m.bid, m.bid, 0, m.cut or 0, 0, 0, 0, m.n end
 function GetInboxHeaderInfo(i) local m = MAILS[i] return nil, nil, "Auction House", "x", m.bid - (m.cut or 0), 0, m.daysLeft end
@@ -92,11 +92,20 @@ for _, it in ipairs(w.items) do
   if it.name == "Linen Cloth" then lin = it elseif it.name == "Green Sword" then sw = it end
 end
 check(w.n == 42 and w.net == 14000, "42 sold for 1g 40s (got " .. w.n .. ", " .. w.net .. ")")
+-- what each cost comes with the sale from Craftwright's flips: the linen sent no mail, the second sword none either
 check(lin and lin.vendor and lin.n == 40 and lin.net == 4000 and lin.profit == 700 and lin.costed == 40,
-  "linen: 40 to a vendor for 40s, +7s over the 33s the mail says (got " .. tostring(lin and lin.profit) .. ")")
--- the second sword's purchase never came by mail here: no cost for it
-check(sw and sw.vendor and sw.n == 2 and sw.costed == 1 and sw.profit == 2000, "swords: 2 sold, the one with a mail +20s (got "
+  "linen: 40 to a vendor for 40s, +7s over the 33s paid, with no mail (got " .. tostring(lin and lin.profit) .. ")")
+check(sw and sw.vendor and sw.n == 2 and sw.costed == 2 and sw.profit == 5000, "swords: 2 sold for 1g, +50s over the 30s and 20s paid (got "
   .. tostring(sw and sw.profit) .. ", " .. tostring(sw and sw.costed) .. ")")
+check(w.costed == 42 and w.profit == 5700, "the week: all 42 costed, +57s, the same as Craftwright's flips (got " .. w.profit .. ")")
+-- the sword's mail is still there for a sale that has no cost of its own: the vendor flips used none of it
+local lot = MW.Inventory.Lots()[102]
+check(lot and #lot == 1 and lot[1].n == 1 and lot[1].each == 3000, "the sword's lot from the mail, kept")
+local AHSALE = { t = GetServerTime(), id = 102, n = 1, net = 4750, name = "Green Sword" }
+local every = MW.Inventory.Sales(MW.Today() - 29, MW.Today(), true, true)
+every[#every + 1] = AHSALE
+local cs = MW.Inventory.SaleCosts(every)
+check(cs[AHSALE] and cs[AHSALE].cost == 3000, "an auction house sale of a sword: costed from that lot")
 MW.Charts.ShowMySales()
 local seen = {}
 for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text then seen[#seen + 1] = fs.text end end
