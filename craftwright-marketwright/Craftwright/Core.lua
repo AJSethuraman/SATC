@@ -1038,7 +1038,7 @@ function CW.StepBreakdown(st, held)
     end
   end
   if r.item then
-    local made = n * (r.makes or 1)
+    local made = math.floor(n * (r.makes or 1) + 0.5)   -- a range (1-5) counts as its middle
     local each, how, m, onAH, _, perDay, from = CW.Resale(r.item, made)
     local vendor = CW.SellPrice(r.item) or 0
     -- what sells at the AH counts at your share (ahTrust), never under what a vendor pays: as the route is planned
@@ -4754,6 +4754,85 @@ end
 On("ADDON_ACTION_BLOCKED", Blocked)
 On("ADDON_ACTION_FORBIDDEN", Blocked)
 
+---------------------------------------------------------------------------------------------------------------------
+-- Recipes as the game has them. Hammerprice's recipe list keeps one number for how many a craft makes (3 for one the
+-- game says makes 1-5) and its own copy of the materials. The game's own recipe (C_TradeSkillUI.GetRecipeSchematic)
+-- says both: what it makes at least and at most, and each material and how many. When the game answers, its answer is
+-- kept (DB.gameRecipes[spell] = { min, max, reagents }) and used; when it doesn't (a recipe it hasn't loaded),
+-- Hammerprice's is used and the tooltip says so. A range counts as its middle: 1-5 as 3.
+
+CW.gameRec = { copies = {}, asked = {} }
+
+-- The game's answer for a recipe: { min, max, reagents = { id, qty, ... } }, or nil.
+function CW.AskGameRecipe(spell)
+  local api = rawget(_G, "C_TradeSkillUI")
+  if not (api and api.GetRecipeSchematic) then return nil end
+  local ok, s = pcall(api.GetRecipeSchematic, spell, false)
+  if not ok or type(s) ~= "table" then return nil end
+  local min, max = tonumber(s.quantityMin), tonumber(s.quantityMax)
+  if not (min and max and min > 0 and max >= min) then return nil end
+  local basic = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic or 1
+  local reagents = {}
+  for _, slot in ipairs(s.reagentSlotSchematics or {}) do
+    local rg = slot.reagents and slot.reagents[1]
+    if (slot.reagentType == nil or slot.reagentType == basic) and slot.required ~= false and rg and rg.itemID
+       and (slot.quantityRequired or 0) > 0 then
+      reagents[#reagents + 1] = rg.itemID
+      reagents[#reagents + 1] = slot.quantityRequired
+    end
+  end
+  if #reagents == 0 then return nil end
+  return { min = min, max = max, reagents = reagents }
+end
+
+-- What the game said about a recipe, asked once a session (again once a profession window has opened), kept.
+function CW.GameRecipe(spell)
+  local saved = DB and DB.gameRecipes
+  local g = saved and saved[spell]
+  if g then return g end
+  local R = CW.gameRec
+  if R.asked[spell] then return nil end
+  R.asked[spell] = true
+  g = CW.AskGameRecipe(spell)
+  if g and DB then
+    DB.gameRecipes = DB.gameRecipes or {}
+    DB.gameRecipes[spell] = g
+  end
+  return g
+end
+
+-- Hammerprice's recipe with the game's numbers in it (a copy: Hammerprice's own stays as it is). r.fromGame when
+-- the game answered; r.makesMin and r.makesMax, what one craft makes at least and at most.
+function CW.WithGame(r)
+  if not r then return nil end
+  local g = CW.GameRecipe(r.spell)
+  if not g then return r end
+  local R = CW.gameRec
+  local c = R.copies[r.spell]
+  if c and c.base == r and c.game == g then return c end
+  c = {}
+  for k, v in pairs(r) do c[k] = v end
+  c.base, c.game, c.fromGame = r, g, true
+  c.makes = (g.min + g.max) / 2
+  c.makesMin, c.makesMax = g.min, g.max
+  c.reagents = g.reagents
+  R.copies[r.spell] = c
+  return c
+end
+
+-- Hammerprice's crafting kit, as Craftwright sees it: its recipes through CW.WithGame, everything else its own.
+function CW.GameKit(base)
+  local known = setmetatable({
+    Recipe = function(spell) return CW.WithGame(base.Known.Recipe(spell)) end,
+    Recipes = function(...)
+      local out = {}
+      for i, r in ipairs(base.Known.Recipes(...) or {}) do out[i] = CW.WithGame(r) end
+      return out
+    end,
+  }, { __index = base.Known })
+  return setmetatable({ Known = known, base = base }, { __index = base })
+end
+
 On("PLAYER_LOGIN", function()
   if not DB then Init() end
   -- another auction house in use (a neutral one, or back): this one's searches don't price that one
@@ -4770,6 +4849,7 @@ On("PLAYER_LOGIN", function()
     CW.Say("needs Hammerprice and Hammerprice Crafting enabled.")
     return
   end
+  K = CW.GameKit(K)
   CW.HP, CW.K = HP, K
   if CW.Profit then CW.Profit.Init() end
   K.OnReady(function()
@@ -5092,6 +5172,7 @@ end
 
 On("TRADE_SKILL_SHOW", function()
   S.ctx.prof = true
+  CW.gameRec.asked = {}   -- its recipes are loaded now: ask the game again about the ones it didn't answer
   local o = S.opening
   S.opening = nil
   if o and o.quiet then

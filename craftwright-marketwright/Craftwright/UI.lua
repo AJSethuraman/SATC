@@ -363,6 +363,16 @@ local function MakeMatRow(i)
   return r
 end
 
+-- What one craft makes, and whose number that is: "Makes 1-5 a craft, counted as 3", "Makes 2 a craft", with
+-- "(Hammerprice's data)" when the game hasn't said. nil for a recipe that makes no item.
+function UI.MakesText(r)
+  if not (r and r.item) then return nil end
+  local lo, hi = r.makesMin or r.makes or 1, r.makesMax or r.makes or 1
+  local t = lo == hi and ("Makes " .. lo .. " a craft")
+    or ("Makes " .. lo .. "-" .. hi .. " a craft, counted as " .. string.format("%g", r.makes))
+  return t .. (r.fromGame and "" or " (Hammerprice's data)")
+end
+
 -- A route step's tooltip: what it takes, then its money, once (UI.Breakdown). self.plan: the route it's a step of.
 local function StepTip(self)
   local st = self.st
@@ -377,6 +387,8 @@ local function StepTip(self)
     return
   end
   Line("Skill " .. st.from .. " to " .. st.to .. ", about " .. math.ceil(st.crafts - 1e-9) .. " crafts", T.text)
+  local made = UI.MakesText(CW.K.Known.Recipe(st.spell))
+  if made then Line(made, T.text) end
   local sec, measured = CW.Time.StepCraft(st)
   if sec then
     Double("Crafting them", (measured and "" or "about ") .. CW.Time.Text(sec), T.text, T.text)
