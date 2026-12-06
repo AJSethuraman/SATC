@@ -26,6 +26,7 @@ unit_flipbook.lua
 unit_fliprun.lua
 unit_flips.lua
 unit_novendor.lua
+mw_evidence_test.lua
 unit_flips_clicks.lua
 unit_flips_partial.lua
 unit_flipwatch.lua

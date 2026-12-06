@@ -382,6 +382,184 @@ function MW.SoldPerDay(id, days)
   return sold / weighed * 24, hours
 end
 
+---------------------------------------------------------------------------------------------------------------------
+-- How far a sales figure can be trusted: what it rests on, and the reasons to be careful with it
+
+MW.EV = {
+  BURST = 0.5,      -- one gap between scans holding half the sales counted or more...
+  BURST_MIN = 5,    -- ...and at least this many
+  FEW_HOURS = 20,   -- under about a day of scans
+  THIN = 5,         -- this many listed or fewer
+  SNIPE = 1.3,      -- the lowest 30% or more higher after a gap of many sales, with some still listed
+  RISE = 0.5,       -- listings up by half or more since the many sales (and by at least RISE_MIN)...
+  RISE_MIN = 10,
+  RISE_SOLD = 0.25, -- ...while what sold since is under a quarter of that rise
+  LOOK_MIN = 5,     -- a gap's lowest and listed are kept for the items it counted this many sales of
+  NEAR = 6 * 3600,  -- the scan kept through the day nearest before and after a gap: no further away than this
+}
+
+-- A scan's prices text (Items' lines: "id,lowest,listed,..."): an item's lowest and listed, 0, 0 when not listed.
+function MW.EvLine(text, id)
+  if not text then return nil end
+  local at = ("\n" .. text):find("\n" .. id .. ",", 1, true)
+  if not at then return 0, 0 end
+  local b, q = text:match("^(%d+),(%d+)", at + #tostring(id) + 1)
+  return tonumber(b) or 0, tonumber(q) or 0
+end
+
+-- At a scan's sales: the lowest and how many listed before and after the gap, for the items it counted several sales
+-- of. Kept on the gap's pair as its own field ("id:lowA:qA:lowB:qB,..."), which guildmates' copies don't carry.
+function MW.PairLook(before, after, sold)
+  if not (before and after and sold) then return nil end
+  local parts = {}
+  for id, n in pairs(sold) do
+    if n >= MW.EV.LOOK_MIN then
+      local la, qa = MW.EvLine(before, id)
+      local lb, qb = MW.EvLine(after, id)
+      parts[#parts + 1] = id .. ":" .. la .. ":" .. qa .. ":" .. lb .. ":" .. qb
+    end
+  end
+  return #parts > 0 and table.concat(parts, ",") or nil
+end
+
+-- Every gap between scans kept (yours and guildmates'), each once: copies of the same hours heard from two people
+-- overlap, and the first kept stands for both. { { a, b, sold = { [id] = n }, look = { [id] = { lowA, qA, lowB, qB } } } },
+-- oldest first. Read again only when the pairs change.
+function MW.EvGaps()
+  local m = Market()
+  if not m then return {} end
+  local n, last = 0, 0
+  for _, pr in pairs(m.pairs or {}) do n = n + 1 if (pr.b or 0) > last then last = pr.b end end
+  local key = n .. ":" .. last
+  local c = S.evGaps
+  if c and c.m == m and c.key == key then return c.list end
+  local all = {}
+  for _, pr in pairs(m.pairs or {}) do
+    if pr.a and pr.b and pr.b > pr.a then all[#all + 1] = pr end
+  end
+  table.sort(all, function(x, y) if x.a ~= y.a then return x.a < y.a end return x.b < y.b end)
+  local list = {}
+  for _, pr in ipairs(all) do
+    local dup = false
+    for _, g in ipairs(list) do
+      local over = math.min(g.b, pr.b) - math.max(g.a, pr.a)
+      if over > 0.5 * (pr.b - pr.a) then dup = true break end
+    end
+    if not dup then
+      local text = Unpack(pr.enc, pr.data)
+      local look = {}
+      for id, la, qa, lb, qb in (pr.look or ""):gmatch("(%d+):(%d+):(%d+):(%d+):(%d+)") do
+        look[tonumber(id)] = { tonumber(la), tonumber(qa), tonumber(lb), tonumber(qb) }
+      end
+      list[#list + 1] = { a = pr.a, b = pr.b, sold = MW.I.SoldFromText(text), look = look }
+    end
+  end
+  S.evGaps = { m = m, key = key, list = list }
+  return list
+end
+
+-- The lowest of an item in the scan kept through the day nearest before t (dir -1) or after it (1), within MW.EV.NEAR.
+function MW.EvNear(id, t, dir)
+  local m = Market()
+  local best
+  for _, e in pairs(m and m.intra or {}) do
+    local d = (e.t - t) * dir
+    if d >= 0 and d <= MW.EV.NEAR and (not best or d < (best.t - t) * dir) then best = e end
+  end
+  if not best then return nil end
+  -- the last few read, kept: a money list asks about the same gaps for many items
+  S.evIntra = S.evIntra or {}
+  local text
+  for _, c in ipairs(S.evIntra) do if c.e == best then text = c.text end end
+  if not text then
+    text = Unpack(best.enc, best.data)
+    if not text then return nil end
+    table.insert(S.evIntra, 1, { e = best, text = text })
+    while #S.evIntra > 4 do table.remove(S.evIntra) end
+  end
+  local at = ("\n" .. text):find("\n" .. id .. ",", 1, true)
+  if not at then return 0 end
+  return tonumber(text:match("^(%d+)", at + #tostring(id) + 1)) or 0
+end
+
+-- "18-minute gap", "3-hour gap"
+function MW.EvGapWords(sec)
+  local min = math.floor(sec / 60 + 0.5)
+  if min < 90 then return min .. "-minute gap" end
+  return math.floor(sec / 3600 + 0.5) .. "-hour gap"
+end
+
+-- Whether an item's sales a day (MW.SoldPerDay) rests on thin evidence. nil when it's fine (or there's no figure);
+-- else { causes = { { key, text } }, line }, the causes in this order:
+--   burst   most of the count came from one gap between scans (one buyer, or a reseller clearing cheap listings)
+--   few     under about a day of scans so far
+--   gone    listings went up a lot after the sales while little sold: gone isn't always sold (cancelled, expired)
+--   thin    only a handful listed: the price is whatever one seller asks
+--   sniped  in the gap of many sales the cheap ones went and the rest sat: reselling, not use
+function MW.SalesEvidence(id, days)
+  local m = Market()
+  id = tonumber(id) or id
+  if not (m and id) then return nil end
+  days = days or 14
+  local perDay, hours = MW.SoldPerDay(id, days)
+  if not perDay then return nil end
+  local E = MW.EV
+  local today = DayOf(Now())
+  local total = 0
+  for d = today - days + 1, today do
+    local e = m.days[d]
+    if e and e.s then total = total + (e.s[id] or 0) end
+  end
+  local from = Now() - days * DAY
+  local top
+  for _, g in ipairs(MW.EvGaps()) do
+    local n = g.sold[id] or 0
+    if g.b > from and n > 0 and (not top or n > top.n) then top = { n = n, g = g } end
+  end
+  local causes = {}
+  local function add(key, text) causes[#causes + 1] = { key = key, text = text } end
+  total = math.max(math.floor(total + 0.5), top and top.n or 0)
+  local burst = top and top.n >= E.BURST_MIN and top.n >= E.BURST * total
+  if burst then
+    add("burst", top.n .. " of " .. total .. " came from one " .. MW.EvGapWords(top.g.b - top.g.a)
+      .. " (one buyer or a reseller?)")
+  end
+  if hours < E.FEW_HOURS then
+    local h = hours < 10 and (math.floor(hours * 10 + 0.5) / 10) or math.floor(hours + 0.5)
+    if h == math.floor(h) then h = math.floor(h) end
+    add("few", "only " .. h .. (h == 1 and " hour" or " hours") .. " of scans so far")
+  end
+  local _, q = MW.Item(id)
+  local look = top and top.g.look[id]
+  if burst and look and q then
+    local qb = look[4]
+    local since = 0
+    for _, g in ipairs(MW.EvGaps()) do if g.a >= top.g.b then since = since + (g.sold[id] or 0) end end
+    local rise = q - qb
+    if rise >= E.RISE_MIN and rise >= qb * E.RISE and since <= rise * E.RISE_SOLD then
+      add("gone", "listings went from " .. qb .. " to " .. q .. " while " .. (since == 0 and "none" or ("only " .. since))
+        .. " sold: gone isn't always sold, and cancelled or expired ones look the same")
+    end
+  end
+  if q and q > 0 and q <= E.THIN then
+    add("thin", "only " .. q .. " listed, so the price is whatever one seller asks")
+  end
+  if burst then
+    local la, lb = look and look[1], look and look[3]
+    if not (la and la > 0 and lb and lb > 0) then
+      la, lb = MW.EvNear(id, top.g.a, -1), MW.EvNear(id, top.g.b, 1)
+    end
+    if la and lb and la > 0 and lb > 0 and lb >= la * E.SNIPE then
+      add("sniped", "the cheap ones went at once (lowest " .. MW.Money(la) .. ", then " .. MW.Money(lb)
+        .. ") while the rest sat: reselling, not use")
+    end
+  end
+  if #causes == 0 then return nil end
+  local texts = {}
+  for i, c in ipairs(causes) do texts[i] = c.text end
+  return { causes = causes, line = "Sales estimate, use with care: " .. table.concat(texts, "; ") .. "." }
+end
+
 -- What's saved: latest scan's time, its auctions, items; hours of scans counted for sales and on how many days (last
 -- `days`, default 14).
 function MW.Status(days)
@@ -1172,6 +1350,7 @@ local function ReadScan()
     end
     if result.empty then Log("empty scan list") S.scanned = { t = GetTime(), text = "Marketwright: the scan came back empty" } return end
     S.scanned = { t = GetTime(), ok = true, text = "Marketwright: scan read, " .. Commas(result.auctions) .. " auctions" }
+    local before = m.items
     m.items, m.itemCount, m.scanAt, m.auctions = result.items, result.itemCount, at, result.auctions
     MW.NoteDaily(result.items, at)
     m.from = nil
@@ -1181,6 +1360,8 @@ local function ReadScan()
     if result.sold then
       pairId = MW.Me() .. "@" .. at
       AddSales(m, result.from, at, result.sold, "scan", pairId, MW.Me())
+      local pr = m.pairs and m.pairs[pairId]
+      if pr then pr.look = MW.PairLook(before, result.items, result.sold) end
       if result.diff then
         S.diff = { id = pairId, a = result.from, b = at, veryLong = result.diffVeryLong, text = result.diff }
       end
