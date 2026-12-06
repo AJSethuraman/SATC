@@ -249,6 +249,23 @@ SlashCmdList.MARKETWRIGHT("flips off")
 check(not FL.CheckDue(), "flips off: never")
 SlashCmdList.MARKETWRIGHT("flips on")
 
+-- a check held up past F.WAIT_LOG: the log says by what, once, and when it went
+S.flipAuto, S.flipHot, S.waitFrom, S.waitLogged = {}, {}, nil, nil
+S.watch = nil
+AHCALLS = {}
+local function logHas(pat, from) for i = from + 1, #MarketwrightDB.log do if MarketwrightDB.log[i]:find(pat, 1, true) then return true end end end
+local l0 = #MarketwrightDB.log
+FL.Hold("Craftwright", true)
+for _ = 1, 8 do Advance(1) FL.Hold("Craftwright", true) end
+check(searches(103) == 0, "held: not checked")
+check(logHas("has waited", l0) and logHas("Craftwright is using the auction house", l0), "the log says what held it")
+local said = 0
+for i = l0 + 1, #MarketwrightDB.log do if MarketwrightDB.log[i]:find("has waited", 1, true) then said = said + 1 end end
+check(said == 1, "once a wait (got " .. said .. ")")
+FL.Hold("Craftwright", false)
+Advance(2)
+check(searches(103) == 1 and logHas("the check went after", l0), "let go: checked, and the log says so")
+
 -- a gear check that comes back empty says what it expected and what it saw
 local gear = { kind = "flip", id = 103, sell = 200, low = 150, n = 1, cost = 150, profit = 50 }
 local lsg = { { price = 900, qty = 1, auctionID = 7 } }

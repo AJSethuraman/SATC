@@ -580,8 +580,38 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- The watch between full scans
 
+-- What's holding up a flip's check, or nil when nothing is (the gaps between our own searches aren't a hold-up).
+F.WAIT_LOG = 5   -- seconds a flip's check may wait before the log says why
+function F.CheckBlocked(w)
+  if w and w.cur then return "a check of ours still out" end
+  if F.Busy() then return "a press or a buy still out" end
+  local h = F.Held(true)
+  if h then return h .. " is using the auction house" end
+  if F.BgWait() then return F.Selling() and "you're selling" or "the game said too fast" end
+  if MW.ScanFirst and MW.ScanFirst() then return "the full scan goes first" end
+  if not AHReady() then return "the auction house not ready (a sweep page, or the server)" end
+  if MW.AH.Busy and MW.AH.Busy() then return "another search still out" end
+  return nil
+end
+
+-- A flip waiting for its check longer than F.WAIT_LOG: the log says what held it, once a wait, and when it went.
+-- The owner, 6 Dec 2026: "it just does not auto check and queue up items when it gets super busy or something".
+local function NoteWait(due, w)
+  if not due then
+    if S.waitLogged then Log("flips: the wait ended after %d s", math.floor(GetTime() - S.waitFrom)) end
+    S.waitFrom, S.waitLogged = nil, nil
+    return
+  end
+  S.waitFrom = S.waitFrom or GetTime()
+  local why = F.CheckBlocked(w)
+  if why and not S.waitLogged and GetTime() - S.waitFrom >= F.WAIT_LOG then
+    S.waitLogged = why
+    Log("flips: %s has waited %d s for its check: %s", F.ItemName(due), math.floor(GetTime() - S.waitFrom), why)
+  end
+end
+
 function F.PumpFlipWatch()
-  if not (AHOpen() and DB() and F.FlipsOn()) then S.watch = nil return end
+  if not (AHOpen() and DB() and F.FlipsOn()) then S.watch, S.waitFrom, S.waitLogged = nil, nil, nil return end
   F.FlipRows()   -- the list worked out again when the data's moved on
   local w = S.watch
   if not w or GetTime() - w.built > WATCH_LIST then
@@ -594,6 +624,7 @@ function F.PumpFlipWatch()
   end
   if w.cur and GetTime() - w.cur.at > 8 then w.cur = nil end
   F.FlipSweep()
+  NoteWait(F.FlipHotNext() or F.FlipRowNext(), w)
   if w.cur or GetTime() < w.next then return end
   local hot = F.FlipHotNext()
   local rowNext = not hot and F.FlipRowNext()
@@ -604,6 +635,8 @@ function F.PumpFlipWatch()
   if MW.ScanFirst and MW.ScanFirst() then return end
   if not AHReady() or (MW.AH.Busy and MW.AH.Busy()) then return end
   local id = hot or rowNext
+  if id and S.waitLogged then Log("flips: the check went after %d s", math.floor(GetTime() - S.waitFrom)) end
+  if id then S.waitFrom, S.waitLogged = nil, nil end
   if hot then S.flipHot[hot] = nil
   elseif rowNext then
     S.flipAuto = S.flipAuto or {}
