@@ -74,8 +74,9 @@ span several gets one commit per add-on, unless it is the shared kit (see below)
 ## Versions
 
 Decided by the owner on 6 Dec 2026 ("good with it, record"). Every add-on's first official release, its launch, is
-**1.0.0**: Marketwright, Craftwright and All At Once launched at 1.0.0 that day; DezzStreak and Service Inviter launch
-at 1.0.0 once they have been brought in line with Marketwright and Craftwright (design, themes, the kit), not before.
+**1.0.0**: Marketwright, Craftwright and All At Once launched at 1.0.0 that day; DezzStreak and Service Inviter
+launched at 1.0.0 the same day, once they had been brought in line with Marketwright and Craftwright (design, themes,
+the kit).
 
 - **Patch, 1.0.1**: fixes and small changes to what's already there. Goes out when the owner says it works, as above.
 - **Full release, 1.1.0**: new features. Tagged in git (an annotated tag, `Marketwright-1.1.0`) whose message is a
@@ -108,8 +109,9 @@ The owner wants the add-ons to feel the same to use, even where their purposes d
 - **One theme list**, picked by the owner on 5 Dec 2026 from the twenty the add-ons had
   (`docs/theme-picker.html`): Forge (the default), Oxblood and sand, Slate and ice, Ink and violet, Jade, Midnight,
   Sunset, Aurora, Champagne, Noir, plus Custom. Each keeps the exact colors it was picked by (fixed in the kit, not
-  worked out again). A saved theme that was dropped maps to the nearest pick (`Kit.RENAMED`). Done in Marketwright
-  and Craftwright (Marketwright/Kit.lua); DezzStreak and Service Inviter still to come.
+  worked out again). A saved theme that was dropped maps to the nearest pick (`Kit.RENAMED`). Done in all four:
+  Marketwright and Craftwright (Marketwright/Kit.lua), DezzStreak and Service Inviter (their own Kit.lua copies),
+  6 Dec 2026.
 - **The bare command opens the add-on's main window.** That is settings, for add-ons whose main window is
   settings. Every add-on also has `settings` and `on|off|toggle`.
 - **ON/OFF sits in the settings header.**
