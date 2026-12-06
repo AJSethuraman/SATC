@@ -546,7 +546,7 @@ local function CheckOne(c, api, id)
   c.checked = c.checked + 1
   local r = Known.Recipe(id)
   local name = (g.name or ("recipe " .. id)) .. " (" .. id .. ")"
-  if not r then Found(c, name .. ": not in the book") return end
+  if not r then Found(c, name .. ": not in the book") c.bad[#c.bad + 1] = id return end
   local wrong = {}
   if r.skill ~= c.skill then wrong[#wrong + 1] = "the book has it under " .. tostring(r.skill) end
   if g.item and g.item ~= r.item then
@@ -566,7 +566,12 @@ local function CheckOne(c, api, id)
     if g.learned and not mine then wrong[#wrong + 1] = "you know it, the book says you don't"
     elseif mine and not g.learned then wrong[#wrong + 1] = "the book says you know it, the game doesn't" end
   end
-  if wrong[1] then Found(c, name .. ": " .. table.concat(wrong, "; ")) end
+  if wrong[1] then
+    Found(c, name .. ": " .. table.concat(wrong, "; "))
+    c.bad[#c.bad + 1] = id
+  else
+    c.ok[#c.ok + 1] = id
+  end
 end
 
 -- The summary line: what's logged, sent, and said by /cw check.
@@ -593,15 +598,24 @@ local function Finish(c)
   local e = { at = CW.Now(), char = CW.Char(), skill = c.skill, listed = #c.ids, checked = c.checked, differ = c.differ,
               notListed = c.notListed, unanswered = c.unanswered, found = c.found, frames = c.frames }
   local d = DB()
+  local ok = {}
   if d then
     d.bookCheck = type(d.bookCheck) == "table" and d.bookCheck or {}
     d.bookCheck[c.skill] = e
+    -- each recipe confirmed, kept account-wide until a later check finds it differs: /cw check's total
+    d.bookSeen = type(d.bookSeen) == "table" and d.bookSeen or {}
+    for _, id in ipairs(c.ok) do d.bookSeen[id] = e.at end
+    for _, id in ipairs(c.bad) do d.bookSeen[id] = nil end
+    for _, r in ipairs(Known.Recipes(c.skill)) do if d.bookSeen[r.spell] then ok[#ok + 1] = r.spell end end
   end
   local line = B.CheckSummary(e)
   if CW.Log then CW.Log("book check: %s (%d frames)", line, c.frames) end
-  -- to whoever makes Craftwright, with the errors the add-ons catch (one per profession, sent again when it changes)
+  -- to whoever makes Craftwright, with the errors the add-ons catch (one per profession, sent again when it changes),
+  -- and the profession's recipes this account has confirmed, for their total
   local mw = rawget(_G, "Marketwright")
-  if mw and mw.Errors and mw.Errors.Report then pcall(mw.Errors.Report, "book:" .. c.skill, "Craftwright " .. line, c.found) end
+  if mw and mw.Errors and mw.Errors.Report then
+    pcall(mw.Errors.Report, "book:" .. c.skill, "Craftwright " .. line, c.found, ok[1] and table.concat(ok, ",") or nil)
+  end
   return e
 end
 
@@ -637,9 +651,59 @@ function B.Check(force)
   if not (ok and type(ids) == "table" and ids[1]) then return false, "empty" end
   Check.at[skill], Check.want = GetTime(), nil
   Check.run = { skill = skill, ids = ids, i = 0, seen = {}, found = {}, checked = 0, differ = 0, notListed = 0,
-                unanswered = 0, frames = 0 }
+                unanswered = 0, frames = 0, ok = {}, bad = {} }
   C_Timer.After(0, Step)
   return true
+end
+
+-- How much of the book has been confirmed against the game: by this account's checks, and on the collector by
+-- guildmates' too (Marketwright's Errors.Confirmed). Each recipe counted once, whoever confirmed it.
+-- { total, done, mine, theirs, skills = { { skill, total, done } } }
+function B.Coverage()
+  local d = DB()
+  local mine = d and type(d.bookSeen) == "table" and d.bookSeen or {}
+  local theirs = {}
+  local mw = rawget(_G, "Marketwright")
+  if mw and mw.Errors and mw.Errors.Confirmed then
+    local ok, t = pcall(mw.Errors.Confirmed)
+    if ok and type(t) == "table" then theirs = t end
+  end
+  local out = { total = 0, done = 0, mine = 0, theirs = 0, skills = {} }
+  for _, skill in ipairs(Known.Skills()) do
+    local s = { skill = skill, total = 0, done = 0 }
+    for _, r in ipairs(Known.Recipes(skill)) do
+      s.total = s.total + 1
+      if mine[r.spell] then s.done, out.mine = s.done + 1, out.mine + 1
+      elseif theirs[r.spell] then s.done, out.theirs = s.done + 1, out.theirs + 1 end
+    end
+    out.total, out.done = out.total + s.total, out.done + s.done
+    out.skills[#out.skills + 1] = s
+  end
+  return out
+end
+
+local function Thousands(n)
+  local s = tostring(n)
+  while true do
+    local t, k = s:gsub("^(%d+)(%d%d%d)", "%1,%2")
+    s = t
+    if k == 0 then return s end
+  end
+end
+
+function B.CoverageLines()
+  local c = B.Coverage()
+  if c.total == 0 then return {} end
+  local who = c.theirs > 0 and (" (%s by you, %s more by guildmates)"):format(Thousands(c.mine), Thousands(c.theirs)) or ""
+  local out = { ("Checked against the game: %s of %s recipes%s."):format(Thousands(c.done), Thousands(c.total), who) }
+  local started, none = {}, {}
+  for _, s in ipairs(c.skills) do
+    if s.done > 0 then started[#started + 1] = ("%s %d of %d"):format(s.skill, s.done, s.total)
+    else none[#none + 1] = s.skill end
+  end
+  if started[1] then out[#out + 1] = "   So far: " .. table.concat(started, ", ") .. "." end
+  if none[1] then out[#out + 1] = "   Nobody has opened: " .. table.concat(none, ", ") .. "." end
+  return out
 end
 
 -- /cw check [profession]: the latest of each, or every finding kept for one.
@@ -649,15 +713,19 @@ function CW.BookCheckLines(which)
   local skills = {}
   for s in pairs(all) do skills[#skills + 1] = s end
   table.sort(skills)
-  if not skills[1] then return { "no check yet. Open a profession window and the recipe book checks itself against the game." } end
   which = strtrim((which or ""):lower())
+  if not skills[1] then
+    local out = which == "" and B.CoverageLines() or {}
+    out[#out + 1] = "no check of your own yet. Open a profession window and the recipe book checks itself against the game."
+    return out
+  end
   local one
   if which ~= "" then
     for _, s in ipairs(skills) do if s:lower():find(which, 1, true) == 1 then one = s end end
     if not one then return { "no check of " .. which .. " yet. Checked: " .. table.concat(skills, ", ") .. "." } end
   end
   local mw = rawget(_G, "Marketwright")
-  local out = {}
+  local out = one and {} or B.CoverageLines()
   for _, s in ipairs(one and { one } or skills) do
     local e = all[s]
     local ago = mw and mw.Ago and mw.Ago(e.at or 0) or ""

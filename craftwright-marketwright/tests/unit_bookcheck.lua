@@ -95,6 +95,31 @@ end
 local rp = report()
 check(rp and rp.msg == "Craftwright Tailoring: 4 checked, 3 differ" and rp.rev == 1, "reported (got " .. tostring(rp and rp.msg) .. ")")
 check(rp and #rp.stack == 3 and has(rp.stack, "Mystery Robe (99999): not in the book"), "with what it found")
+check(rp and rp.ok == "2385", "and the recipes confirmed (got " .. tostring(rp and rp.ok) .. ")")
+
+-- how much of the book is confirmed: each recipe the game agreed with, kept account-wide
+check(DB.bookSeen and DB.bookSeen[2385] == SERVER and not DB.bookSeen[3275] and not DB.bookSeen[1244431] and not DB.bookSeen[99999],
+  "kept: only the one that matched")
+local cov = B.Coverage()
+check(cov.total == 6 and cov.done == 1 and cov.mine == 1 and cov.theirs == 0, "1 of the book's 6 (got " .. cov.done .. " of " .. cov.total .. ")")
+local cl = B.CoverageLines()
+check(cl[1] == "Checked against the game: 1 of 6 recipes." and cl[2] == "   So far: Tailoring 1 of 2."
+  and cl[3] == "   Nobody has opened: Enchanting, First Aid, Poisons." and #cl == 3,
+  "the total, by profession, and what nobody has opened (got " .. tostring(cl[1]) .. " / " .. tostring(cl[2]) .. " / " .. tostring(cl[3]) .. ")")
+-- on the collector, guildmates' checks count too: each recipe once, and none the book hasn't got
+MarketwrightBrain = { v = 1, collector = true }
+MW.Record.Reset()
+MarketwrightDB.errorsIn = { { by = "Mate One", id = "1-1", kind = "check", rev = 1, ok = "3275,9200,2385,77777" },
+                            { by = "Mate Two", id = "2-1", kind = "error", rev = 1, ok = "7421" } }
+cov = B.Coverage()
+check(cov.done == 3 and cov.mine == 1 and cov.theirs == 2, "guildmates' too, each once (got " .. cov.done .. ", " .. cov.theirs .. ")")
+cl = B.CoverageLines()
+check(cl[1] == "Checked against the game: 3 of 6 recipes (1 by you, 2 more by guildmates)."
+  and cl[2] == "   So far: First Aid 1 of 1, Poisons 1 of 2, Tailoring 1 of 2.", "who, and by profession (got " .. tostring(cl[1]) .. ")")
+MarketwrightBrain = nil
+MW.Record.Reset()
+MarketwrightDB.errorsIn = nil
+check(B.Coverage().done == 1, "not the collector: only this account's")
 
 -- once a window open: opened again soon, not checked again
 local first = e
@@ -114,6 +139,7 @@ e = DB.bookCheck.Tailoring
 check(e ~= first and e.checked == 3 and e.notListed == 1, "checked again later: one in the book the game doesn't list (got "
   .. tostring(e.notListed) .. ")")
 check(has(e.found, "Linen Bolt Thing (2385): the book says you know it, the game doesn't"), "known in the book, not in the game")
+check(not DB.bookSeen[2385], "found to differ later: no longer counted as confirmed")
 rp = report()
 check(rp and rp.rev == 2 and rp.msg == "Craftwright Tailoring: 3 checked, 3 differ, 1 more in the book the game doesn't list",
   "the report replaced, not added (got " .. tostring(rp and rp.msg) .. ")")
@@ -192,7 +218,8 @@ check(e.differ == 40 and #e.found == B.CHECK_KEEP, "40 differ, " .. B.CHECK_KEEP
 CHAT = {}
 SlashCmdList.CRAFTWRIGHT("check")
 check(said("Tailoring, just now: 41 checked, 40 differ, 1 more in the book the game doesn't list"), "/cw check: the summary (got " .. tostring(CHAT[1]) .. ")")
-check(said("   New 1 (500001): not in the book") and #CHAT == 7 and said("and 35 more: /cw check tailoring"), "five, and how to see the rest (got " .. #CHAT .. ")")
+check(said("   New 1 (500001): not in the book") and #CHAT == 10 and said("and 35 more: /cw check tailoring"), "five, and how to see the rest (got " .. #CHAT .. ")")
+check(CHAT[1] and CHAT[1]:find("Checked against the game: 1 of 6 recipes.", 1, true), "the total first (got " .. tostring(CHAT[1]) .. ")")
 CHAT = {}
 SlashCmdList.CRAFTWRIGHT("check tail")
 check(#CHAT == 1 + B.CHECK_KEEP + 1 and said("   and 15 more"), "one profession: every finding kept (got " .. #CHAT .. ")")
@@ -202,7 +229,7 @@ check(said("no check of mining yet. Checked: Tailoring."), "one not checked yet"
 DB.bookCheck = nil
 CHAT = {}
 SlashCmdList.CRAFTWRIGHT("check")
-check(said("no check yet. Open a profession window"), "none yet")
+check(said("no check of your own yet. Open a profession window") and said("Checked against the game: 1 of 6"), "none of your own now: the total still")
 
 -- an error in the check itself: caught, kept for /mw errors, and the check stops
 MarketwrightDB.errors = {}
