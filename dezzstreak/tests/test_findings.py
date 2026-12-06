@@ -7,6 +7,7 @@ from lupa.lua51 import LuaRuntime
 
 import os
 SRC = os.environ.get("DEZZ_SRC", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "DezzStreak", "DezzStreak.lua"))
+KIT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "DezzStreak", "Kit.lua")  # the shared UI kit, loaded first
 
 PRELUDE = r'''
 T = 100000
@@ -74,8 +75,10 @@ function FLUSH() HOOKS.UseAction() end
 function LOAD(dbinit)
   DezzStreakDB = dbinit
   local src = SRC_TEXT
+  NS = {}
+  if KIT_TEXT then local k, ke = loadstring(KIT_TEXT) if not k then error(ke) end k("DezzStreak", NS) end
   local f, e = loadstring(src) if not f then error(e) end
-  f("DezzStreak")
+  f("DezzStreak", NS)
   for _, fr in ipairs(EVS_ALL) do if fr._ev.ADDON_LOADED then MAIN = fr end end
   FIRE("ADDON_LOADED", "DezzStreak")
   DB = DezzStreakDB
@@ -95,6 +98,7 @@ def world(setup="", db="{}"):
     """fresh Lua 5.1 world with the addon loaded; `setup` runs before load, `db` is the saved-variables table literal"""
     l = LuaRuntime(unpack_returned_tuples=True)
     l.globals().SRC_TEXT = open(SRC).read()
+    l.globals().KIT_TEXT = open(KIT).read()
     l.execute(PRELUDE)
     if setup:
         l.execute(setup)

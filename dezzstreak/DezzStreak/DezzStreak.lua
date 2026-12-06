@@ -301,41 +301,28 @@ do
         if not r then return nil end
         return ("#%02X%02X%02X"):format(math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
     end
-    local function Build(id, name, h, s, a)
-        local function surf(l) local r, g, b = HSL(h, s, l) return { r, g, b } end
-        local ah = ToHSL(a[1], a[2], a[3])
-        local ir, ig, ib = HSL(ah, 0.35, 0.07)
-        return { id = id, name = name, a = a, bg = surf(0.068), rail = surf(0.048), card = surf(0.105), raised = surf(0.140), ink = { ir, ig, ib } }
-    end
-    -- name, hue of the dark backgrounds, how tinted they are, accent
-    local PRESETS = {
-        { "crimson", "Crimson", 355, 0.10, "#E5484D" }, { "violet", "Violet", 258, 0.16, "#9B7BFF" },
-        { "frost", "Frost", 195, 0.15, "#4CC2E8" }, { "jade", "Jade", 172, 0.13, "#2DD4BF" },
-        { "azure", "Azure", 222, 0.17, "#5B8DEF" }, { "midnight", "Midnight", 236, 0.24, "#FFB86B" },
-        { "sunset", "Sunset", 325, 0.19, "#FF7A59" }, { "aurora", "Aurora", 188, 0.22, "#7CF29A" },
-        { "champagne", "Champagne", 38, 0.09, "#E9CFA0" }, { "noir", "Noir", 0, 0, "#EDEDED" },
-    }
+    -- the themes are the guild add-ons' shared list (Kit.lua, picked by the owner on 5 Dec 2026), each with its exact
+    -- colours; Custom is worked out from two hex colours by the kit. A theme here is { id, name, a (accent), bg, rail,
+    -- card, raised, ink }, the shape the painters below always read.
+    local Kit = DezzStreakKit
+    T.Kit = Kit
+    local function C3(hex) local r, g, b = Kit.Hex(hex) return { r, g, b } end
     T.list = {}
-    for _, d in ipairs(PRESETS) do
-        local r, g, b = T.Hex(d[5])
-        T.list[#T.list + 1] = Build(d[1], d[2], d[3], d[4], { r, g, b })
+    for _, k in ipairs(Kit.THEMES) do
+        T.list[#T.list + 1] = { id = k.name, name = k.name, main = k.main, a = C3(k.accent), bg = C3(k.win), rail = C3(k.rail),
+            card = C3(k.card), raised = C3(k.raised), ink = C3(k.ink) }
     end
-    T.list[#T.list + 1] = Build("custom", "Custom", 232, 0.17, { 1.0, 0.62, 0.26 })
-    T.custom = T.list[#T.list]
-    -- themes from earlier versions map to the nearest current one
-    T.alias = { ember = "sunset", rose = "sunset", gold = "champagne", venom = "jade", steel = "noir" }
+    T.custom = { id = "Custom", name = "Custom" }
+    T.list[#T.list + 1] = T.custom
     -- rebuild the Custom theme from two hex colors; false when either is not a color
     function T.SetCustom(mainHex, accentHex)
-        local mr, mg, mb = T.Hex(mainHex)
-        local ar, ag, ab = T.Hex(accentHex)
-        if not (mr and ar) then return false end
-        local h, sat = ToHSL(mr, mg, mb)
-        local aH, aS, aL = ToHSL(ar, ag, ab)
-        if aL < 0.45 then ar, ag, ab = HSL(aH, aS, 0.5) end -- keep the highlight readable on a dark background
-        local t = Build("custom", "Custom", h, math.min(0.22, sat * 0.4), { ar, ag, ab })
-        for k, v in pairs(t) do T.custom[k] = v end
+        local d = Kit.Derive(mainHex, accentHex)
+        if not d then return false end
+        local c = T.custom
+        c.main, c.a, c.bg, c.rail, c.card, c.raised, c.ink = T.NormHex(mainHex), d.accent, d.win, d.rail, d.card, d.raised, d.ink
         return true
     end
+    T.SetCustom("#2B3F7A", "#FF9F43")
     -- inline chat colors and text shades that follow the theme (read at the moment text is built)
     T.ui = { mute = "|cff9aa3b5", lite = "|cffe8eaf0", hot = "|cffff8c1a", brand = "|cffff4040",
         liteC = { 0.91, 0.92, 0.94 }, muteC = { 0.6, 0.64, 0.71 }, hotC = { 1, 0.55, 0.1 }, subC = { 1, 0.95, 0.7 } }
@@ -374,17 +361,46 @@ do
         end
     end
     T.cur = T.list[1]
+    -- a theme by its name, or by a name it went by before (crimson, frost, ...: Kit.RENAMED gives the nearest pick)
     function T.Find(name)
-        local w = tostring(name or ""):lower()
-        w = T.alias[w] or w
-        for _, t in ipairs(T.list) do if t.id == w or t.name:lower() == w then return t end end
+        if tostring(name or ""):lower() == "custom" then return T.custom end
+        local k = Kit.Theme(name)
+        if not k then return nil end
+        for _, t in ipairs(T.list) do if t.id == k.name then return t end end
     end
     function T.Reg(fn) T.reg[#T.reg + 1] = fn pcall(fn, T.cur) end
-    function T.Apply(id)
-        T.cur = T.Find(id) or T.list[1]
+    -- after every theme change (the kit's, so the picker, minimap button and confirm box repaint with it)
+    function T.Sync()
+        local name, main, accent = Kit.Current()
+        if name == "Custom" then T.SetCustom(main, accent) end
+        T.cur = T.Find(name) or T.list[1]
         Tint(T.cur)
         Palette(T.cur)
         for _, fn in ipairs(T.reg) do pcall(fn, T.cur) end
+    end
+    Kit.OnTheme(T.Sync)
+    -- the saved theme: DB.theme is its name ("Custom" for your own two colours, in DB.customMain and DB.customAccent).
+    -- Names saved before 1.0.0 were lower case ids (crimson, custom, ...); they still load.
+    Kit.Bind({
+        get = function()
+            if not DB then return nil end
+            local n = DB.theme
+            if type(n) == "string" and n:lower() == "custom" then n = "Custom" end
+            return n, DB.customMain, DB.customAccent
+        end,
+        set = function(name, main, accent)
+            if not DB then return end
+            DB.theme = name
+            if name == "Custom" then DB.customMain, DB.customAccent = main, accent end
+        end,
+        log = function(text) Out("" .. T.ui.brand .. "DezzStreak|r " .. text) end,
+    })
+    function T.Apply(id)
+        local t = T.Find(id) or T.list[1]
+        local ok
+        if t == T.custom then ok = Kit.SetTheme("Custom", DB and DB.customMain, DB and DB.customAccent)
+        else ok = Kit.SetTheme(t.name) end
+        if not ok then T.Sync() end
     end
 end
 
@@ -2566,7 +2582,8 @@ local function OnEventInner(self, event, arg1, ...)
         DB.customAccent = DezzStreakTheme.NormHex(DB.customAccent) or DEFAULTS.customAccent
         DezzStreakTheme.lastMain, DezzStreakTheme.lastAccent = DB.customMain, DB.customAccent
         DezzStreakTheme.SetCustom(DB.customMain, DB.customAccent)
-        DezzStreakTheme.Apply(DB.theme) -- the saved colour profile
+        if type(DB.theme) == "string" and DB.theme:lower() == "custom" then DB.theme = "Custom" end -- saved as "custom" before 1.0.0
+        DezzStreakTheme.Kit.Load() -- the saved theme; one dropped on 5 Dec 2026 loads as its nearest pick (Kit.RENAMED)
         DB.radarPaused = false -- the pause is for the current stretch (a contested town); it never carries over a login
         for _, field in ipairs({ "victims", "killedBy" }) do -- older versions stored a bare number per player
             local t = DB[field]
@@ -2664,10 +2681,9 @@ end)
 
 ---------------------------------------------------------------- flat UI kit (settings and streak editor windows)
 local WHITE = "Interface\\Buttons\\WHITE8X8"
-local K = {
-    bg = { 0.059, 0.071, 0.094 }, rail = { 0.043, 0.051, 0.071 }, raised = { 0.122, 0.149, 0.2 },
-    text = { 0.91, 0.92, 0.94 }, muted = { 0.6, 0.64, 0.71 },
-}
+-- the buttons, tabs, checkboxes and text boxes are the guild add-ons' shared kit (Kit.lua, a copy of the master in
+-- guild-addons/kit); the helpers below only keep DezzStreak's own way of placing them
+local K = { text = DezzStreakKit.T.text, muted = DezzStreakKit.T.faint }
 
 local function Outline(f, r, g, b, a)
     local edges = {}
@@ -2706,110 +2722,38 @@ local function Label(parent, text, x, y, size, color, width, justify, font)
     return fs
 end
 
-local BTN = {
-    normal = { bg = { 0.122, 0.149, 0.2, 1 }, hover = { 0.17, 0.2, 0.27, 1 }, text = { 1, 1, 1 }, edge = { 1, 1, 1, 0.16 } },
-    ghost = { bg = { 0, 0, 0, 0 }, hover = { 1, 1, 1, 0.07 }, text = { 0.91, 0.92, 0.94 }, edge = { 1, 1, 1, 0.16 } },
-    danger = { bg = { 0, 0, 0, 0 }, hover = { 1, 0.25, 0.25, 0.12 }, text = { 1, 0.54, 0.54 }, edge = { 1, 0.38, 0.38, 0.55 } },
-}
-
+-- kind: nil or "normal" (a raised button), "ghost" (no fill), "danger" (resets: an accent edge)
 local function FlatButton(parent, text, w, h, onClick, kind)
-    local b = CreateFrame("Button", nil, parent)
-    b:SetSize(w, h)
-    b.st = BTN[kind or "normal"]
-    b.kind = kind or "normal"
-    b.bg = b:CreateTexture(nil, "BACKGROUND")
-    b.bg:SetAllPoints(b)
-    b.edges = Outline(b, b.st.edge[1], b.st.edge[2], b.st.edge[3], b.st.edge[4])
-    b.fs = b:CreateFontString(nil, "OVERLAY")
-    b.fs:SetPoint("CENTER", b, "CENTER", 0, 0)
-    b.fs:SetWordWrap(false)
-    function b:Paint()
-        local a = DezzStreakTheme.cur.a
-        if self.selected then
-            self.bg:SetColorTexture(a[1], a[2], a[3], 1)
-            Recolor(self.edges, a[1], a[2], a[3], 1)
-            local ink = DezzStreakTheme.cur.ink
-            self.fs:SetTextColor(ink[1], ink[2], ink[3])
-        elseif self.kind == "danger" then
-            if self.hover then self.bg:SetColorTexture(a[1], a[2], a[3], 0.12) else self.bg:SetColorTexture(0, 0, 0, 0) end
-            Recolor(self.edges, a[1], a[2], a[3], 0.55)
-            self.fs:SetTextColor(math.min(1, a[1] + 0.25), math.min(1, a[2] + 0.25), math.min(1, a[3] + 0.25))
-        else
-            local c = self.hover and self.st.hover or self.st.bg
-            if self.kind == nil or self.kind == "normal" then
-                local r = DezzStreakTheme.cur.raised
-                local k = self.hover and 1.4 or 1
-                c = { math.min(1, r[1] * k), math.min(1, r[2] * k), math.min(1, r[3] * k), 1 }
-            end
-            self.bg:SetColorTexture(c[1], c[2], c[3], c[4])
-            Recolor(self.edges, self.st.edge[1], self.st.edge[2], self.st.edge[3], self.st.edge[4])
-            self.fs:SetTextColor(self.st.text[1], self.st.text[2], self.st.text[3])
-        end
-    end
+    local b = DezzStreakKit.Button(parent, w, h, text, kind ~= "normal" and kind or nil)
+    b.fs = b.text
     -- the label never runs past the button: it shrinks until it fits
     function b:SetLabel(txt, width)
-        if width then self:SetWidth(width) end
-        local room = self:GetWidth() - 10
-        Fit(self.fs, txt, room, 12, "")
+        if width then self:SetWidth(width) self.text:SetWidth(width - 6) self.text.boxW = width - 6 end
+        DezzStreakKit.Fit(self.text, txt)
     end
-    function b:SetSelected(on) self.selected = on and true or false self:Paint() end
-    b:SetScript("OnEnter", function(self) self.hover = true self:Paint() end)
-    b:SetScript("OnLeave", function(self) self.hover = false self:Paint() end)
+    function b:SetSelected(on) self.selected = on and true or false self:SetOn(self.selected) end
     if onClick then b:SetScript("OnClick", onClick) end
-    b:SetLabel(text)
-    b:Paint()
-    DezzStreakTheme.Reg(function() b:Paint() end)
     return b
 end
 
+-- a side-rail tab: the accent bar and a raised fill when it is the open one
 local function TabButton(parent, text, x, y, onClick)
-    local b = CreateFrame("Button", nil, parent)
-    b:SetSize(148, 40)
+    local b = DezzStreakKit.Tab(parent, 148, 40, text)
     b:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
-    b.bg = b:CreateTexture(nil, "BACKGROUND")
-    b.bg:SetAllPoints(b)
-    b.bar = b:CreateTexture(nil, "ARTWORK")
-    b.bar:SetPoint("TOPLEFT", b, "TOPLEFT", 0, 0)
-    b.bar:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 0, 0)
-    b.bar:SetWidth(3)
-    b.fs = b:CreateFontString(nil, "OVERLAY")
-    ApplyFont(b.fs, nil, 13, "")
-    b.fs:SetPoint("LEFT", b, "LEFT", 16, 0)
-    b.fs:SetText(text)
-    function b:SetSelected(on)
-        self.selected = on and true or false
-        self.bar:SetShown(self.selected)
-        if self.selected then
-            local r = DezzStreakTheme.cur.raised
-            self.bg:SetColorTexture(r[1] * 0.85, r[2] * 0.85, r[3] * 0.85, 1)
-            self.fs:SetTextColor(1, 1, 1)
-        else
-            self.bg:SetColorTexture(0, 0, 0, 0)
-            self.fs:SetTextColor(0.68, 0.71, 0.78)
-        end
-    end
-    b:SetScript("OnEnter", function(self) if not self.selected then self.bg:SetColorTexture(1, 1, 1, 0.05) end end)
-    b:SetScript("OnLeave", function(self) if not self.selected then self.bg:SetColorTexture(0, 0, 0, 0) end end)
+    function b:SetSelected(on) self.selected = on and true or false self:SetOn(self.selected) end
     b:SetScript("OnClick", onClick)
-    b:SetSelected(false)
-    DezzStreakTheme.Reg(function(t) b.bar:SetColorTexture(t.a[1], t.a[2], t.a[3], 1) b:SetSelected(b.selected) end)
     return b
 end
 
+-- a checkbox bound to DB[key]; w is the label's width (the box and its gap come on top)
 local function CheckBox(parent, refreshers, label, key, x, y, w, onChange)
-    local b = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
-    b:SetSize(24, 24)
-    b:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
-    local t = Label(parent, nil, 0, 0, 12, K.text, w or 160)
-    t:ClearAllPoints()
-    t:SetPoint("LEFT", b, "RIGHT", 2, 0)
-    Fit(t, label, w or 160, 12, "")
-    b:SetScript("OnClick", function(self)
-        DB[key] = self:GetChecked() and true or false
+    local b = DezzStreakKit.Check(parent, (w or 160) + 26, label, function() return DB[key] end, function(v)
+        DB[key] = v and true or false
         if onChange then onChange() end
     end)
-    refreshers[#refreshers + 1] = function() b:SetChecked(DB[key]) end
-    return b, t
+    b:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y - 2)
+    refreshers[#refreshers + 1] = function() b:Sync() end
+    return b, b.text
 end
 
 local function EditField(parent, w, h, size)
@@ -2819,10 +2763,8 @@ local function EditField(parent, w, h, size)
     e:SetFont(STANDARD_TEXT_FONT, size or 12, "")
     e:SetTextColor(1, 1, 1)
     e:SetTextInsets(8, 8, 0, 0)
-    local bg = e:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints(e)
-    bg:SetColorTexture(0.043, 0.051, 0.071, 1)
-    Outline(e, 1, 1, 1, 0.18)
+    DezzStreakKit.Fill(e, "BACKGROUND", DezzStreakKit.T.bg)
+    DezzStreakKit.Border(e, DezzStreakKit.T.line)
     return e
 end
 
@@ -2975,7 +2917,10 @@ local function BuildConfig()
     h:SetPoint("TOPLEFT", cfg, "TOPLEFT", 20, -16)
     h:SetText("DEZZSTREAK")
     h:SetTextColor(1, 1, 1)
-    local close = FlatButton(cfg, "X", 28, 28, function() cfg:Hide() end, "ghost")
+    local close = DezzStreakKit.Glyph(cfg, "close")
+    close:SetSize(28, 28)
+    close.tip = "Close"
+    close:SetScript("OnClick", function() cfg:Hide() end)
     close:SetPoint("TOPRIGHT", cfg, "TOPRIGHT", -10, -12)
 
     local refreshers = {}
@@ -3292,19 +3237,14 @@ local function BuildConfig()
     for i = 2, 4 do segs[i]:SetPoint("LEFT", segs[i - 1], "RIGHT", -1, 0) end
     local killTitle = Label(E, "KILL LIST TARGET YELL", 0, -22, 10, K.muted, 260)
 
-    local capsBox = CreateFrame("CheckButton", nil, E, "UICheckButtonTemplate")
-    capsBox:SetSize(22, 22)
-    capsBox:SetPoint("TOPLEFT", E, "TOPLEFT", 372, -15)
-    local capsLab = Label(E, "CAPS", 0, 0, 11, K.text, 40)
-    capsLab:ClearAllPoints()
-    capsLab:SetPoint("LEFT", capsBox, "RIGHT", 2, 0)
+    -- (E.Preview is set once the preview line exists)
+    local capsBox = DezzStreakKit.Check(E, 56, "CAPS", function() return DB[EDIT[curLine][2]] end,
+        function(v) DB[EDIT[curLine][2]] = v and true or false E.Preview() end)
+    capsBox:SetPoint("TOPLEFT", E, "TOPLEFT", 372, -16)
 
-    local firstBox = CreateFrame("CheckButton", nil, E, "UICheckButtonTemplate")
-    firstBox:SetSize(22, 22)
-    firstBox:SetPoint("TOPLEFT", E, "TOPLEFT", 246, -80)
-    local firstLab = Label(E, "%p: first name only", 0, 0, 11, K.text, 150)
-    firstLab:ClearAllPoints()
-    firstLab:SetPoint("LEFT", firstBox, "RIGHT", 2, 0)
+    local firstBox = DezzStreakKit.Check(E, 176, "%p: first name only", function() return DB.pFirst end,
+        function(v) DB.pFirst = v and true or false E.Preview() end)
+    firstBox:SetPoint("TOPLEFT", E, "TOPLEFT", 246, -81)
 
     local edit = EditField(E, 428, 30, 13)
     edit:SetPoint("TOPLEFT", E, "TOPLEFT", 0, -48)
@@ -3329,14 +3269,13 @@ local function BuildConfig()
         local m = EDIT[curLine]
         edit:SetText(DB[m[1]] or "")
         edit:SetCursorPosition(0)
-        capsBox:SetChecked(DB[m[2]])
-        firstBox:SetChecked(DB.pFirst)
+        capsBox:Sync()
+        firstBox:Sync()
         for _, s in ipairs(segs) do s:SetSelected(s.key == curLine) end
         Preview()
     end
     for _, s in ipairs(segs) do s.owner = { Load = Load } end
-    firstBox:SetScript("OnClick", function(self) DB.pFirst = self:GetChecked() and true or false Preview() end)
-    capsBox:SetScript("OnClick", function(self) DB[EDIT[curLine][2]] = self:GetChecked() and true or false Preview() end)
+    E.Preview = Preview
     edit:SetScript("OnTextChanged", function(self, user) if user then DB[EDIT[curLine][1]] = self:GetText() Preview() end end)
     edit:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
     edit:SetScript("OnEscapePressed", function(self) self:SetText(DB[EDIT[curLine][1]] or "") self:ClearFocus() Preview() end)
@@ -3425,8 +3364,7 @@ local function BuildConfig()
         if a then DB.customAccent = a else DB.customAccent = T.lastAccent or "#FF9F43" Out("" .. DezzStreakTheme.ui.brand .. "DezzStreak|r accent needs a hex like #FF9F43.") end
         T.lastMain, T.lastAccent = DB.customMain, DB.customAccent
         T.SetCustom(DB.customMain, DB.customAccent)
-        DB.theme = "custom"
-        T.Apply("custom")
+        T.Apply("Custom")
         UpdateCounter()
         cfg.Refresh()
     end
@@ -3454,8 +3392,8 @@ local function BuildConfig()
             cb:SetScript("OnLeave", function() GameTooltip:Hide() end)
         end
     end
-    ColorRow("Main color", "customMain", -294, { "#4A4A52", "#7A2E45", "#2E6B4F", "#2A6B6B", "#2B3F7A", "#4B3A8C", "#7A3A7A" })
-    ColorRow("Accent color", "customAccent", -330, { "#FF4D5E", "#FF9F43", "#FFD166", "#4ADE80", "#38D9E8", "#6E8BFF", "#FF6FB5" })
+    ColorRow("Main color", "customMain", -294, DezzStreakKit.CHIPS_MAIN)
+    ColorRow("Accent color", "customAccent", -330, DezzStreakKit.CHIPS_ACCENT)
     Label(C, "Type a hex like #5B8DEF, or click a color. Applies right away.", 0, -368, 11, K.muted, 428)
     Label(C, "Main tints the dark backgrounds. Accent is the highlight.", 0, -386, 11, K.muted, 428)
     CheckBox(C, refreshers, "Tier colors follow the theme", "themeTiers", 0, -414, 300, function()
@@ -3557,17 +3495,30 @@ local function BuildConfig()
         if fromRight then b:SetPoint("BOTTOMRIGHT", cfg, "BOTTOMRIGHT", -x, 14) else b:SetPoint("BOTTOMLEFT", cfg, "BOTTOMLEFT", x, 14) end
         return b
     end
-    Foot("Test 5", 60, 20, false, "normal", function() SlashCmdList.DEZZSTREAK("test 5") end)
-    Foot("Test 10", 66, 88, false, "normal", function() SlashCmdList.DEZZSTREAK("test 10") end)
-    Foot("Test list", 74, 162, false, "normal", function() SlashCmdList.DEZZSTREAK("testlist") end)
+    -- previews: a pretend streak or Kill List kill, shown and heard here only (nothing is sent to chat)
+    Foot("Preview", 70, 20, false, "normal", function() SlashCmdList.DEZZSTREAK("test 5") end)
+    Foot("Preview 10", 76, 96, false, "normal", function() SlashCmdList.DEZZSTREAK("test 10") end)
+    Foot("Preview list", 82, 178, false, "normal", function() SlashCmdList.DEZZSTREAK("testlist") end)
     Foot("Reset all stats", 108, 20, true, "danger", function() SlashCmdList.DEZZSTREAK("reset") end)
     Foot("Reset session", 100, 136, true, "danger", function() SlashCmdList.DEZZSTREAK("resetsession") end)
     Foot("Defaults", 76, 244, true, "ghost", function()
-        local keep = { best = DB.best, kills = DB.kills, pos = DB.pos }
-        for k, v in pairs(DEFAULTS) do DB[k] = v end
-        DB.best, DB.kills, DB.pos = keep.best, keep.kills, keep.pos
-        UpdateCounter()
-        cfg.Refresh()
+        DezzStreakKit.Confirm({
+            title = "Put every setting back?",
+            lines = { "Every option and message goes back to how it came.",
+                "Keeps your stats and records, your streak names,",
+                "your theme and colors, and where the counter sits." },
+            yes = "Put settings back",
+            onYes = function()
+                local keep = { best = DB.best, kills = DB.kills, pos = DB.pos, listKills = DB.listKills, bounty = DB.bounty,
+                    customMain = DB.customMain, customAccent = DB.customAccent, mmAngle = DB.mmAngle }
+                for k, v in pairs(DEFAULTS) do DB[k] = v end
+                for k, v in pairs(keep) do DB[k] = v end
+                DezzStreakTheme.Apply(DB.theme)
+                MMRefresh()
+                UpdateCounter()
+                cfg.Refresh()
+            end,
+        })
     end)
 
     cfg.Refresh = function()
@@ -3856,24 +3807,26 @@ local function BuildTierWindow()
         Resort()
     end)
     Btn("Reset to defaults", 140, 20, true, "ghost", function()
-        DB[tab] = CopyList(tab == "tiers" and DEFAULT_TIERS or DEFAULT_MULTIS)
-        RebuildTiers()
-        Refresh()
+        local streaks = tab == "tiers"
+        DezzStreakKit.Confirm({
+            title = streaks and "Reset the streak names?" or "Reset the multi-kill names?",
+            lines = { streaks and "Puts back the eight classic streak names, counts and colors."
+                    or "Puts back Double, Triple, Quadra and Penta Kill.",
+                "Names you added or changed here are lost.",
+                "Keeps your stats, your messages and every other setting." },
+            yes = "Reset the names",
+            onYes = function()
+                DB[tab] = CopyList(streaks and DEFAULT_TIERS or DEFAULT_MULTIS)
+                RebuildTiers()
+                Refresh()
+            end,
+        })
     end)
 
-    local cb = CreateFrame("CheckButton", nil, tcfg, "UICheckButtonTemplate")
-    cb:SetSize(24, 24)
-    cb:SetPoint("BOTTOMLEFT", tcfg, "BOTTOMLEFT", 16, 66)
-    local cl = tcfg:CreateFontString(nil, "OVERLAY")
-    ApplyFont(cl, nil, 12, "")
-    cl:SetTextColor(K.text[1], K.text[2], K.text[3])
-    cl:SetPoint("LEFT", cb, "RIGHT", 2, 0)
-    cl:SetWidth(520)
-    cl:SetWordWrap(false)
-    cl:SetJustifyH("LEFT")
-    cl:SetText("Show banner titles in ALL CAPS (off = exactly as typed above)")
-    cb:SetScript("OnClick", function(self) DB.bannerCaps = self:GetChecked() and true or false end)
-    tcfg.Refresh = function() Refresh() cb:SetChecked(DB.bannerCaps) end
+    local cb = DezzStreakKit.Check(tcfg, 546, "Show banner titles in ALL CAPS (off = exactly as typed above)",
+        function() return DB.bannerCaps end, function(v) DB.bannerCaps = v and true or false end)
+    cb:SetPoint("BOTTOMLEFT", tcfg, "BOTTOMLEFT", 16, 68)
+    tcfg.Refresh = function() Refresh() cb:Sync() end
     DezzStreakTheme.Reg(function() if tcfg:IsShown() and DB then Refresh() end end)
     return tcfg
 end
@@ -3899,58 +3852,53 @@ end
 ---------------------------------------------------------------- minimap button
 -- left click: settings    right click: ON/OFF    shift-left click: preview a 5 kill streak    drag: move around the minimap
 ;(function() -- own function scope: the main chunk is close to Lua's 200 local limit
-    local mm = CreateFrame("Button", "DezzStreakMinimapButton", Minimap)
-    mm:SetSize(31, 31)
-    mm:SetFrameStrata("MEDIUM")
-    mm:SetFrameLevel(8)
-    mm:SetClampedToScreen(true)
-    mm:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    mm:RegisterForDrag("LeftButton")
-    local back = mm:CreateTexture(nil, "BACKGROUND")
-    back:SetSize(22, 22)
-    back:SetPoint("CENTER", mm, "CENTER", 0, 0)
-    back:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
-    back:SetVertexColor(0.08, 0.08, 0.1, 1)
-    local icon = mm:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(18, 18)
-    icon:SetPoint("CENTER", mm, "CENTER", 0, 0)
-    icon:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcon_8")
-    local ring = mm:CreateTexture(nil, "OVERLAY")
-    ring:SetSize(53, 53)
-    ring:SetPoint("TOPLEFT", mm, "TOPLEFT", 0, 0)
-    ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
-    local glow = mm:CreateTexture(nil, "HIGHLIGHT")
-    glow:SetSize(31, 31)
-    glow:SetPoint("CENTER", mm, "CENTER", 0, 0)
-    glow:SetTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
-    glow:SetBlendMode("ADD")
+    -- the kit's minimap button keeps its angle and whether it's hidden in a table; DezzStreak keeps them as
+    -- DB.mmAngle and DB.mmShow (saved before 1.0.0), so this table reads and writes those
+    local store = setmetatable({}, {
+        __index = function(_, k)
+            if not DB then return nil end
+            if k == "minimapAngle" then return DB.mmAngle end
+            if k == "minimapHide" then return DB.mmShow == false end
+        end,
+        __newindex = function(_, k, v)
+            if not DB then return end
+            if k == "minimapAngle" then DB.mmAngle = v % 360 end
+            if k == "minimapHide" then DB.mmShow = not v end
+        end,
+    })
+    local mm = DezzStreakKit.MinimapButton({
+        name = "DezzStreakMinimapButton", letter = "D", angle = 215,
+        store = function() return store end,
+        onLeft = function()
+            if IsShiftKeyDown and IsShiftKeyDown() then SlashCmdList.DEZZSTREAK("test 5")
+            else SlashCmdList.DEZZSTREAK("") end
+        end,
+        onRight = function() SetEnabled(not DB.enabled) end,
+        tip = function(tt)
+            local T = DezzStreakKit.T
+            tt:AddLine("DezzStreak", T.accent[1], T.accent[2], T.accent[3])
+            tt:AddLine(DB.enabled and "ON" or "OFF (nothing is counted)", DB.enabled and 0.4 or 1, DB.enabled and 1 or 0.4, 0.4)
+            tt:AddDoubleLine("Streak", tostring(streak), 0.8, 0.8, 0.85, 1, 1, 1)
+            tt:AddDoubleLine("Session best", tostring(sessionBest), 0.8, 0.8, 0.85, 1, 1, 1)
+            tt:AddDoubleLine("All-time best", tostring(DB.best or 0), 0.8, 0.8, 0.85, 1, 1, 1)
+            tt:AddDoubleLine("Total kills", tostring(DB.kills or 0), 0.8, 0.8, 0.85, 1, 1, 1)
+            tt:AddLine(" ")
+            tt:AddLine("Left click: settings", T.dim[1], T.dim[2], T.dim[3])
+            tt:AddLine("Right click: turn ON or OFF", T.dim[1], T.dim[2], T.dim[3])
+            tt:AddLine("Shift click: preview a streak", T.dim[1], T.dim[2], T.dim[3])
+            tt:AddLine("Drag: move this button", T.dim[1], T.dim[2], T.dim[3])
+        end,
+    })
+    if not mm then function MMRefresh() end return end
     -- the live streak, shown on the button while one is running
     local num = mm:CreateFontString(nil, "OVERLAY")
     ApplyFont(num, FONT_COND, 12, "THICKOUTLINE")
-    num:SetPoint("BOTTOMRIGHT", mm, "BOTTOMRIGHT", -1, 5)
-
-    local function Place()
-        if not Minimap then return end
-        local a = math.rad(DB and DB.mmAngle or 215)
-        local x, y = math.cos(a), math.sin(a)
-        local w, h = (Minimap:GetWidth() / 2) + 5, (Minimap:GetHeight() / 2) + 5
-        local shape = GetMinimapShape and GetMinimapShape() or "ROUND"
-        if shape == "SQUARE" then
-            local d = math.sqrt(2 * w * w) - 10
-            x, y = math.max(-w, math.min(x * d, w)), math.max(-h, math.min(y * d, h))
-        else
-            x, y = x * w, y * h
-        end
-        mm:ClearAllPoints()
-        mm:SetPoint("CENTER", Minimap, "CENTER", x, y)
-    end
+    num:SetPoint("BOTTOMRIGHT", mm, "BOTTOMRIGHT", 2, -2)
 
     function MMRefresh()
         if not DB then return end
-        Place()
-        mm:SetShown(DB.mmShow ~= false)
-        icon:SetDesaturated(not DB.enabled)
-        icon:SetAlpha(DB.enabled and 1 or 0.55)
+        mm:Sync()
+        mm.letter:SetAlpha(DB.enabled and 1 or 0.4)
         if DB.enabled and streak > 0 then
             local _, last = TierFor(streak)
             local c = last and last[3] or DezzStreakTheme.cur.a
@@ -3960,44 +3908,6 @@ end
             num:SetText("")
         end
     end
-
-    mm:SetScript("OnDragStart", function(self)
-        self:SetScript("OnUpdate", function()
-            local mx, my = Minimap:GetCenter()
-            local cx, cy = GetCursorPosition()
-            local sc = Minimap:GetEffectiveScale()
-            cx, cy = cx / sc, cy / sc
-            DB.mmAngle = math.deg((math.atan2 or math.atan)(cy - my, cx - mx)) % 360
-            Place()
-        end)
-        GameTooltip:Hide()
-    end)
-    mm:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
-    mm:SetScript("OnClick", function(_, btn)
-        if btn == "RightButton" then
-            SetEnabled(not DB.enabled)
-        elseif IsShiftKeyDown and IsShiftKeyDown() then
-            SlashCmdList.DEZZSTREAK("test 5")
-        else
-            SlashCmdList.DEZZSTREAK("")
-        end
-    end)
-    mm:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:AddLine("DezzStreak", 1, 0.25, 0.25)
-        GameTooltip:AddLine(DB.enabled and "ON" or "OFF (nothing is counted)", DB.enabled and 0.4 or 1, DB.enabled and 1 or 0.4, 0.4)
-        GameTooltip:AddDoubleLine("Streak", tostring(streak), 0.8, 0.8, 0.85, 1, 1, 1)
-        GameTooltip:AddDoubleLine("Session best", tostring(sessionBest), 0.8, 0.8, 0.85, 1, 1, 1)
-        GameTooltip:AddDoubleLine("All-time best", tostring(DB.best or 0), 0.8, 0.8, 0.85, 1, 1, 1)
-        GameTooltip:AddDoubleLine("Total kills", tostring(DB.kills or 0), 0.8, 0.8, 0.85, 1, 1, 1)
-        GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("Left click: settings", 0.6, 0.65, 0.75)
-        GameTooltip:AddLine("Right click: turn ON or OFF", 0.6, 0.65, 0.75)
-        GameTooltip:AddLine("Shift click: preview a streak", 0.6, 0.65, 0.75)
-        GameTooltip:AddLine("Drag: move this button", 0.6, 0.65, 0.75)
-        GameTooltip:Show()
-    end)
-    mm:SetScript("OnLeave", function() GameTooltip:Hide() end)
 end)()
 
 
@@ -4174,18 +4084,15 @@ SlashCmdList["DEZZSTREAK"] = function(msg)
         if #list > 10 then Out(("  ...and %d more"):format(#list - 10)) end
     elseif cmd == "reset" then
         -- asks first: this wipes the all-time best, total kills, and every kill and death record (all characters)
-        if StaticPopupDialogs and StaticPopup_Show then
-            StaticPopupDialogs["DEZZSTREAK_RESET"] = StaticPopupDialogs["DEZZSTREAK_RESET"] or {
-                text = "Reset ALL DezzStreak stats?\n\nThis erases your all-time best, total kills, every player you have killed, who has killed you, the places, and the per-character totals. It cannot be undone.\n\nYour settings and the Kill List addon are not touched.",
-                button1 = "Reset everything",
-                button2 = "Cancel",
-                OnAccept = function() SlashCmdList.DEZZSTREAK("resetnow") end,
-                timeout = 0, whileDead = true, hideOnEscape = true, exclusive = true, preferredIndex = 3,
-            }
-            StaticPopup_Show("DEZZSTREAK_RESET")
-        else
-            Out("" .. DezzStreakTheme.ui.brand .. "DezzStreak|r this erases all stats. Type |cffffffff/dezz resetnow|r to confirm.")
-        end
+        DezzStreakKit.Confirm({
+            title = "Reset all stats?",
+            lines = { "Erases your all-time best, total kills, everyone you killed,",
+                "who killed you, the places, and every character's totals.",
+                "This can't be undone.",
+                "Keeps your settings, and the Kill List add-on is not touched." },
+            yes = "Reset everything",
+            onYes = function() SlashCmdList.DEZZSTREAK("resetnow") end,
+        })
     elseif cmd == "resetnow" then
         streak, multi, lastKill, yelledRecord, sessionBest = 0, 0, 0, false, 0
         DB.best, DB.kills, DB.listKills, DB.bounty = 0, 0, 0, 0
@@ -4197,9 +4104,18 @@ SlashCmdList["DEZZSTREAK"] = function(msg)
         if CfgStats then CfgStats() end
         Out("DezzStreak: all stats reset.")
     elseif cmd == "resetsession" then
-        streak, multi, lastKill, yelledRecord, sessionBest = 0, 0, 0, false, 0
-        UpdateCounter()
-        Out("DezzStreak: session reset. Your all-time best and total kills are kept.")
+        DezzStreakKit.Confirm({
+            title = "Reset this session?",
+            lines = { "Your current streak and session best go back to 0.",
+                "Keeps your all-time best, total kills and every record." },
+            yes = "Reset session",
+            onYes = function()
+                streak, multi, lastKill, yelledRecord, sessionBest = 0, 0, 0, false, 0
+                UpdateCounter()
+                if CfgStats then CfgStats() end
+                Out("DezzStreak: session reset. Your all-time best and total kills are kept.")
+            end,
+        })
     elseif cmd == "testtier" then
         PreviewTier(math.max(1, tonumber(arg) or 1))
     elseif cmd == "tiers" then

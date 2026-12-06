@@ -1,7 +1,7 @@
-# DezzStreak 1.3.2 handoff
+# DezzStreak 1.0.0 handoff
 
-WoW Forever (Midnight 12.x client, Interface 16001) PvP kill streak announcer for AJ's buddy. Single file: `DezzStreak/DezzStreak.lua`.
-Install: copy the `DezzStreak` folder to `...\_forever_\Interface\AddOns\`. Tests: `pip install lupa`, then `pytest -q` here (Lua 5.1 with a small WoW mock; 22 tests).
+WoW Forever (Midnight 12.x client, Interface 16001) PvP kill streak announcer for AJ's buddy. Two files: `DezzStreak/Kit.lua` (the guild add-ons' shared kit, a byte-for-byte copy of `guild-addons/kit/Kit.lua`; never edit the copy) and `DezzStreak/DezzStreak.lua`.
+Install: copy the `DezzStreak` folder to `...\_forever_\Interface\AddOns\`. Tests: `pip install lupa`, then `pytest -q` here (Lua 5.1 with a small WoW mock; 35 tests).
 
 ## Hard rules of this client
 - COMBAT_LOG_EVENT_UNFILTERED is forbidden. Kills come only from PARTY_KILL (attacker is the player or pet, target a player GUID). Honor messages fire for assists too, so they never count a kill.
@@ -12,7 +12,12 @@ Install: copy the `DezzStreak` folder to `...\_forever_\Interface\AddOns\`. Test
 - Lua 5.1 limits: 200 locals and 60 upvalues per function. Shared pieces are globals (`DezzStreakTheme`, `DezzStreakRNG`, `DezzStreak_PName`, `DezzStreak_Hated`).
 - No raid markers, by the owner's call (below). `SetRaidTarget` is protected since 12.0; `/run` and `/script` lines carry ForceTaint_Strong, and the game shows its "blocked from an action only available to the Blizzard UI" popup. `tests/test_no_marker.py` fails if `/tm`, `/targetmarker`, `SetRaidTarget`, `/run` or `/script` comes back, and if any settings control points at a value the add-on does not fill in.
 - Text never ends in "...": `Fit` measures with `GetUnboundedStringWidth`. `GetStringWidth` on a box with a set width measures the text already cut, so the old `Fit` never shrank anything. `Fit` also takes a list of parts and drops the least important ones when even 8 point is too wide. `tests/test_layout.py` measures text the way the game does (character widths checked against the owner's screenshot).
-- Claude Design's theme system (presets, `DezzStreakTheme.ui.*`, themeTiers) is intentional. Do not revert it.
+- Themes come from the kit since 1.0.0 (6 Dec 2026): the owner's ten picks plus Custom, each with its exact colours. `DezzStreakTheme` keeps the shape the painters read (`cur.a`, `bg`, `rail`, `card`, `raised`, `ink`, `ui.*`, the tier palette and themeTiers) and follows the kit through `Kit.OnTheme`. `DB.theme` is the theme's name (`"Custom"` for your own colours in `DB.customMain` / `DB.customAccent`); old ids (`crimson`, `frost`, `custom`, ...) load as the nearest pick (`Kit.RENAMED`).
+- Buttons, tabs, checkboxes, the minimap button, the close glyph and the confirm box are the kit's. `FlatButton`, `TabButton` and `CheckBox` only keep DezzStreak's way of placing them. The minimap button still saves to `DB.mmAngle` and `DB.mmShow`.
+- Every reset asks first through `Kit.Confirm` and says what it keeps: Reset all stats, Reset session (button and `/dezz resetsession`), Defaults (keeps stats, records, streak names, theme and colours, positions), and the streak editor's Reset to defaults.
+
+## 1.0.0 (6 Dec 2026)
+The first official release: the shared kit and house conventions above. The footer's Test buttons are now Preview, Preview 10 and Preview list (same previews). Versions before this were 1.x.y on DezzStreak's own count; from here they follow `guild-addons/CLAUDE.md` "Versions".
 
 ## Features added in the last stretch
 - `%p` first or full name (victims always full); settings close in combat; reset-all warning popup.

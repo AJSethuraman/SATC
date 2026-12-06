@@ -8,15 +8,15 @@ font, checked against that screenshot: the 170 wide box cut the line right after
 """
 from lupa.lua51 import LuaRuntime
 
-from test_findings import PRELUDE, SEC, SRC
+from test_findings import KIT, PRELUDE, SEC, SRC
 
 MEASURE = r'''
     if k=="SetFont" then return function(self,font,size,flags) self._size=size end end
     if k=="SetWidth" then return function(self,w) self._w=w end end
     if k=="SetWordWrap" then return function(self,v) self._wrap=v end end
-    if k=="GetUnboundedStringWidth" then return function(self) return TEXTW(self._text or "", self._size or 12) end end
+    if k=="GetUnboundedStringWidth" then return function(self) return TEXTW(self._text or "", rawget(self, "_size") or 12) end end
     if k=="GetStringWidth" then return function(self)
-      local w = TEXTW(self._text or "", self._size or 12)
+      local w = TEXTW(self._text or "", rawget(self, "_size") or 12)
       if self._w and self._wrap == false and w > self._w then return self._w end -- the game cuts it and measures the cut
       return w
     end end
@@ -51,6 +51,7 @@ ENEMY = (SEC + "UnitExists=function(u) return u=='target' end UnitIsPlayer=funct
 def world(setup="", db="{}"):
     l = LuaRuntime(unpack_returned_tuples=True)
     l.globals().SRC_TEXT = open(SRC).read()
+    l.globals().KIT_TEXT = open(KIT).read()
     l.execute(WIDTHS)
     l.execute(PRELUDE.replace(OLD_GSW, MEASURE))
     if setup:
