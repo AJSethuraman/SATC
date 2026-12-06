@@ -91,3 +91,4 @@ mw_feedback_test.lua
 unit_book.lua
 mw_errors_test.lua
 unit_bookcheck.lua
+mw_ahmove_test.lua

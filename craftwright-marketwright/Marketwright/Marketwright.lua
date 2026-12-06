@@ -2000,6 +2000,49 @@ end
 On("ZONE_CHANGED_NEW_AREA", function() if S.neutral and not MW.AtNeutral() then Unpin() end end)
 On("PLAYER_ENTERING_WORLD", function() if S.neutral and not MW.AtNeutral() then Unpin() end end)
 
+-- The auction house window moves: drag it by its edge or title, and it opens where you left it (DB.ahPos). The owner,
+-- 6 Dec 2026: "why cant i move the AH window i want to be able to do that". The game puts it back in its own place
+-- each time it opens, and when another window makes it lay them out again, so it's put back where you left it then.
+-- Everything beside it (the flip list, Craftwright's panels, the scan bar) is anchored to it and goes with it.
+function MW.AHMove()
+  local f = rawget(_G, "AuctionHouseFrame")
+  if not f then return end
+  if not f.mwMove then
+    f.mwMove = true
+    f:SetMovable(true)
+    if f.SetClampedToScreen then f:SetClampedToScreen(true) end
+    f:EnableMouse(true)
+    f:RegisterForDrag("LeftButton")
+    f:HookScript("OnDragStart", function(self)
+      if not MW.On() or (InCombatLockdown and InCombatLockdown()) then return end
+      self.mwMoving = true
+      self:StartMoving()
+    end)
+    f:HookScript("OnDragStop", function(self)
+      if not self.mwMoving then return end
+      self.mwMoving = nil
+      self:StopMovingOrSizing()
+      if self.SetUserPlaced then self:SetUserPlaced(false) end   -- ours to keep, not the game's layout file's
+      local p, _, rp, x, y = self:GetPoint(1)
+      if DB and p then DB.ahPos = { p, rp or p, x or 0, y or 0 } end
+    end)
+    f:HookScript("OnShow", function() MW.AHPlace() C_Timer.After(0, MW.AHPlace) end)
+    if hooksecurefunc and rawget(_G, "UpdateUIPanelPositions") then
+      hooksecurefunc("UpdateUIPanelPositions", function() if f:IsShown() then MW.AHPlace() end end)
+    end
+  end
+  MW.AHPlace()
+end
+
+function MW.AHPlace()
+  local f = rawget(_G, "AuctionHouseFrame")
+  local p = DB and DB.ahPos
+  if not (f and type(p) == "table" and p[1] and MW.On()) or f.mwMoving then return end
+  if InCombatLockdown and InCombatLockdown() then return end
+  f:ClearAllPoints()
+  f:SetPoint(p[1], UIParent, p[2], p[3], p[4])
+end
+
 On("AUCTION_HOUSE_SHOW", function()
   S.ahOpen, S.ahOpenAt = true, GetTime()
   local neutral, seen = MW.AtNeutral()
@@ -2018,6 +2061,9 @@ On("AUCTION_HOUSE_SHOW", function()
     Unpin()
   end
   if not MW.On() then return end
+  -- the game's window is made the first time the house opens, maybe after this: now, and again a moment later
+  MW.AHMove()
+  C_Timer.After(0, MW.AHMove)
   if MW.ScanBar then MW.ScanBar() end
   if DB and DB.autoScan then
     -- a moment first: another addon's scan (Hammerprice's) counts as ours too
