@@ -107,16 +107,66 @@ function Record.Acked()
 end
 
 ---------------------------------------------------------------------------------------------------------------------
--- Sweeps: what changed since the sweep before. The first after loading has every item (there's nothing to compare).
+-- Sweeps: what changed since the sweep before. The first after loading has every item it reached (there's nothing to
+-- compare). A sweep that stopped part way (you searched, a page never came, you closed the house) still counts for
+-- the items it reached: they're recorded, and nothing it didn't reach is called gone.
 
-local cur, base   -- this sweep's items so far { [id] = { b, q } } (and .at), the last whole sweep's
+local cur, base   -- this sweep's items so far { [id] = { b, q } } (and .at); every item's last figures from sweeps
+
+-- A sweep with under this share of the items the last whole one had stopped part way: on 6 Dec one ended after 1 page
+-- of 62 (a page that doesn't come in 10 s ends it).
+Record.SWEEP_SHORT = 0.9
+
+local function Count(t) local n = 0 for _ in pairs(t or {}) do n = n + 1 end return n end
+local wholeN   -- how many items the last whole sweep had
+
+-- c: a sweep's items; whole: it went to the end of the list
+local function Write(c, whole)
+  if not (c and Record.Collector()) then return end
+  local n = Count(c.items)
+  if n == 0 then return end
+  if whole and wholeN and n < wholeN * Record.SWEEP_SHORT then whole = false end
+  local first = base == nil
+  local kind = (first and whole) and "full" or (whole and "changes" or "part")
+  local lines = {}
+  for id, e in pairs(c.items) do
+    local was = base and base[id]
+    if first or not was or was[1] ~= e[1] or was[2] ~= e[2] then lines[#lines + 1] = id .. "," .. e[1] .. "," .. e[2] end
+  end
+  base = base or {}
+  if whole then
+    -- only a sweep to the end of the list can say what's gone
+    if not first then
+      for id in pairs(base) do if not c.items[id] then lines[#lines + 1] = id .. ",0,0" base[id] = nil end end
+    end
+    wholeN = n
+  else
+    I.Log("record: a sweep stopped part way (%d items%s): kept what it reached", n, wholeN and (" of about " .. wholeN) or "")
+  end
+  for id, e in pairs(c.items) do base[id] = e end
+  table.sort(lines)
+  local A, pages = MW.AH, nil
+  if A and A.LastSweep then pages = select(4, A.LastSweep()) end   -- not through "and": that keeps only the first
+  if not whole then pages = c.pages or pages end
+  Record.Add("w", table.concat({ MW.MarketKey(), I.Now(), kind, pages or 0 }, "	"), lines)
+end
+
+-- a sweep that never reached its end: what it has so far
+function Record.SweepCut()
+  local c = cur
+  cur = nil
+  Write(c, false)
+end
 
 function Record.Looked(ids, kind)
   if kind ~= "browse" or not Record.Collector() then return end
   local A = MW.AH
-  local at = A and A.Sweeping and A.Sweeping()
-  if not at then return end   -- your own browsing: not a whole list, nothing to compare
-  if not cur or cur.at ~= at then cur = { at = at, items = {} } end
+  local at, pages
+  if A and A.Sweeping then at, pages = A.Sweeping() end
+  if not at then return end   -- your own browsing: not the whole list
+  if cur and cur.at ~= at then Record.SweepCut() end   -- the one before never finished
+  if not cur then cur = { at = at, items = {} } end
+  cur.pages = pages or cur.pages
   -- a page at a time; an item met again (another page, or the whole list so far) takes the newer figures
   for id, e in pairs(ids or {}) do cur.items[id] = { e.b, e.q } end
 end
@@ -124,20 +174,7 @@ end
 function Record.Swept(_, _)
   local c = cur
   cur = nil
-  if not (c and Record.Collector()) then return end
-  local lines, full = {}, base == nil
-  for id, e in pairs(c.items) do
-    local was = base and base[id]
-    if full or not was or was[1] ~= e[1] or was[2] ~= e[2] then lines[#lines + 1] = id .. "," .. e[1] .. "," .. e[2] end
-  end
-  if not full then
-    for id in pairs(base) do if not c.items[id] then lines[#lines + 1] = id .. ",0,0" end end
-  end
-  base = c.items
-  table.sort(lines)
-  local A, pages = MW.AH, nil
-  if A and A.LastSweep then pages = select(4, A.LastSweep()) end   -- not through "and": that keeps only the first
-  Record.Add("w", table.concat({ MW.MarketKey(), I.Now(), full and "full" or "changes", pages or 0 }, "\t"), lines)
+  Write(c, true)
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -292,7 +329,8 @@ end
 function Record.Start()
   MW.Brain = Record.Brain()
   Record.Acked()
-  if MW.OnLook then MW.OnLook(function(ids, kind) pcall(Record.Looked, ids, kind) end) end
+  -- every item in the house's list, not only those Marketwright prices (MW.OnLook's): see MW.NoteBrowse
+  if MW.OnBrowseAll then MW.OnBrowseAll(function(ids) pcall(Record.Looked, ids, "browse") end) end
   local A = MW.AH
   if A and A.OnSwept then A.OnSwept(function(took, seen) pcall(Record.Swept, took, seen) end) end
   if A and A.OnResults then A.OnResults(function(kind, id, ls, full) pcall(Record.Searched, kind, id, ls, full) end) end
@@ -318,9 +356,10 @@ ev:SetScript("OnEvent", function(_, e)
     local ok, err = pcall(Record.Start)
     if not ok then I.Log("record: %s", tostring(err)) end
   else
+    pcall(Record.SweepCut)        -- a sweep the house closed on: what it reached
     pcall(Record.FlushSearches)   -- the saved file is written after logout (and a /reload)
   end
 end)
 
 -- for tests
-function Record.Reset() cur, base, lastRows, qlines, qfirst, qlast, recorded, collector, collectorAt, sending = nil, nil, {}, {}, nil, nil, {}, nil, nil, nil end
+function Record.Reset() wholeN = nil cur, base, lastRows, qlines, qfirst, qlast, recorded, collector, collectorAt, sending = nil, nil, {}, {}, nil, nil, {}, nil, nil, nil end

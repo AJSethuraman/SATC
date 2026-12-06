@@ -103,13 +103,56 @@ local nw = #batches("w")
 MW.NoteBrowse({ { itemKey = key(2589), minPrice = 10, totalQuantity = 1 } })
 R.Swept(1, 1)
 check(#batches("w") == nw, "your own browsing: not a sweep, nothing recorded")
--- a sweep cut short (you browsed) leaves nothing half-done for the next
+-- a sweep cut short (you searched): what it reached is kept as a part sweep, and nothing it didn't reach is gone.
+-- The owner, 6 Dec: "sweeps obviously cover x amount then may be restarted/cut off, it should obviously know that we
+-- only have data for x items that the sweep picked up"
 sweeping = 300
 MW.NoteBrowse({ { itemKey = key(2589), minPrice = 1, totalQuantity = 1 } })
 sweeping = nil
 sweep(400, { { 2589, 50, 380 }, { 2592, 80, 200 }, { 14047, 60, 30 } })
+w = batches("w")
+head, ls = lines(w[#w - 1])
+check(head:find("	part	") and #ls == 1 and ls[1] == "2589,1,1", "a cut sweep: kept as a part sweep (got " .. tostring(head) .. " / " .. table.concat(ls, " ") .. ")")
+head, ls = lines(w[#w])
+check(head:find("	changes	") and #ls == 1 and ls[1] == "2589,50,380", "the whole sweep after it: compared with what's known (got " .. table.concat(ls, " ") .. ")")
+-- an item the game hasn't described yet (GetItemKeyInfo nil) is still in the house: recorded, never "gone". On 6 Dec
+-- the sweeps had about 800 of 7,073 items and marked 300 to 580 a sweep gone that the full scan had listed.
+local info = A.GetItemKeyInfo
+A.GetItemKeyInfo = function(k) if k.itemID == 2592 then return nil end return info(k) end
+sweep(500, { { 2589, 50, 380 }, { 2592, 80, 200 }, { 14047, 60, 30 } })
 head, ls = lines(batches("w")[#batches("w")])
-check(#ls == 0 and head:find("\tchanges\t"), "a whole sweep after a cut-short one: compared with the last whole one (got " .. table.concat(ls, " ") .. ")")
+check(#ls == 0, "an item the game hasn't described: not gone (got " .. table.concat(ls, " ") .. ")")
+sweep(600, { { 2589, 50, 380 }, { 2592, 80, 150 }, { 14047, 60, 30 } })
+head, ls = lines(batches("w")[#batches("w")])
+check(#ls == 1 and ls[1] == "2592,80,150", "an item the game hasn't described: its change is recorded (got " .. table.concat(ls, " ") .. ")")
+A.GetItemKeyInfo = info
+-- a sweep that ended part way (1 page of 62 on 6 Dec): what it reached is kept, what it didn't reach isn't gone
+sweep(700, { { 2589, 50, 370 } })
+head, ls = lines(batches("w")[#batches("w")])
+check(head:find("	part	") and #ls == 1 and ls[1] == "2589,50,370", "a sweep with a third of the items: a part sweep (got " .. tostring(head) .. " / " .. table.concat(ls, " ") .. ")")
+sweep(800, { { 2589, 50, 370 }, { 2592, 80, 150 }, { 14047, 60, 30 } })
+head, ls = lines(batches("w")[#batches("w")])
+check(head:find("	changes	") and #ls == 0, "the next whole sweep: nothing changed since (got " .. table.concat(ls, " ") .. ")")
+-- the house closed mid-sweep: what it reached is kept
+sweeping = 900
+MW.NoteBrowse({ { itemKey = key(14047), minPrice = 60, totalQuantity = 25 } })
+FireEvent("AUCTION_HOUSE_CLOSED")
+sweeping = nil
+head, ls = lines(batches("w")[#batches("w")])
+check(head:find("	part	") and #ls == 1 and ls[1] == "14047,60,25", "closed mid-sweep: kept (got " .. tostring(head) .. " / " .. table.concat(ls, " ") .. ")")
+FireEvent("AUCTION_HOUSE_SHOW")
+-- cut off on its last page, with 9 of 10 items reached: the tenth isn't gone
+local ten = {}
+for i = 1, 10 do ten[i] = { 20000 + i, 10, 5 } end
+sweep(1000, ten)
+sweeping = 1100
+local nine = {}
+for i = 1, 9 do nine[i] = { itemKey = key(20000 + i), minPrice = 10, totalQuantity = 4 } end
+MW.NoteBrowse(nine)
+sweeping = nil
+R.SweepCut()
+head, ls = lines(batches("w")[#batches("w")])
+check(head:find("	part	") and #ls == 9 and not has(ls, "20010,0,0"), "cut off near the end: nothing called gone (got " .. table.concat(ls, " ") .. ")")
 
 -- searches: every listing with who sells it and its time left; only when they changed; as one batch
 COMMODITY[2589] = { { 48, 20, { "Abe", "Bo" }, 7200 }, { 50, 100, { "player" }, 172800 } }

@@ -27,7 +27,7 @@ local BUDGET = 8                 -- milliseconds of work a frame
 local MARKET_SHARE = 0.15        -- typical price: the median of the cheapest 15% of what's listed
 
 local DB
-local S = { ahOpen = false, reading = false, listeners = {}, lookers = {} }
+local S = { ahOpen = false, reading = false, listeners = {}, lookers = {}, allLookers = {} }
 
 -- The typical price of a list of { each, quantity }: the median, by quantity, of the cheapest 15% of what's listed.
 -- Not the median of everything (listings parked at many times the price pull that up), not the lowest (one cheap
@@ -316,6 +316,22 @@ function MW.NoteBrowse(results)
   local m = Market()
   if not (m and results) then return end
   local seen, n = {}, 0
+  -- every item in the list, as the game gives it, for the Forge's record (MW.OnBrowseAll): the prices below keep only
+  -- what the game has told us about, and on 6 Dec that was about 800 of 7,073 items, a different 800 each sweep
+  local all = {}
+  for _, r in ipairs(results) do
+    local id = r.itemKey and r.itemKey.itemID
+    if id and (r.totalQuantity or 0) > 0 and (r.minPrice or 0) > 0 then
+      local e = all[id]
+      if e then
+        e.q = e.q + r.totalQuantity
+        if r.minPrice < e.b then e.b = r.minPrice end
+      else
+        all[id] = { b = r.minPrice, q = r.totalQuantity }
+      end
+    end
+  end
+  if next(all) then for _, fn in ipairs(S.allLookers) do pcall(fn, all) end end
   for _, r in ipairs(results) do
     local key = r.itemKey
     local id = key and key.itemID
@@ -352,6 +368,9 @@ end
 -- fn(ids, kind) when prices come in from a look at the auction house: the house's own list ("browse") or a search of
 -- one item ("search"); ids = { [itemID] = { b, q, t } }
 function MW.OnLook(fn) S.lookers[#S.lookers + 1] = fn end
+-- fn(ids) with every item in each answer to the house's own list, whatever the game has told us about it:
+-- ids = { [itemID] = { b = lowest, q = listed } }
+function MW.OnBrowseAll(fn) S.allLookers[#S.allLookers + 1] = fn end
 
 -- A search of one item (MW.AH): its listings { price each, qty }, cheapest first or not. Kept a week.
 function MW.NoteSearch(id, listings)

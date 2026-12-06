@@ -3,7 +3,7 @@
 Two WoW Forever addons (Interface 16001, Lua 5.1). These are the exact files installed on 2026-12-05 at 5:14 PM ET.
 
 - **Craftwright 0.8.25**: crafting, leveling and money planner. Only the owner (AJ) uses it. Needs Hammerprice, Hammerprice_Crafting and Marketwright. Loads `Bindings.xml, Core.lua, Time.lua, Movement.lua, Profit.lua, UI.lua, GearSets.lua`. Saved variables: `CraftwrightDB`.
-- **Marketwright 0.7.20**: auction house scans, prices, sales counting, guild sharing. A few guildmates also run it, some on older builds. Loads `Marketwright.lua, Restore.lua, Kit.lua, AH.lua, Inventory.lua, Sync.lua, Record.lua, Recipes.lua, Crafters.lua, History.lua, Repair.lua, Charts.lua, Settings.lua`. Saved variables: `MarketwrightDB`.
+- **Marketwright 0.7.21**: auction house scans, prices, sales counting, guild sharing. A few guildmates also run it, some on older builds. Loads `Marketwright.lua, Restore.lua, Kit.lua, AH.lua, Inventory.lua, Sync.lua, Record.lua, Recipes.lua, Crafters.lua, History.lua, Repair.lua, Charts.lua, Settings.lua`. Saved variables: `MarketwrightDB`.
 
 Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\`. The owner reloads with `/reload`. Adding a new file to a TOC has also worked with `/reload` on this client.
 
@@ -46,6 +46,11 @@ Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\Ad
     the Forge's count when it has one ("Forge: about 412 a day, 9 days", re-posted, taken down).
     Marketwright 0.7.20: the sales a day only after 2 hours of watching (`MW.FORGE_HRS`, the brain's `hrs`); the
     Forge's first answer, from 6 minutes, said one item sold 12,755 a day. Re-posted and taken down still show.
+    Marketwright 0.7.21: sweeps are recorded with every item in the house's list (`MW.OnBrowseAll`), not only the
+    ones Marketwright prices: on 6 Dec each sweep had about 800 of 7,073 items, a different 800 each time, and
+    marked 300 to 580 gone that the full scan had listed. A sweep that stops part way (you searched, a page never
+    came, the house closed, under 90% of the last whole one's items) is kept as a `part` sweep: what it reached is
+    recorded and nothing it didn't reach is called gone (`Record.SweepCut`, `Record.SWEEP_SHORT`).
   - `Restore.lua`: a one-time data fix on the owner's copy. It has run. Leave it, and leave it second in the TOC, unless the owner says otherwise.
   - `Repair.lua`: one-time repairs on every copy (`MW.REPAIRS`, run once each, `MarketwrightDB.repaired`). The first takes the Dec 5 Booty Bay scan (7:47 PM) out of the Horde's market: scan, sales, prices, searches, deposits. Checked against the owner's saved data from before it: every price history entry and the day's sales match. Safe to delete once every copy has run it.
 
