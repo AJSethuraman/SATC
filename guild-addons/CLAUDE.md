@@ -61,6 +61,7 @@ span several gets one commit per add-on, unless it is the shared kit (see below)
 
 ## Releasing
 
+- Before a full release, the owner runs the 5-minute check in game: `RELEASE-CHECK.md`.
 - Releasing is `git push origin addons-release`. The bot checks every 10 minutes; guildies who opted in get one
   message a day at most, listing every change since their download.
 - **Push when the owner says it works in game**: "good", "works", "ship it", "send it to the guild". If they have
