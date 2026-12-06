@@ -5471,6 +5471,13 @@ BINDING_NAME_CRAFTWRIGHT_QUICKBUY = "Quick buy (the next vendor flip)"
 -- scan) saw it listed at, in the last day, or nil. A recipe isn't bought from a day-old average: it's listed or not.
 local RECIPE_FRESH = 24 * 3600
 function CW.RecipeOnAH(id)
+  -- searched: the cheapest listing that isn't yours, since you buy one. A material's price is the average of the
+  -- cheapest 20 (CW.LiveUnit), which for a recipe at 50g, 75g and 75g said 66.7g
+  local b = S.books[id]
+  if b and CW.Now() - b.t < BOOK_FRESH then
+    for _, l in ipairs(b.list) do if not l.own then return l.price end end
+    return nil
+  end
   local p, kind = CW.LiveUnit(id)
   if p and (kind == "live" or kind == "recent") then return p end
   if kind ~= "old" then return nil end   -- gone, or never seen
