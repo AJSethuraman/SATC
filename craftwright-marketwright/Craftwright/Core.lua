@@ -2556,6 +2556,38 @@ function CW.FlipRun(on)
   CW.Changed()
 end
 
+-- The quick buy button at the bottom of the At the auction house list: the next flip and whether a click does it
+-- now. The ready one that makes most first (checked in the last minute), else the next on the list (a click checks it).
+-- { row, n, pay, gain, can, why }: can is false while the house is still on the last one (why says so); nil when
+-- there's nothing left to flip.
+function CW.FlipNext()
+  if not S.ctx.ah then return nil end
+  local row = CW.FlipBestReady()
+  if not row then
+    for _, r in ipairs(S.flips and S.flips.rows or {}) do if not (r.done or r.gone) then row = r break end end
+  end
+  if not row then return nil end
+  local out = { row = row }
+  local fb = S.flipBuy
+  local more = fb and fb.row == row and row.live and row.live.kind ~= "commodity"
+  local n, pay, worth = CW.FlipOffer(row)
+  out.n, out.pay, out.gain = n, pay, n and n > 0 and (worth - pay) or nil
+  if S.quote or S.offer or S.listing or S.checking or (fb and not more) then out.why = "the last one"
+  elseif not AHReady() then out.why = "the auction house"
+  elseif n == 0 then out.why = "gold"
+  end
+  out.can = out.why == nil
+  return out
+end
+
+function CW.FlipQuick()
+  local a = CW.FlipNext()
+  if not (a and a.can) then return false end
+  CW.Log("quick buy: %s %d", a.n and "buy" or "check", a.row.id)
+  CW.FlipDo(a.row)
+  return true
+end
+
 -- The big button while buying them one after another: the next one, and where you are in the list.
 function CW.FlipRunAction()
   if not (S.flipRun and S.ctx.ah) then return nil end

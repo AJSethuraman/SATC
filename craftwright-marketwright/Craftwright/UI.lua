@@ -3167,6 +3167,7 @@ local SW = 320
 local SIW = SW - 2 * P
 local S_TOP, S_BOTTOM = -80, 28
 local S_FIT = 15
+local Q_H = 30   -- the quick buy button over the foot, when there are flips
 -- columns from the row's left: x, width
 local SCOL = { name = { 20, 154 }, n = { 176, 36 }, cost = { 214, 62 } }
 
@@ -3338,6 +3339,61 @@ local function BuildShop()
   sf.foot = Text(foot, "GameFontHighlightSmall", SIW, "LEFT", T.faint)
   sf.foot:SetPoint("LEFT", P, 0)
   UI.Fit(sf.foot, "Click a row to do just that one.")
+
+  -- quick buy: the next flip, lit the moment the auction house can take it
+  local q = SmallButton(sf, SIW, Q_H - 6, "")
+  q:SetPoint("BOTTOMLEFT", P, S_BOTTOM)
+  q:Hide()
+  q:SetScript("OnClick", function()
+    GameTooltip:Hide()
+    if CW.FlipQuick() then UI.QuickSync(true) CW.Changed() end
+  end)
+  q:SetScript("OnEnter", function(self)
+    local a = self.next
+    if not a then return end
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("Quick buy", 1, 1, 1)
+    Line(a.n and a.n > 0 and ("Buys " .. a.n .. " " .. CW.ItemName(a.row.id) .. " for " .. CW.Money(a.pay) .. ".")
+      or ("Checks " .. CW.ItemName(a.row.id) .. " is still listed. Stackables then buy by themselves."), T.text)
+    Line("The most profit ready first, then down the list. Lit when the auction house can take the next one.", T.dim)
+    if not a.can then
+      Line(a.why == "gold" and "Not enough gold for one." or ("Waiting on " .. a.why .. "."), T.warn)
+    end
+    GameTooltip:Show()
+  end)
+  q:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  sf.quick = q
+  -- checked every frame it's shown: the house is ready again a moment after a buy, and there's no event to say so
+  local acc = 0
+  sf:SetScript("OnUpdate", function(_, dt)
+    acc = acc + dt
+    if acc >= 0.05 then acc = 0 UI.QuickSync() end
+  end)
+end
+
+-- The quick buy button as things are now: what it does next, lit when a click does it.
+function UI.QuickLabel(a)
+  if not a then return "" end
+  local name = CW.ItemName(a.row.id)
+  if a.n == 0 then return "Not enough gold for " .. name, "Not enough gold" end
+  if not a.n then return "Check " .. name, "Check the next one" end
+  return "Buy " .. a.n .. " " .. name .. "  +" .. CW.Money(a.gain or 0), "Buy " .. a.n .. "  +" .. CW.Money(a.gain or 0)
+end
+
+function UI.QuickSync(force)
+  local q = sf and sf.quick
+  if not (q and q:IsShown()) then return end
+  local a = CW.FlipNext()
+  local long, short = UI.QuickLabel(a)
+  local key = long .. "|" .. tostring(a and a.can)
+  if key == q.key and not force then q.next = a return end
+  q.key, q.next = key, a
+  -- the name goes before the button text is cut
+  local text = long
+  if short and Kit.Width(q.text, long) > q.text.boxW then text = short end
+  q:SetLabel(text)
+  q:SetOn(a and a.can or false)
+  q:SetAlpha(a and a.can and 1 or 0.45)   -- dim while waiting, but its tooltip still says on what
 end
 
 -- The list as lines: a heading before each step's rows.
@@ -3463,7 +3519,10 @@ function UI.RenderShop()
   end
   local n = math.min(#lines, S_FIT)
   shopOffset = math.max(0, math.min(shopOffset, #lines - n))
-  sf:SetHeight(-S_TOP + n * ROW_H + S_BOTTOM + (n == 0 and 0 or 4))
+  local quick = flips > 0
+  sf.quick:SetShown(quick)
+  if quick then UI.QuickSync(true) end
+  sf:SetHeight(-S_TOP + n * ROW_H + S_BOTTOM + (n == 0 and 0 or 4) + (quick and Q_H or 0))
   for i = 1, n do
     local line = lines[i + shopOffset]
     local r = shopRows[i] or MakeShopRow(i)
