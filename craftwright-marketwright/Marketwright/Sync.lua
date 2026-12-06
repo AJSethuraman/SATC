@@ -272,6 +272,8 @@ local function GotSnapshot(sender, text)
   local f, items = Header(text)
   local market, scanAt, auctions, itemCount, by = f[1], tonumber(f[2]), tonumber(f[3]), tonumber(f[4]), f[5]
   if market ~= MW.MarketKey() or not scanAt then return end
+  -- an older copy's scan of a neutral auction house, sent as your faction's: not this market's
+  if not MW.Neutral() and MW.NeutralVisit(scanAt) then I.Log("sync: %s's scan was at a neutral auction house; left out", Short(by or sender)) return end
   heard.snapshot = math.max(heard.snapshot, scanAt)
   -- ours waiting to go out is no newer than this: guildmates have this one now
   local n = Drop(function(g) return g.kind ~= "S" or (g.scanAt or 0) > scanAt end)
@@ -304,6 +306,7 @@ local function GotPair(sender, text)
   local m = I.Market()
   if I.HasPair(m, id) then heard.pairs[id] = true return end
   if I.Now() - b > I.KEEP_DAYS * I.DAY or b - a > I.MAX_GAP then return end
+  if not MW.Neutral() and (MW.NeutralVisit(a) or MW.NeutralVisit(b)) then heard.pairs[id] = true return end
   if (v or 1) < I.SALES_V then
     -- counted an older way: skipped. A copy counted the current way (from whoever scanned, if they've updated) is
     -- still welcome, so this one doesn't stop anyone sending theirs.
@@ -336,6 +339,7 @@ local function GotDiff(sender, text)
   local m = I.Market()
   if I.HasPair(m, id) then heard.pairs[id] = true return end
   if I.Now() - b > I.KEEP_DAYS * I.DAY or b - a > I.MAX_GAP then return end
+  if not MW.Neutral() and (MW.NeutralVisit(a) or MW.NeutralVisit(b)) then heard.pairs[id] = true return end
   local prev, cur = MW.DiffRows(body)
   local owners = (body or ""):find(":%d+:%d+:[^;|\n]", 1) ~= nil
   local sold = I.Sold(prev, cur, b - a, veryLong, owners)

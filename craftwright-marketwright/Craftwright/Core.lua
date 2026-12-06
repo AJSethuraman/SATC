@@ -528,10 +528,22 @@ end
 -- database only changes when a search sees listings.
 local function GoneList()
   if not DB then return {} end
-  local key = (GetRealmName and GetRealmName() or "") .. "-" .. (UnitFactionGroup and UnitFactionGroup("player") or "")
+  local mw = rawget(_G, "Marketwright")
+  local key = (mw and mw.MarketKey) and mw.MarketKey()
+    or ((GetRealmName and GetRealmName() or "") .. "-" .. (UnitFactionGroup and UnitFactionGroup("player") or ""))
   DB.gone = DB.gone or {}
   DB.gone[key] = DB.gone[key] or {}
   return DB.gone[key]
+end
+
+-- Hammerprice's record of an item (its last lowest, when, how many). It keeps one market for your faction with
+-- neutral auction houses' looks mixed in: none of it while at a neutral house, and nothing it noted at one.
+function CW.HPRecord(id)
+  local ok, rec = pcall(function() return HP.PriceDB.Get(HP:MarketDB(), tostring(id)) end)
+  rec = ok and rec or nil
+  local mw = rawget(_G, "Marketwright")
+  if rec and mw and mw.Neutral and (mw.Neutral() or mw.NeutralVisit(math.max(rec.s or 0, rec.t or 0))) then return nil end
+  return rec
 end
 
 local function SetBook(id, listings, commodity)
@@ -575,8 +587,7 @@ function CW.LiveUnit(id)
     if b.unit then return b.unit, "live", b.t end
     return nil, "gone", b.t
   end
-  local ok, rec = pcall(function() return HP.PriceDB.Get(HP:MarketDB(), tostring(id)) end)
-  rec = ok and rec or nil
+  local rec = CW.HPRecord(id)
   -- Marketwright's latest full scan, when it's newer than anything Hammerprice saw
   local mwLow, mwListed, mwAt = CW.MarketwrightItem(id)
   if mwAt and mwAt >= math.max(rec and rec.s or 0, rec and rec.t or 0, GoneList()[id] or 0) then
@@ -594,6 +605,8 @@ function CW.LiveUnit(id)
     -- never seen at all, and a full scan lately: it isn't listed
     local okM, m = pcall(function() return HP:MarketDB() end)
     local at = okM and type(m) == "table" and m.lastFullScan
+    local mwN = rawget(_G, "Marketwright")
+    if at and mwN and mwN.Neutral and (mwN.Neutral() or mwN.NeutralVisit(at)) then at = nil end   -- not this house's
     if at and at > 0 and now - at < GONE then return nil, "gone", at end
   end
   return nil, (rec and rec.t) and "old" or "none", rec and rec.t
@@ -639,8 +652,7 @@ function CW.Market(id)
   if b and now - b.t < BOOK_FRESH and b.list[1] then
     return { lowest = b.list[1].price, listed = b.total, t = b.t, kind = "live" }
   end
-  local ok, rec = pcall(function() return HP.PriceDB.Get(HP:MarketDB(), tostring(id)) end)
-  rec = ok and rec or nil
+  local rec = CW.HPRecord(id)
   local mwLow, mwListed, mwAt = CW.MarketwrightItem(id)
   if mwAt and mwAt >= math.max(rec and rec.s or 0, rec and rec.t or 0) then
     if mwLow and (mwListed or 0) > 0 and now - mwAt < RECENT then
@@ -4571,6 +4583,14 @@ On("ADDON_ACTION_FORBIDDEN", Blocked)
 
 On("PLAYER_LOGIN", function()
   if not DB then Init() end
+  -- another auction house in use (a neutral one, or back): this one's searches don't price that one
+  local mwM = rawget(_G, "Marketwright")
+  if mwM and mwM.OnMarket then mwM.OnMarket(function() S.books = {} CW.Changed() end) end
+  -- searches that found none at a neutral auction house, from before Marketwright told them apart: not your faction's
+  if mwM and mwM.NeutralVisit and mwM.HomeKey and DB.gone then
+    local g = DB.gone[mwM.HomeKey()] or {}
+    for id, t in pairs(g) do if mwM.NeutralVisit(t) then g[id] = nil end end
+  end
   HP = _G.Hammerprice
   K = HP and HP.Craft
   if not (K and K.OnReady) then
@@ -5194,8 +5214,7 @@ function CW.RecipeOnAH(id)
   if kind ~= "old" then return nil end   -- gone, or never seen
   -- seen listed in the last day, and nothing since says it's gone
   local now = CW.Now()
-  local ok, rec = pcall(function() return HP.PriceDB.Get(HP:MarketDB(), tostring(id)) end)
-  rec = ok and rec or nil
+  local rec = CW.HPRecord(id)
   local low, listed, at = CW.MarketwrightItem(id)
   if at and at >= math.max(rec and rec.s or 0, rec and rec.t or 0) then
     if low and (listed or 0) > 0 and now - at < RECIPE_FRESH then return low end

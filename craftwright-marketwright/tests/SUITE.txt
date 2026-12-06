@@ -59,3 +59,4 @@ mw_saleprofit_test.lua
 mw_page_test.lua
 unit_logkeep.lua
 mw_buys_test.lua
+mw_neutral_test.lua

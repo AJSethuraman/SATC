@@ -80,7 +80,7 @@ local LOTS_MAX = 40
 local function Lots()
   local DB = I.DB()
   if not DB then return nil end
-  local key = (MW.MarketKey and MW.MarketKey()) or "?"
+  local key = (MW.HomeKey and MW.HomeKey()) or "?"
   DB.lots = DB.lots or {}
   DB.lots[key] = DB.lots[key] or {}
   return DB.lots[key]
@@ -263,7 +263,7 @@ function Inv.Sales(fromDay, toDay, all, vendor)
   local list = {}
   if all then
     local DB = I.DB()
-    local market = MW.MarketKey and MW.MarketKey()
+    local market = MW.HomeKey and MW.HomeKey()
     for _, r in pairs(DB and DB.chars or {}) do
       local theirs = r.market or (r.crafting and r.crafting.market)
       if not theirs or theirs == market then list[#list + 1] = r end
@@ -321,7 +321,7 @@ local GB_KIND = "G"
 local function GuildKey()
   local guild = GetGuildInfo and GetGuildInfo("player")
   if not guild then return nil end
-  return MW.MarketKey() .. "|" .. guild
+  return MW.HomeKey() .. "|" .. guild
 end
 
 local function GBStore(key)

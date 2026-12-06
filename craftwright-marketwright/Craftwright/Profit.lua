@@ -353,7 +353,7 @@ local function Holding(held, id)
     local scope = held.scope or "me"
     if scope ~= "me" and mw and mw.Inventory and mw.Inventory.Characters then
       local me = mw.Me and mw.Me()
-      local market = mw.MarketKey and mw.MarketKey()
+      local market = (mw.HomeKey or mw.MarketKey) and (mw.HomeKey or mw.MarketKey)()
       for name, r in pairs(mw.Inventory.Characters()) do
         -- your characters in this market only: one on the other side can't hand you anything
         local theirs = r.market or (r.crafting and r.crafting.market)

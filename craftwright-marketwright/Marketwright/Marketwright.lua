@@ -138,11 +138,19 @@ MW.Commas = Commas
 ---------------------------------------------------------------------------------------------------------------------
 -- Saved data, by auction house (realm and faction)
 
-local function MarketKey()
+-- Your faction's auction house: your characters, lots, sales and bank are kept under it.
+local function HomeKey()
   return (GetRealmName and GetRealmName() or "") .. "-" .. (UnitFactionGroup and UnitFactionGroup("player") or "")
 end
 
-MW.MarketKey = MarketKey
+-- The auction house whose prices are in use: your faction's, or a neutral one (Booty Bay, Gadgetzan, Everlook: both
+-- sides, listings of their own) from opening it until you leave its zone.
+local function MarketKey()
+  return S.neutral or HomeKey()
+end
+
+MW.MarketKey, MW.HomeKey = MarketKey, HomeKey
+function MW.Neutral() return S.neutral ~= nil end
 
 local function Market()
   if not DB then return nil end
@@ -1396,7 +1404,7 @@ MW.ReadScan = ReadScan
 function MW.ImportHammerprice()
   local hp = rawget(_G, "Hammerprice")
   local exp = (hp and hp.export) or rawget(_G, "HammerpriceExport")
-  if S.importing or not (DB and type(exp) == "table" and type(exp.scans) == "table") then return end
+  if S.importing or S.neutral or not (DB and type(exp) == "table" and type(exp.scans) == "table") then return end
   local m = Market()
   local fac = UnitFactionGroup and UnitFactionGroup("player")
   local hpKey
@@ -1406,7 +1414,9 @@ function MW.ImportHammerprice()
   end
   local scans = {}
   for _, sc in ipairs(exp.scans) do
-    if sc.kind == "full" and sc.time and sc.data and sc.faction == fac and (sc.market == hpKey or (not hpKey and sc.realm == GetRealmName())) then
+    -- Hammerprice files a neutral house's scan under your faction: not one taken during a visit to one
+    if sc.kind == "full" and sc.time and sc.data and sc.faction == fac and (sc.market == hpKey or (not hpKey and sc.realm == GetRealmName()))
+      and not MW.NeutralVisit(sc.time) then
       scans[#scans + 1] = sc
     end
   end
@@ -1605,6 +1615,8 @@ On("ADDON_LOADED", function(name)
     end
     DB.salesGap = nil
   end
+  -- a neutral auction house's scan that went in as your faction's, before 0.7.14: taken out (Repair.lua)
+  if MW.RunRepairs then MW.RunRepairs() end
 
   DB.version = 1
   DB.log = MW.LogTrim(DB.log or {}, MW.LOG_KEEP)
@@ -1616,6 +1628,16 @@ On("ADDON_LOADED", function(name)
 end)
 
 On("PLAYER_LOGIN", function()
+  if S.repaired then
+    C_Timer.After(9, function()
+      local r = S.repaired
+      Say("Booty Bay's auction house is now kept apart from the Horde's.")
+      Say(("Its Dec 5 scan is out of the Horde's data: %d prices, %.1f hours of sales."):format(r.prices, r.hours))
+      if (DB and DB.markets and DB.markets[HomeKey()] and DB.markets[HomeKey()].scanAt) == nil then
+        Say("Scan once at a Horde auction house for current prices.")
+      end
+    end)
+  end
   if S.restored then
     C_Timer.After(8, function()
       Say(("the %d hours of sales dropped earlier are back, counted with the new rule for scans far apart."):format(math.floor(S.restored + 0.5)))
@@ -1635,8 +1657,80 @@ end)
 -- before the game saves: Hammerprice's tooltip setting as you left it
 On("PLAYER_LOGOUT", RestoreHammerprice)
 
+-- Neutral auction houses: the zones they're in have no other. By the zone's name, the town's, or the map.
+MW.NEUTRAL = {
+  zones = { ["Stranglethorn Vale"] = true, ["The Cape of Stranglethorn"] = true, ["Tanaris"] = true, ["Winterspring"] = true },
+  towns = { ["Booty Bay"] = true, ["Gadgetzan"] = true, ["Everlook"] = true },
+  maps = { [1434] = true, [1446] = true, [1452] = true },
+  KEEP = 60 * DAY,   -- visits kept this long: anything else stamped in one isn't your faction's
+}
+
+-- Whether you're in a neutral auction house's zone, and what was seen (for the log).
+function MW.AtNeutral()
+  local N = MW.NEUTRAL
+  local ok, yes, seen = pcall(function()
+    local zone = GetRealZoneText and GetRealZoneText() or ""
+    local town = GetSubZoneText and GetSubZoneText() or ""
+    local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    local npc = UnitExists and UnitExists("npc") and UnitFactionGroup("npc") or nil
+    local seen = ("map %s, %s / %s, auctioneer %s"):format(tostring(map), zone, town, tostring(npc))
+    return (N.zones[zone] or N.towns[town] or (map and N.maps[map])) and true or false, seen
+  end)
+  if not ok then return false, "couldn't tell: " .. tostring(yes) end
+  return yes, seen
+end
+
+-- Times in a visit to a neutral auction house (with a minute either side): what Hammerprice or an older guildmate's
+-- copy noted then is the neutral house's, not your faction's.
+function MW.NeutralVisit(t)
+  if not (DB and t) then return false end
+  local visits = DB.neutralVisits or {}
+  for i, v in ipairs(visits) do
+    local to = (S.neutral and i == #visits) and Now() or v[2] or v[1]
+    if t >= v[1] - 60 and t <= to + 60 then return true end
+  end
+  return false
+end
+
+-- fn() when the auction house in use changes (a neutral one, or back to your faction's)
+S.marketFns = {}
+function MW.OnMarket(fn) S.marketFns[#S.marketFns + 1] = fn end
+local function MarketMoved()
+  itemsCache = nil
+  for _, fn in ipairs(S.marketFns) do pcall(fn) end
+  Changed()
+end
+
+local function Unpin()
+  if not S.neutral then return end
+  if S.reading then C_Timer.After(5, Unpin) return end
+  local visits = DB and DB.neutralVisits
+  if visits and visits[#visits] then visits[#visits][2] = Now() end
+  S.neutral = nil
+  Log("left the neutral auction house: your faction's prices again")
+  MarketMoved()
+end
+
+On("ZONE_CHANGED_NEW_AREA", function() if S.neutral and not MW.AtNeutral() then Unpin() end end)
+On("PLAYER_ENTERING_WORLD", function() if S.neutral and not MW.AtNeutral() then Unpin() end end)
+
 On("AUCTION_HOUSE_SHOW", function()
   S.ahOpen, S.ahOpenAt = true, GetTime()
+  local neutral, seen = MW.AtNeutral()
+  Log("auction house: %s (%s)", neutral and "neutral, kept apart" or "your faction's", seen)
+  if neutral and DB then
+    if not S.neutral then
+      S.neutral = (GetRealmName and GetRealmName() or "") .. "-Neutral"
+      DB.neutralVisits = DB.neutralVisits or {}
+      table.insert(DB.neutralVisits, { Now(), Now() })
+      local keep = {}
+      for _, v in ipairs(DB.neutralVisits) do if Now() - (v[2] or v[1]) < MW.NEUTRAL.KEEP then keep[#keep + 1] = v end end
+      DB.neutralVisits = keep
+      MarketMoved()
+    end
+  elseif S.neutral then
+    Unpin()
+  end
   if not MW.On() then return end
   if MW.ScanBar then MW.ScanBar() end
   if DB and DB.autoScan then
@@ -1649,6 +1743,8 @@ end)
 
 On("AUCTION_HOUSE_CLOSED", function()
   S.ahOpen = false
+  local visits = S.neutral and DB and DB.neutralVisits
+  if visits and visits[#visits] then visits[#visits][2] = Now() end
   if MW.ScanBarUpdate then C_Timer.After(0, MW.ScanBarUpdate) end
   -- a scan's list just came, or is being read: read it now, before the client lets it go
   if S.listWaiting then ReadScan() end

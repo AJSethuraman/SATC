@@ -376,8 +376,10 @@ local DEPOSIT_KEEP = 7 * 86400
 function AH.DepositEach(itemID)
   local d = I.DB()
   if not d then return nil end
-  d.deposits = d.deposits or {}
-  local e = d.deposits[itemID]
+  -- a neutral auction house asks its own deposits
+  local key = MW.Neutral() and "neutralDeposits" or "deposits"
+  d[key] = d[key] or {}
+  local e = d[key][itemID]
   if e and I.Now() - (e.t or 0) < DEPOSIT_KEEP then return e.each end
   if not (MW.S.ahOpen and C_AuctionHouse) then return e and e.each or nil end
   local each
@@ -389,7 +391,7 @@ function AH.DepositEach(itemID)
     local ok, v = pcall(C_AuctionHouse.CalculateCommodityDeposit, itemID, DURATION, 20)
     if ok and type(v) == "number" then each = v / 20 end
   end
-  if each then d.deposits[itemID] = { each = each, t = I.Now() } end
+  if each then d[key][itemID] = { each = each, t = I.Now() } end
   return each or (e and e.each) or nil
 end
 

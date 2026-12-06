@@ -98,7 +98,7 @@ function C.Scan(extra)
   for sp in pairs(c.known or {}) do if not known[sp] then changed = true end end
   for skill, rank in pairs(profs) do if (c.profs or {})[skill] ~= rank then changed = true end end
   for skill in pairs(c.profs or {}) do if not profs[skill] then changed = true end end
-  c.profs, c.known, c.market, c.at = profs, known, MW.MarketKey(), I.Now()
+  c.profs, c.known, c.market, c.at = profs, known, MW.HomeKey(), I.Now()
   if changed then
     local n = 0
     for _ in pairs(known) do n = n + 1 end
@@ -160,7 +160,7 @@ end
 
 function C.Mine()
   local out, seen = {}, {}
-  local market, me = MW.MarketKey(), MW.Me()
+  local market, me = MW.HomeKey(), MW.Me()
   for key, r in pairs(I.DB().chars or {}) do
     local c = r.crafting
     if c and c.market == market and next(c.profs or {}) then
@@ -182,7 +182,7 @@ end
 local function GuildStore()
   local d = I.DB()
   d.guildCrafters = d.guildCrafters or {}
-  local key = MW.MarketKey()
+  local key = MW.HomeKey()
   d.guildCrafters[key] = d.guildCrafters[key] or {}
   return d.guildCrafters[key]
 end
@@ -202,7 +202,7 @@ end
 -- Over the guild channel. A line a character: name, professions (skill=rank;...), recipe spells.
 
 function C.Text()
-  local lines = { MW.MarketKey() .. "\t" .. VERSION }
+  local lines = { MW.HomeKey() .. "\t" .. VERSION }
   for _, c in ipairs(C.Mine()) do
     local profs, list = {}, {}
     for skill, rank in pairs(c.profs) do profs[#profs + 1] = skill .. "=" .. rank end
@@ -229,7 +229,7 @@ C.Send = Send
 local function Got(sender, text)
   local head, rest = text:match("^([^\n]*)\n?(.*)$")
   local market, version = (head or ""):match("^([^\t]*)\t?(.*)$")
-  if market ~= MW.MarketKey() or version ~= VERSION then return end
+  if market ~= MW.HomeKey() or version ~= VERSION then return end
   local mine = {}
   for _, c in ipairs(C.Mine()) do mine[c.name] = true end
   local store, n = GuildStore(), 0

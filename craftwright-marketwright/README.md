@@ -2,14 +2,14 @@
 
 Two WoW Forever addons (Interface 16001, Lua 5.1). These are the exact files installed on 2026-12-05 at 5:14 PM ET.
 
-- **Craftwright 0.8.6**: crafting, leveling and money planner. Only the owner (AJ) uses it. Needs Hammerprice, Hammerprice_Crafting and Marketwright. Loads `Bindings.xml, Core.lua, Time.lua, Movement.lua, Profit.lua, UI.lua, GearSets.lua`. Saved variables: `CraftwrightDB`.
-- **Marketwright 0.7.13**: auction house scans, prices, sales counting, guild sharing. A few guildmates also run it, some on older builds. Loads `Marketwright.lua, Restore.lua, Kit.lua, AH.lua, Inventory.lua, Sync.lua, Recipes.lua, Crafters.lua, History.lua, Charts.lua, Settings.lua`. Saved variables: `MarketwrightDB`.
+- **Craftwright 0.8.7**: crafting, leveling and money planner. Only the owner (AJ) uses it. Needs Hammerprice, Hammerprice_Crafting and Marketwright. Loads `Bindings.xml, Core.lua, Time.lua, Movement.lua, Profit.lua, UI.lua, GearSets.lua`. Saved variables: `CraftwrightDB`.
+- **Marketwright 0.7.14**: auction house scans, prices, sales counting, guild sharing. A few guildmates also run it, some on older builds. Loads `Marketwright.lua, Restore.lua, Kit.lua, AH.lua, Inventory.lua, Sync.lua, Recipes.lua, Crafters.lua, History.lua, Repair.lua, Charts.lua, Settings.lua`. Saved variables: `MarketwrightDB`.
 
 Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\`. The owner reloads with `/reload`. Adding a new file to a TOC has also worked with `/reload` on this client.
 
 ## Layout
 - `Craftwright/`, `Marketwright/`: the addons.
-- `tests/`: a fake WoW API (`stubs.lua`) and 61 test files. `tests/SUITE.txt` lists the suite.
+- `tests/`: a fake WoW API (`stubs.lua`) and 62 test files. `tests/SUITE.txt` lists the suite.
 - `run_tests.py`: runs the suite in Lua 5.1 and the newest Lua lupa has. Needs `pip install lupa`. All 52 pass in both, in New York time and in UTC. Run it before and after every change.
 - `docs/redesign-handoff.md` and `../guild-addons/DESIGN-PRINCIPLES.md`: the owner's redesign brief and rulebook. The redesign in them is done (see below).
 
@@ -27,7 +27,7 @@ Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\Ad
     time to craft, wait to sell (in the tooltip) and turn (`P.Timing`), and the cost of each craft you make, for Marketwright's sales profit.
   - `UI.lua`: every window: main window, settings (`CraftwrightSettings`), planner, money list, the AH list, log, arrow and minimap button.
 - **Marketwright**:
-  - `Marketwright.lua`: scans and sales counting (`Sold`, long-gap rules), prices (`MW.Item`, `MW.NoteBrowse`, `MW.OnLook`), how far a sales figure can be trusted (`MW.SalesEvidence`), the scan bar, the master switch (`MW.SetOn`) and `/mw`. The log is kept across sessions (`MarketwrightDB.log`, last 2000 lines).
+  - `Marketwright.lua`: scans and sales counting (`Sold`, long-gap rules), prices (`MW.Item`, `MW.NoteBrowse`, `MW.OnLook`), how far a sales figure can be trusted (`MW.SalesEvidence`), the scan bar, the master switch (`MW.SetOn`) and `/mw`. Neutral auction houses (Booty Bay, Gadgetzan, Everlook: `MW.NEUTRAL`, by zone name, town name or map) are a market of their own, `<realm>-Neutral`, from opening one until you leave its zone: `MW.MarketKey()` is the market in use, `MW.HomeKey()` your faction's, which characters, lots, sales and the guild bank always use. Each visit is kept (`MarketwrightDB.neutralVisits`, 60 days), and Hammerprice's notes or an older guildmate's scan from one stay out of your faction's market (`MW.NeutralVisit`). The log is kept across sessions (`MarketwrightDB.log`, last 2000 lines).
   - `AH.lua`: one item's search, buying, posting, and sweeps of the whole auction house's list (`AH.Sweep`), a page at a time, paused while you browse yourself.
   - `Charts.lua`: an item's page (price now, supply, yours, to sell, to buy, the sales caveat), then its graphs (the week or the last 3 days, each labeled with a key, a price scale and each day's lowest) or its days as a table; and Your sales.
   - `Settings.lua`: the `/mw` window and the minimap button.
@@ -36,6 +36,7 @@ Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\Ad
     the profit in Your sales (`Charts.lua`, `C.MyWeek`).
   - `Sync.lua`: guild sharing. **Do not change its message format, version check, pacing or queue.** Guildmates run older copies.
   - `Restore.lua`: a one-time data fix on the owner's copy. It has run. Leave it, and leave it second in the TOC, unless the owner says otherwise.
+  - `Repair.lua`: one-time repairs on every copy (`MW.REPAIRS`, run once each, `MarketwrightDB.repaired`). The first takes the Dec 5 Booty Bay scan (7:47 PM) out of the Horde's market: scan, sales, prices, searches, deposits. Checked against the owner's saved data from before it: every price history entry and the day's sales match. Safe to delete once every copy has run it.
 
 ## Done on 2026-12-05 after the handoff was written
 - The "At the auction house" list stays open the whole time you're at the AH, with or without the main window. Its status line shows what's being checked between full scans and the countdown to the next one.

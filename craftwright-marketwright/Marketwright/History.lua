@@ -14,6 +14,7 @@ MW.History = H
 
 local ALPHA = 2 / (14 + 1)   -- a 14-day exponential average, a step a day
 local KEEP = 60 * 86400      -- an item not seen in this long is forgotten
+H.ALPHA = ALPHA
 local SHARE_EVERY = 12 * 3600
 local KIND, VERSION = "R", "1"
 
@@ -24,10 +25,10 @@ local function Store()
 end
 
 -- A price seen at time t: the last lowest, and once a day a step of the usual price toward the typical one.
-function H.Note(id, low, typical, t)
+function H.Note(id, low, typical, t, s)
   if not (id and low and low > 0 and t) then return end
   typical = (typical and typical > 0) and typical or low
-  local s = Store()
+  s = s or Store()
   local r = s[id]
   if not r then s[id] = { l = low, t = t, a = typical, d = 1 } return end
   if r.t and t < r.t then return end
@@ -43,10 +44,11 @@ end
 -- Every item of a scan's snapshot ("id,lowest,listed,typical" lines), a little at a time.
 function H.NoteSnapshot(items, at)
   if not (items and at) then return end
+  local s = Store()   -- this auction house's, however long it takes
   I.Run("history", function(yield)
     local n = 0
     for id, low, typ in items:gmatch("(%d+),(%d+),%d+,(%d+)") do
-      H.Note(tonumber(id), tonumber(low), tonumber(typ), at)
+      H.Note(tonumber(id), tonumber(low), tonumber(typ), at, s)
       n = n + 1
       if n % 400 == 0 then yield() end
     end
@@ -86,7 +88,8 @@ local function FromHammerprice(yield)
   local n, seen = 0, 0
   for key, rec in pairs(db.items) do
     local id = tonumber(key)
-    if id and type(rec) == "table" and (rec.b or rec.v) then
+    -- what it noted at a neutral auction house it files under your faction: left out
+    if id and type(rec) == "table" and (rec.b or rec.v) and not MW.NeutralVisit(rec.t) then
       -- its market value has no day count of its own: one day's weight, so it fills gaps, not what scans know
       if Merge(id, rec.b, rec.t, rec.v, 1, "hammerprice") then n = n + 1 end
     end
@@ -153,7 +156,7 @@ end
 
 local Share
 function H.Import(done)
-  if H.importing then return end
+  if H.importing or MW.Neutral() then return end   -- the other addons' history is your faction's
   H.importing = true
   local got = {}
   I.Run("history import", function(yield)
@@ -218,7 +221,8 @@ local function Got(sender, text)
   local n = 0
   for id, l, t, a, d in (rest or ""):gmatch("(%d+),(%d+),(%d+),(%d+),(%d+)") do
     l, t, a = tonumber(l), tonumber(t), tonumber(a)
-    if Merge(tonumber(id), l > 0 and l or nil, t > 0 and t or nil, a > 0 and a or nil, tonumber(d), "guild") then n = n + 1 end
+    -- seen during a neutral auction house visit by an older copy: not this market's
+    if (MW.Neutral() or not MW.NeutralVisit(t)) and Merge(tonumber(id), l > 0 and l or nil, t > 0 and t or nil, a > 0 and a or nil, tonumber(d), "guild") then n = n + 1 end
   end
   I.Log("history: %s sent prices of %d items we didn't have", sender, n)
   if n > 0 then MW.Changed() end

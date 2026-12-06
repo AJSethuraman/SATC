@@ -28,6 +28,8 @@ end
 function M.Note(id, q, b, t)
   local s = Store()
   if not (s and id and q and t) then return end
+  local mw = rawget(_G, "Marketwright")
+  if mw and mw.Neutral and mw.Neutral() then return end   -- a neutral auction house's supply isn't your faction's
   local list = s[id] or {}
   local last = list[#list]
   if last and last[1] >= t then return end
@@ -103,4 +105,12 @@ ev:SetScript("OnEvent", function()
     end)
   end
   pcall(M.Prune, CW.Now())
+  -- looks taken at a neutral auction house before Marketwright 0.7.14 told them apart: not your faction's supply
+  if mw and mw.NeutralVisit then
+    for id, l in pairs(Store() or {}) do
+      local k = {}
+      for _, p in ipairs(l) do if not mw.NeutralVisit(p[1]) then k[#k + 1] = p end end
+      Store()[id] = k[1] and k or nil
+    end
+  end
 end)
