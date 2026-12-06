@@ -2140,18 +2140,20 @@ function CW.FindFlips(done)
     local okI, items = pcall(mw.I.Items)
     for id in pairs(okI and items or {}) do consider(id) end
     for id in pairs(m.searched or {}) do consider(id) end
-    if not next(cand) then return end
-    -- how many are under the vendor price: each listing of your latest full scan
-    local prev, lots = m.prev, {}
+    -- how many are under the vendor price: each listing of your latest full scan. Also each item's biggest listing,
+    -- for the watch list's best case (CW.FlipReach).
+    local prev, lots, big = m.prev, {}, {}
     local csv = prev and prev.data and mw.I.Unpack and mw.I.Unpack(prev.enc, prev.data)
     if csv then
       local j = 0
-      for id, c, b in csv:gmatch("\n(%d+),(%d+),(%d+)") do
+      for sid, sc, sb in csv:gmatch("\n(%d+),(%d+),(%d+)") do
         j = j + 1
         if j % 20000 == 0 then yield() end
-        local e = cand[tonumber(id)]
+        local id, c = tonumber(sid), tonumber(sc)
+        if c > (big[id] or 0) then big[id] = c end
+        local e = cand[id]
         if e then
-          c, b = tonumber(c), tonumber(b)
+          local b = tonumber(sb)
           if b < e.sell * c and (not e.single or e.sell * c - b >= gearFloor) then
             local l = lots[e]
             if not l then l = { n = 0, cost = 0 } lots[e] = l end
@@ -2160,6 +2162,15 @@ function CW.FindFlips(done)
         end
       end
     end
+    if csv then
+      local under = {}
+      for id, e in pairs(cand) do
+        local l = lots[e]
+        if l then under[id] = e.sell * l.n - l.cost end
+      end
+      S.reach = { t = prev.t, big = big, under = under }
+    end
+    if not next(cand) then return end
     local now = CW.Now()
     for id, e in pairs(cand) do
       local row = old[id]
@@ -2220,8 +2231,18 @@ local WATCH_EVERY, WATCH_MAX, WATCH_NEAR, WATCH_LIST = 0.5, 300, 1.15, 60
 local BG_GAP = 0.5   -- seconds between searches nobody clicked for (the flip watch's and the money list's together)
 CW.SWEEP_EVERY = 10  -- seconds between sweeps of the whole auction house's list (Marketwright's AH.Sweep)
 CW.HOT_KEEP = 30     -- seconds a sweep's find waits to be checked before it's dropped
+-- The most a search of a stackable could plausibly show, by your last full scan: what was under the vendor price then,
+-- or its biggest listing at 15% under today's lowest, whichever is more. nil when the scan didn't have it.
+function CW.FlipReach(id, sell, low)
+  local r = S.reach
+  local big = r and r.big[id]
+  if not big then return nil end
+  return math.max(r.under[id] or 0, (sell - low / WATCH_NEAR) * big)
+end
+
 -- Watched: stackables whose lowest is under what a vendor pays or near it (a search shows every listing, so how many
--- are under), and gear under it by at least a click's worth. A sweep finds the rest between.
+-- are under), and gear under it by at least a click's worth. A stackable whose best case can't make your minimum
+-- isn't watched, until a newer full scan says it could. A sweep finds the rest between.
 function CW.FlipWatchList()
   local mw = MW()
   if not (mw and mw.I and mw.I.Items and mw.Item) then return {} end
@@ -2233,7 +2254,8 @@ function CW.FlipWatchList()
     local single = (CW.StackSize(id) or 1) == 1
     local floor = CW.FlipFloor(single)
     if low and (listed or 0) > 0 and sell and sell > 0 and floor
-       and ((not single and low < sell * WATCH_NEAR) or (single and sell - low >= floor)) then
+       and ((not single and low < sell * WATCH_NEAR and (CW.FlipReach(id, sell, low) or floor) >= floor)
+            or (single and sell - low >= floor)) then
       cand[#cand + 1] = { id = id, r = low / sell }
     end
   end

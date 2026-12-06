@@ -31,6 +31,7 @@ mw_evidence_test.lua
 unit_flips_clicks.lua
 unit_flips_partial.lua
 unit_flipwatch.lua
+unit_flipreach.lua
 unit_flipfast.lua
 unit_gearsets.lua
 unit_job.lua
