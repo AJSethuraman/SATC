@@ -1577,21 +1577,22 @@ local lastErr
 function UI.Render()
   if UI.RenderPlanner then
     local okP, errP = pcall(UI.RenderPlanner)
-    if not okP then CW.Log("planner render error: %s", tostring(errP)) end
+    if not okP then CW.Log("planner render error: %s", tostring(errP)) if CW.Caught then CW.Caught(errP, "the planner") end end
   end
   if UI.RenderMoney then
     local okM, errM = pcall(UI.RenderMoney)
-    if not okM then CW.Log("money render error: %s", tostring(errM)) end
+    if not okM then CW.Log("money render error: %s", tostring(errM)) if CW.Caught then CW.Caught(errM, "the money list") end end
   end
   if UI.RenderShop then
     local okS, errS = pcall(UI.RenderShop)
-    if not okS then CW.Log("shop render error: %s", tostring(errS)) end
+    if not okS then CW.Log("shop render error: %s", tostring(errS)) if CW.Caught then CW.Caught(errS, "the shopping list") end end
   end
   if not (f and f:IsShown()) then return end
   local ok, err = pcall(RenderNowFrame)
   if not ok and err ~= lastErr then
     lastErr = err
     CW.Log("render error: %s", tostring(err))
+    if CW.Caught then CW.Caught(err, "the main window") end
     CW.Say("display error. Type /cw log and send me the text.")
   end
 end

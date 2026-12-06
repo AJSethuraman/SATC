@@ -499,6 +499,229 @@ function B.CarryOver()
   return true
 end
 
+---------------------------------------------------------------------------------------------------------------------
+-- The book checked against the game. When a profession window of yours opens, each recipe the game lists is looked
+-- up in the book: is it there, does it make the same thing and as many, from the same materials, and does the book
+-- have you knowing it as the game does. Then what the book has for that profession that the game doesn't list. A
+-- little a frame (B.CHECK_STEP), once a window open, and not again for the same profession within B.CHECK_AGAIN.
+-- Kept in CraftwrightDB.bookCheck[skill], logged in one line, and sent with the errors the add-ons catch to whoever
+-- makes them (Marketwright's Errors.lua, Errors.Report). Nothing in chat: /cw check says it.
+
+B.CHECK_STEP = 40      -- recipes a frame
+B.CHECK_KEEP = 25      -- findings kept a profession
+B.CHECK_AGAIN = 300    -- seconds before the same profession is checked again this session
+B.CHECK_WAIT = 2       -- seconds after the window opens: its list is in by then
+
+-- at: [skill] = GetTime() checked; run: the check under way; want: when a window opened that's waiting for one
+local Check = { at = {} }
+B.CheckState = Check
+
+-- What the game says of one recipe: { name, learned, item, min, max, mats = { [id] = n } }, or nil.
+local function GameSide(api, id)
+  local okI, ri = pcall(api.GetRecipeInfo, id)
+  ri = okI and type(ri) == "table" and ri or nil
+  local s
+  if api.GetRecipeSchematic then
+    local okS, v = pcall(api.GetRecipeSchematic, id, false)
+    s = okS and type(v) == "table" and v or nil
+  end
+  if not (ri or s) then return nil end
+  local g = { name = ri and ri.name or (s and s.name), learned = ri and ri.learned }
+  if s then
+    g.item = tonumber(s.outputItemID)
+    if g.item == 0 then g.item = nil end
+    g.min, g.max = tonumber(s.quantityMin), tonumber(s.quantityMax)
+    if not (g.min and g.min > 0 and g.max and g.max >= g.min) then g.min, g.max = nil, nil end
+    -- the materials every craft takes, as CW.AskGameRecipe reads them: not the optional slots
+    local basic = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic or 1
+    for _, slot in ipairs(s.reagentSlotSchematics or {}) do
+      local rg = slot.reagents and slot.reagents[1]
+      if (slot.reagentType == nil or slot.reagentType == basic) and slot.required ~= false and rg and rg.itemID
+         and (slot.quantityRequired or 0) > 0 then
+        g.mats = g.mats or {}
+        g.mats[rg.itemID] = (g.mats[rg.itemID] or 0) + slot.quantityRequired
+      end
+    end
+  end
+  return g
+end
+
+local function ItemName(id)
+  local GI = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  local name = GI and GI(id)
+  return name or ("item " .. id)
+end
+local function Makes(min, max)
+  if not min then return "?" end
+  return (min == max or not max) and tostring(min) or (min .. "-" .. max)
+end
+local function MatsText(m)
+  local ids = {}
+  for id in pairs(m) do ids[#ids + 1] = id end
+  table.sort(ids)
+  local out = {}
+  for _, id in ipairs(ids) do out[#out + 1] = m[id] .. " " .. ItemName(id) end
+  return #out > 0 and table.concat(out, ", ") or "nothing"
+end
+local function SameMats(a, b)
+  for id, n in pairs(a) do if b[id] ~= n then return false end end
+  for id in pairs(b) do if not a[id] then return false end end
+  return true
+end
+
+local function Found(c, text)
+  c.differ = c.differ + 1
+  if #c.found < B.CHECK_KEEP then c.found[#c.found + 1] = text end
+end
+
+-- One recipe the game lists.
+local function CheckOne(c, api, id)
+  c.seen[id] = true
+  local g = GameSide(api, id)
+  if not g then c.unanswered = c.unanswered + 1 return end
+  c.checked = c.checked + 1
+  local r = Known.Recipe(id)
+  local name = (g.name or ("recipe " .. id)) .. " (" .. id .. ")"
+  if not r then Found(c, name .. ": not in the book") return end
+  local wrong = {}
+  if r.skill ~= c.skill then wrong[#wrong + 1] = "the book has it under " .. tostring(r.skill) end
+  if g.item and g.item ~= r.item then
+    wrong[#wrong + 1] = "makes " .. ItemName(g.item) .. ", the book says " .. (r.item and ItemName(r.item) or "nothing")
+  end
+  local bmin, bmax = r.makesMin or r.makes, r.makesMax or r.makes
+  if g.min and (g.min ~= bmin or g.max ~= bmax) then
+    wrong[#wrong + 1] = "makes " .. Makes(g.min, g.max) .. ", the book says " .. Makes(bmin, bmax)
+  end
+  if g.mats then
+    local bm = {}
+    for i = 1, #(r.reagents or {}), 2 do bm[r.reagents[i]] = (bm[r.reagents[i]] or 0) + (r.reagents[i + 1] or 0) end
+    if not SameMats(g.mats, bm) then wrong[#wrong + 1] = "takes " .. MatsText(g.mats) .. "; the book says " .. MatsText(bm) end
+  end
+  if g.learned ~= nil then
+    local mine = B.MyKnown(r.skill)[id] and true or false
+    if g.learned and not mine then wrong[#wrong + 1] = "you know it, the book says you don't"
+    elseif mine and not g.learned then wrong[#wrong + 1] = "the book says you know it, the game doesn't" end
+  end
+  if wrong[1] then Found(c, name .. ": " .. table.concat(wrong, "; ")) end
+end
+
+-- The summary line: what's logged, sent, and said by /cw check.
+function B.CheckSummary(e)
+  local parts = { e.checked .. " checked", e.differ == 0 and "all match the book" or (e.differ .. " differ") }
+  if (e.notListed or 0) > 0 then parts[#parts + 1] = e.notListed .. " more in the book the game doesn't list" end
+  if (e.unanswered or 0) > 0 then parts[#parts + 1] = e.unanswered .. " the game didn't answer" end
+  return e.skill .. ": " .. table.concat(parts, ", ") .. (e.standIn and " (Hammerprice's book standing in)" or "")
+end
+
+local function Finish(c)
+  Check.run = nil
+  -- what the book has for this profession that the game didn't list
+  local known = B.MyKnown(c.skill)
+  for _, r in ipairs(Known.Recipes(c.skill)) do
+    if not c.seen[r.spell] then
+      if known[r.spell] then
+        Found(c, (Known.Display(r) or ("recipe " .. r.spell)) .. " (" .. r.spell .. "): the book says you know it, the game doesn't list it")
+      else
+        c.notListed = c.notListed + 1
+      end
+    end
+  end
+  local e = { at = CW.Now(), char = CW.Char(), skill = c.skill, listed = #c.ids, checked = c.checked, differ = c.differ,
+              notListed = c.notListed, unanswered = c.unanswered, found = c.found, frames = c.frames,
+              standIn = not CW.DATA or nil }
+  local d = DB()
+  if d then
+    d.bookCheck = type(d.bookCheck) == "table" and d.bookCheck or {}
+    d.bookCheck[c.skill] = e
+  end
+  local line = B.CheckSummary(e)
+  if CW.Log then CW.Log("book check: %s (%d frames)", line, c.frames) end
+  -- to whoever makes Craftwright, with the errors the add-ons catch (one per profession, sent again when it changes)
+  local mw = rawget(_G, "Marketwright")
+  if mw and mw.Errors and mw.Errors.Report then pcall(mw.Errors.Report, "book:" .. c.skill, "Craftwright " .. line, c.found) end
+  return e
+end
+
+local function Step()
+  local c = Check.run
+  if not c then return end
+  local ok, err = pcall(function()
+    local api = rawget(_G, "C_TradeSkillUI")
+    c.frames = c.frames + 1
+    local stop = math.min(#c.ids, c.i + B.CHECK_STEP)
+    for i = c.i + 1, stop do CheckOne(c, api, c.ids[i]) end
+    c.i = stop
+    if c.i < #c.ids then C_Timer.After(0, Step) else Finish(c) end
+  end)
+  if not ok then
+    Check.run = nil
+    if CW.Log then CW.Log("book check error: %s", tostring(err)) end
+    if CW.Caught then CW.Caught(err, "the book check") end
+  end
+end
+
+-- Check the open profession window of yours against the book. force: even if checked lately. false and why when not.
+function B.Check(force)
+  if Check.run then return false, "busy" end
+  if CW.On and not CW.On() then return false, "off" end
+  local api = rawget(_G, "C_TradeSkillUI")
+  if not (api and api.GetAllRecipeIDs and api.GetRecipeInfo) then return false, "no list" end
+  local skill, info = B.Profession.Open()
+  skill = skill or (type(info) == "table" and info.professionName) or nil   -- one the book hasn't got at all
+  if not skill then return false, "no window" end
+  if not force and Check.at[skill] and GetTime() - Check.at[skill] < B.CHECK_AGAIN then return false, "recent" end
+  local ok, ids = pcall(api.GetAllRecipeIDs)
+  if not (ok and type(ids) == "table" and ids[1]) then return false, "empty" end
+  Check.at[skill], Check.want = GetTime(), nil
+  Check.run = { skill = skill, ids = ids, i = 0, seen = {}, found = {}, checked = 0, differ = 0, notListed = 0,
+                unanswered = 0, frames = 0 }
+  C_Timer.After(0, Step)
+  return true
+end
+
+-- /cw check [profession]: the latest of each, or every finding kept for one.
+function CW.BookCheckLines(which)
+  local d = DB()
+  local all = d and type(d.bookCheck) == "table" and d.bookCheck or {}
+  local skills = {}
+  for s in pairs(all) do skills[#skills + 1] = s end
+  table.sort(skills)
+  if not skills[1] then return { "no check yet. Open a profession window and the recipe book checks itself against the game." } end
+  which = strtrim((which or ""):lower())
+  local one
+  if which ~= "" then
+    for _, s in ipairs(skills) do if s:lower():find(which, 1, true) == 1 then one = s end end
+    if not one then return { "no check of " .. which .. " yet. Checked: " .. table.concat(skills, ", ") .. "." } end
+  end
+  local mw = rawget(_G, "Marketwright")
+  local out = {}
+  for _, s in ipairs(one and { one } or skills) do
+    local e = all[s]
+    local ago = mw and mw.Ago and mw.Ago(e.at or 0) or ""
+    out[#out + 1] = (B.CheckSummary(e):gsub("^([^:]*):", "%1, " .. ago .. ":"):gsub("|", "||"))
+    local show = one and #(e.found or {}) or math.min(5, #(e.found or {}))
+    for i = 1, show do out[#out + 1] = "   " .. tostring(e.found[i]):gsub("|", "||") end
+    local more = (e.differ or 0) - show
+    if more > 0 then out[#out + 1] = ("   and %d more%s"):format(more, one and "" or (": /cw check " .. s:lower())) end
+  end
+  return out
+end
+
+local cev = CreateFrame("Frame")
+for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_CLOSE" }) do pcall(cev.RegisterEvent, cev, e) end
+cev:SetScript("OnEvent", function(_, e)
+  if e == "TRADE_SKILL_CLOSE" then
+    -- closed part way: nothing kept, and checked again next time
+    if Check.run then Check.at[Check.run.skill] = nil end
+    Check.run, Check.want = nil, nil
+  elseif e == "TRADE_SKILL_SHOW" then
+    Check.want = GetTime()
+    C_Timer.After(B.CHECK_WAIT, function() if Check.want then B.Check() end end)
+  elseif Check.want and GetTime() - Check.want >= B.CHECK_WAIT then
+    B.Check()   -- the list came in late
+  end
+end)
+
 function B.OnReady(fn) fn() end
 
 local ev = CreateFrame("Frame")

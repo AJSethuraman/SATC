@@ -49,6 +49,12 @@ function CW.Log(fmt, ...)
   if DB and DB.debug and CW.Out then CW.Out("|cff888888CW|r " .. line) end
 end
 function CW.LogLines() return LOG end
+-- An error one of Craftwright's guards caught (a pcall): to Marketwright's error catcher (Errors.lua), kept for
+-- /mw errors and sent to whoever makes the add-ons.
+function CW.Caught(err, where)
+  local mw = rawget(_G, "Marketwright")
+  if mw and mw.Caught then pcall(mw.Caught, err, where) end
+end
 function CW.LogStart()
   DB.log = CW.LogTrim(DB.log or {}, CW.LOG_KEEP)
   local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
@@ -3714,7 +3720,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
   local fn = handlers[event]
   if fn and (WHILE_OFF[event] or not (DB and DB.off)) then
     local ok, err = pcall(fn, ...)
-    if not ok then CW.Log("%s error: %s", event, tostring(err)) end
+    if not ok then CW.Log("%s error: %s", event, tostring(err)) CW.Caught(err, event) end
   end
 end)
 
@@ -4421,6 +4427,11 @@ SlashCmdList.CRAFTWRIGHT = function(msg)
     DB.minimapHide = not DB.minimapHide or nil
     if CW.UI and CW.UI.Minimap then CW.UI.Minimap() end
     CW.Say("minimap button: " .. (DB.minimapHide and "hidden (/cw minimap brings it back)" or "shown"))
+    return
+  end
+  -- the recipe book checked against the game (Book.lua): the latest, or every finding for one profession
+  if msg == "check" or msg:match("^check%s") then
+    if CW.BookCheckLines then for _, l in ipairs(CW.BookCheckLines(msg:sub(7))) do CW.Say(l) end end
     return
   end
   if (msg == "sets" or msg == "sets check") and CW.GearSets then
