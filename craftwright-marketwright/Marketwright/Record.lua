@@ -384,6 +384,7 @@ local function GotCollect(sender, text)
   Record.SendHeld()
   Record.AskForge()
   Record.SendNotes()
+  if MW.Errors then pcall(MW.Errors.Send, true) end   -- errors the add-ons caught (Errors.lua), the same way
 end
 
 local function GotHeld(sender, text)
@@ -427,6 +428,7 @@ local function Versions()
   end
   return table.concat(out, ", ")
 end
+Record.Versions = Versions
 
 -- the collector's: kept once (the same note may come again if our "got it" was lost), and said in chat when new
 local function KeepNote(n)
@@ -471,6 +473,8 @@ function Record.Note(text)
   for _, h in ipairs(d.notes) do if h.t >= n.t then n.t = h.t + 1 end end   -- two in one second: each its own
   d.notes[#d.notes + 1] = n
   while #d.notes > Record.NOTES_HELD do table.remove(d.notes, 1) end
+  -- a note goes with the errors the add-ons caught (Errors.lua): what was wrong is often one of them
+  if MW.Errors then pcall(MW.Errors.Send, true) end
   return Record.SendNotes() > 0 and "sent" or "held"
 end
 
@@ -519,7 +523,8 @@ function Record.NoteLines(all)
   end
   out[1] = "/mw feedback <what's wrong, or an idea>: sends it to whoever makes Marketwright, with your add-on versions."
   local held = type(d.notes) == "table" and #d.notes or 0
-  if held > 0 then out[2] = ("%d waiting to send. They go on their own once they can."):format(held) end
+  if held > 0 then out[#out + 1] = ("%d waiting to send. They go on their own once they can."):format(held) end
+  out[#out + 1] = "Errors the add-ons catch go too, on their own: /mw errors lists them."
   return out
 end
 
@@ -563,7 +568,7 @@ ev:RegisterEvent("AUCTION_HOUSE_CLOSED")
 ev:SetScript("OnEvent", function(_, e)
   if e == "PLAYER_LOGIN" then
     local ok, err = pcall(Record.Start)
-    if not ok then I.Log("record: %s", tostring(err)) end
+    if not ok then I.Log("record: %s", tostring(err)) if MW.Caught then MW.Caught(err, "record") end end
   else
     pcall(Record.SweepCut)        -- a sweep the house closed on: what it reached
     pcall(Record.FlushSearches)   -- the saved file is written after logout (and a /reload)

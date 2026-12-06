@@ -196,7 +196,7 @@ local handlers = {
 for e in pairs(handlers) do ev:RegisterEvent(e) end
 ev:SetScript("OnEvent", function(_, e, ...)
   local ok, err = pcall(handlers[e], ...)
-  if not ok then I.Log("%s error: %s", e, tostring(err)) end
+  if not ok then I.Log("%s error: %s", e, tostring(err)) if MW.Caught then MW.Caught(err, e) end end
 end)
 
 -- A search that's gone quiet: answer with what came.
@@ -538,5 +538,5 @@ local sellHandlers = {
 for e in pairs(sellHandlers) do sell:RegisterEvent(e) end
 sell:SetScript("OnEvent", function(_, e, ...)
   local ok, err = pcall(sellHandlers[e], ...)
-  if not ok then I.Log("%s error: %s", e, tostring(err)) end
+  if not ok then I.Log("%s error: %s", e, tostring(err)) if MW.Caught then MW.Caught(err, e) end end
 end)

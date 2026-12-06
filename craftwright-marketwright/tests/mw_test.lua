@@ -230,6 +230,9 @@ Advance(1)
 local _, q72 = MW.Item(7071)
 check((mid or 0) == 0 and q72 == 30000, "closed partway through reading: the rest read, all 30000 (got " .. tostring(mid) .. " then " .. tostring(q72) .. ")")
 
-for _, p in ipairs(PRINTS) do if p:find("error") then failures = failures + 1 print("PRINT: " .. p) end end
+-- what was printed, as it stood (a FAIL printed here adds to PRINTS), less the /mw errors command's own name in the help
+local printed = {}
+for i, p in ipairs(PRINTS) do printed[i] = p end
+for _, p in ipairs(printed) do if (p:gsub("/mw errors", "")):find("error") then failures = failures + 1 print("PRINT: " .. p) end end
 for _, l in ipairs(MarketwrightDB.log or {}) do if l:find("error") then failures = failures + 1 print("LOG: " .. l) end end
 print(failures == 0 and "MW OK" or (failures .. " MW FAILURES"))

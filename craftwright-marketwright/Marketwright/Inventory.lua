@@ -463,5 +463,5 @@ local handlers = {
 for e in pairs(handlers) do pcall(ev.RegisterEvent, ev, e) end
 ev:SetScript("OnEvent", function(_, e, ...)
   local ok, err = pcall(handlers[e], ...)
-  if not ok then I.Log("%s error: %s", e, tostring(err)) end
+  if not ok then I.Log("%s error: %s", e, tostring(err)) if MW.Caught then MW.Caught(err, e) end end
 end)

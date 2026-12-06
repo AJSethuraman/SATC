@@ -7,7 +7,7 @@ local T = Kit.T
 local Set = {}
 MW.Settings = Set
 
-local W, H, P = 340, 712, 12
+local W, H, P = 340, 734, 12
 local CW_ = W - 2 * P   -- a row's width
 local win, mini
 
@@ -218,9 +218,17 @@ local function Build()
   win.log:SetPoint("LEFT", win.sales, "RIGHT", 4, 0)
   win.log:SetScript("OnClick", function() Run("log") end)
   Kit.Tip(win.log, "Log", { "Marketwright's recent log lines, in chat. /mw log" })
+  win.errors = Kit.Button(win, 60, 20, "Errors")
+  win.errors:SetPoint("LEFT", win.log, "RIGHT", 4, 0)
+  win.errors:SetScript("OnClick", function() Run("errors") end)
+  Kit.Tip(win.errors, "Errors", { "Errors Marketwright and Craftwright caught, in chat. They go to whoever makes them on",
+    "their own. /mw errors" })
   y = y - 26
   win.debug = check("Print debug lines to chat", function() return DB().debug end,
     function(v) if (DB().debug and true or false) ~= v then Run("debug") end end, "Debug lines", { "/mw debug" })
+  win.notice = check("Say in chat when an error is caught", function() return DB().errorNotice end,
+    function(v) if (DB().errorNotice and true or false) ~= v then Run("errors notice") end end, "Errors in chat",
+    { "A line in chat the first time each error is caught. Off: they're kept quietly for /mw errors. /mw errors notice" })
   y = y - 6
 
   section("Look")
@@ -283,7 +291,7 @@ function Set.Sync()
       .. ((days or 0) == 1 and " day" or " days") .. " (last 14 days)") or "Open the auction house: it scans on its own.")
   end
   Kit.Ink(win.status, win.status.color)
-  for _, c in ipairs({ win.auto, win.measure, win.tip, win.hp, win.sync, win.debug, win.mini }) do c:Sync() end
+  for _, c in ipairs({ win.auto, win.measure, win.tip, win.hp, win.sync, win.debug, win.notice, win.mini }) do c:Sync() end
   local F = MW.Flips
   if win.flips and F.DB() then
     win.flips:Sync()

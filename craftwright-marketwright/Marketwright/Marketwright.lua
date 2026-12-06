@@ -1427,6 +1427,7 @@ local function Run(name, body, done)
       local ok, err = coroutine.resume(co, coroutine.yield)
       if not ok then
         Log("%s error: %s", name, tostring(err))
+        if MW.Caught then MW.Caught(err, name) end   -- kept for /mw errors (Errors.lua)
         if done then done(false, err) end
         return
       end
@@ -1843,7 +1844,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
   local fn = handlers[event]
   if fn then
     local ok, err = pcall(fn, ...)
-    if not ok then Log("%s error: %s", event, tostring(err)) end
+    if not ok then Log("%s error: %s", event, tostring(err)) if MW.Caught then MW.Caught(err, event) end end
   end
 end)
 
@@ -2167,6 +2168,8 @@ SlashCmdList.MARKETWRIGHT = function(msg)
       Say(how == "kept" and "kept." or how == "sent" and "thanks, sent."
         or "thanks. It's saved and sends itself the next time it can.")
     end
+  elseif (msg == "errors" or msg:match("^errors%s")) and MW.Errors then
+    MW.Errors.Slash(raw:sub(7))   -- errors the add-ons caught (Errors.lua)
   elseif msg == "sales" then
     if MW.Charts then MW.Charts.ShowMySales() end
   elseif msg:match("^chat") then
@@ -2240,7 +2243,7 @@ function MW.StatusLines()
   end
   out[#out + 1] = "/mw (this window)  ·  /mw status  ·  /mw price <item> (or right-click it at the AH, Ctrl+right-click anywhere)  ·  /mw sales  ·  /mw scan  ·  /mw chat <tab>  ·  /mw auto (scan when the AH opens: " .. (DB.autoScan and "on" or "off") .. ")  ·  /mw tip (tooltip: "
     .. (DB.tooltip and "on" or "off") .. ")  ·  /mw hp (Hammerprice's tooltip too: " .. (DB.keepHammerprice and "yes" or "no")
-    .. ")  ·  /mw flips (on, off)  ·  /mw feedback <text>  ·  /mw log  ·  /mw on, off  ·  /mw minimap"
+    .. ")  ·  /mw flips (on, off)  ·  /mw feedback <text>  ·  /mw errors  ·  /mw log  ·  /mw on, off  ·  /mw minimap"
   return out
 end
 

@@ -4,7 +4,7 @@ Two WoW Forever addons (Interface 16001, Lua 5.1). These are the exact files ins
 
 - **Craftwright 1.0.0** (launched 6 Dec 2026, after 0.8.26): crafting, leveling and money planner. Only the owner (AJ) uses it. Needs Marketwright. Loads `Bindings.xml, Book.lua, Core.lua, Time.lua, Movement.lua, Profit.lua, UI.lua, GearSets.lua`. Saved variables: `CraftwrightDB`.
 - **Craftwright has its own recipe book (6 Dec 2026), and Hammerprice is being retired.** The owner: "it's time to completely break from hammerprice ... i dont even want it installed anymore". `Craftwright/Book.lua` (`CW.Book`) answers the calls Craftwright made of Hammerprice Crafting (`Known`, `Plan`, `Level`, `Trainer`, `Profession`) and of Hammerprice (`SkillLine`, `ICONS`, `Auto`, `Cooldowns`, `Trainers`, `Characters`). Recipes come from `Craftwright/Data.lua`, written by `tools/build_recipes.py` from WoW Forever's own game tables (wago.tools, build 1.60.1.71309; the list of tables is in the tool). Hammerprice has no license, so none of its code or data is copied. What it had that the game doesn't keep is read as you play: merchants' prices (`DB.vendor`), trainers' fees (`DB.trainerLists[npc][skill].fees`), each character's level and skill caps (`DB.charInfo`); what Hammerprice had kept of those is carried over once while it's still installed (`Book.CarryOver`, `DB.hpCarried`). Prices are Marketwright's. **Until `Data.lua` is built, Hammerprice Crafting's loaded recipes stand in** (`Interim` in `Book.lua`, read live, nothing copied): build the data, add `Data.lua` to the `.toc` before `Book.lua`, and delete `Interim`. Tests: `tests/unit_book.lua` (the real book, from `tests/book_data.lua`), `tests/test_build_recipes.py` (the tool, from `tests/book_tables`); every other test uses the stand-in book in `tests/stubs.lua` (`BOOK`), and none loads Hammerprice.
-- **Marketwright 1.0.0** (launched 6 Dec 2026, after 0.7.22): auction house scans, prices, sales counting, guild sharing. A few guildmates also run it, some on older builds. Loads `Marketwright.lua, Restore.lua, Kit.lua, AH.lua, Inventory.lua, Sync.lua, Record.lua, Recipes.lua, Crafters.lua, History.lua, Repair.lua, Charts.lua, Settings.lua`. Saved variables: `MarketwrightDB`.
+- **Marketwright 1.0.0** (launched 6 Dec 2026, after 0.7.22): auction house scans, prices, sales counting, guild sharing. A few guildmates also run it, some on older builds. Loads `Marketwright.lua, Restore.lua, Errors.lua, Kit.lua, AH.lua, Inventory.lua, Sync.lua, Record.lua, Recipes.lua, Crafters.lua, History.lua, Repair.lua, Charts.lua, Settings.lua`. Saved variables: `MarketwrightDB`.
 
 Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\`. The owner reloads with `/reload`. Adding a new file to a TOC has also worked with `/reload` on this client.
 
@@ -70,6 +70,24 @@ Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\Ad
     `MarketwrightDB.forge` and set aside after 3 days (`MW.FORGE_STALE`). A timing log for lag: after each
     sweep `/mw log` has "sweep work: pages, rows a page, ms in all, worst page", by who did the work
     (`MW.SweepWork`, the labels given to `MW.OnLook` and `MW.OnBrowseAll`).
+  - `Errors.lua` (Marketwright 1.1.2): errors in Marketwright's and Craftwright's own files, caught and sent to the
+    owner. The game's error handler is wrapped once as the file loads (third in the TOC) and the one before is always
+    called after, so BugSack and the game's window still work; with BugGrabber blocking the wrap, its
+    `BugGrabber_BugGrabbed` callback is used. Kept only when the message or stack names `Marketwright\` or
+    `Craftwright\` (either slash; `MarketwrightBrain\` isn't ours). Errors our own guards catch (each event
+    dispatcher's pcall in both add-ons, Craftwright's window renders, the book check) come in through `MW.Caught(err,
+    where)`, ours whatever they name, with "caught in <event>" for a stack. Each different error once
+    (`MarketwrightDB.errors`, the newest 30; a table's address doesn't make two), with a count, first and last time,
+    the message, 5 lines of stack and both add-ons' versions. Nothing in chat unless "Say in chat when an error is
+    caught" is ticked (`/mw errors notice`, `DB.errorNotice`, off). Sent to the collector as a new kind `E`
+    "id, by, versions, kind, rev, count, first, last, message" then the stack a line each, behind prices; the collector
+    keeps the newest of each (`MarketwrightDB.errorsIn`, 200) and answers `e` "by, id, rev", and a copy marks it sent
+    up to that rev. A new one goes within a minute of a collector being heard; a count that only grew goes when the
+    collector announces (10 minutes); one not answered isn't sent again for 10 minutes. `/mw feedback <text>` sends
+    them too. `/mw errors` (or the Errors button in `/mw`) lists them, newest first, the same message from many
+    guildmates as one line with the total count and who; Craftwright's book checks under "recipe book". `/mw errors
+    clear` (`clear all` on the collector: guildmates' too). Older copies ignore `E` and `e` (Sync only hands a kind to
+    a registered reader). Tests: `tests/mw_errors_test.lua`.
   - `Restore.lua`: a one-time data fix on the owner's copy. It has run. Leave it, and leave it second in the TOC, unless the owner says otherwise.
   - `Repair.lua`: one-time repairs on every copy (`MW.REPAIRS`, run once each, `MarketwrightDB.repaired`). The first takes the Dec 5 Booty Bay scan (7:47 PM) out of the Horde's market: scan, sales, prices, searches, deposits. Checked against the owner's saved data from before it: every price history entry and the day's sales match. Safe to delete once every copy has run it.
 

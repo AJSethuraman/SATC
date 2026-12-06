@@ -89,3 +89,4 @@ unit_feeddemand.lua
 mw_fullname_test.lua
 mw_feedback_test.lua
 unit_book.lua
+mw_errors_test.lua

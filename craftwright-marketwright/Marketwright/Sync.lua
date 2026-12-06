@@ -390,7 +390,7 @@ local function Got(sender, kind, text)
   elseif kind == "h" then GotHello(sender, text, true)
   elseif custom[kind] then
     local ok, err = pcall(custom[kind], Short(sender), text)
-    if not ok then I.Log("sync %s error: %s", kind, tostring(err)) end
+    if not ok then I.Log("sync %s error: %s", kind, tostring(err)) if MW.Caught then MW.Caught(err, "sync " .. kind) end end
   end
 end
 

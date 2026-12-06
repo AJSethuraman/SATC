@@ -1602,7 +1602,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
   if not fn then return end
   if event ~= "PLAYER_LOGIN" and not F.ready then return end
   local ok, err = pcall(fn, ...)
-  if not ok then Log("flips %s error: %s", event, tostring(err)) end
+  if not ok then Log("flips %s error: %s", event, tostring(err)) if MW.Caught then MW.Caught(err, "flips " .. event) end end
 end)
 
 -- A search's answer: the order book (what a stack's price is asked against), and a check's or the watch's answer.
