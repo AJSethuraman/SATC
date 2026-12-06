@@ -126,3 +126,58 @@ def test_the_key_can_be_ctrl(g):
     g.right_click_bag(0, 1)
     g.run()
     assert g.count("bags", LINEN) == 0
+
+
+def test_quiet_for_guildies(g):
+    """No chat when it loads, no debug lines and no chat tab of its own unless debug is turned on."""
+    assert g.out == []
+    linen_in_bags(g)
+    g.at("guild")
+    g.hold("alt")
+    g.right_click_bag(0, 1)
+    g.run(30)
+    assert g.count("guild", LINEN) == 47
+    assert g.tabs == [], "no AAO chat tab"
+    assert [line for line in g.out if "AAO" in line or "queued" in line or "right-click:" in line] == []
+    assert len(g.out) == 1 and "Deposited" in g.out[0], g.out
+
+
+def test_debug_is_kept_and_read_once_the_save_is_in():
+    game = Game()
+    game.bags()
+    game.item(LINEN, "Linen Cloth", sell=13)
+    game.load()
+    game.lua_do("AllAtOnceDB = { debug = true }")   # the save, after the file has run
+    game.fire("ADDON_LOADED", "AllAtOnce")
+    game.put(0, 1, LINEN, 20)
+    game.at("merchant")
+    game.hold("alt")
+    game.right_click_bag(0, 1)
+    game.run()
+    assert game.tabs == ["AAO"], "debug on from the save: its lines go to their own chat tab"
+    game.lua_do('SlashCmdList.ALLATONCE("debug")')
+    assert game.g.AllAtOnceDB.debug is None, "turned off: kept off"
+
+
+def test_off_does_nothing_and_on_again_works(g):
+    linen_in_bags(g)
+    g.lua_do('SlashCmdList.ALLATONCE("off")')
+    assert g.g.AllAtOnceDB.off is True
+    g.at("merchant")
+    g.hold("alt")
+    g.right_click_bag(0, 1)
+    g.run()
+    assert g.count("bags", LINEN) == 47
+    g.lua_do('SlashCmdList.ALLATONCE("toggle")')
+    assert not g.g.AllAtOnceDB.off
+    g.right_click_bag(0, 1)
+    g.run()
+    assert g.count("bags", LINEN) == 0
+
+
+def test_help_is_short_lines(g):
+    g.lua_do('SlashCmdList.ALLATONCE("")')
+    lines = [line.replace("|cff66ccffAll At Once:|r ", "") for line in g.out]
+    assert len(lines) >= 4
+    assert any("guild bank" in line for line in lines)
+    assert all(len(line) <= 70 for line in lines), lines

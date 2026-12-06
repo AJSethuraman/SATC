@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: All At Once
-## Notes: Hold Alt and right-click an item: at a vendor it sells every stack of it, at the bank it deposits every stack of it (from your bags) or withdraws every stack of it (from the bank).
+## Notes: Alt + right-click an item to sell, bank or guild-bank every stack of it at once.
 ## Author: AJ
-## Version: 0.1.0
+## Version: 0.2.0
 ## SavedVariables: AllAtOnceDB
 
 AllAtOnce.lua

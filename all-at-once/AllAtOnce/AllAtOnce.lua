@@ -1,4 +1,3 @@
-print("|cff66ccffAll At Once:|r file is running")
 -- All At Once.
 -- Hold the modifier (Alt by default) and right-click an item:
 --   at a vendor      a bag item: every stack of it is sold
@@ -8,6 +7,7 @@ print("|cff66ccffAll At Once:|r file is running")
 -- Moving items between containers is not a protected call, so the later stacks go one at a time on a timer
 -- (the same way Hammerprice does it), each waiting for the last to land.
 --   /allatonce key alt|ctrl|shift    choose the modifier
+--   /allatonce on|off|toggle         turn it on or off (AllAtOnceDB.off)
 
 AllAtOnceDB = AllAtOnceDB or {}
 
@@ -20,7 +20,7 @@ local PATIENCE = 20            -- steps (3 s) to wait for one move or sale to la
 local EPIC = 4                 -- selling skips this quality and above
 
 local atMerchant, atBank, atGuild = false, false, false
-local debug = true            -- on until the guild bank is confirmed working; /allatonce debug toggles
+local debug = false            -- off unless you turn it on (/allatonce debug); read from the save at ADDON_LOADED
 local run                      -- the job in progress, or nil
 local mine = false             -- true while this addon is the one calling UseContainerItem
 
@@ -430,7 +430,7 @@ if GameTooltip then
 end
 
 local function Trigger(bag, slot, includeClicked, knownItemID)
-    if mine or run or not Modifier() then return end
+    if AllAtOnceDB.off or mine or run or not Modifier() then return end
     if not (atMerchant or atBank or GuildOpen()) then return end
     local info = C_Container.GetContainerItemInfo(bag, slot)
     local itemID = knownItemID or (info and info.itemID)
@@ -470,7 +470,7 @@ hooksecurefunc(C_Container, "UseContainerItem", function(bag, slot) Trigger(bag,
 -- Path 2: the mouse click itself. Alt, Ctrl and Shift are all "modified click" keys, so the game may never call
 -- UseContainerItem for them; watch the right mouse button going up while the tooltip shows a bag or guild bank item.
 local function TriggerGuild(tab, slot, knownItemID)
-    if run or not Modifier() or not GuildOpen() then return end
+    if AllAtOnceDB.off or run or not Modifier() or not GuildOpen() then return end
     local itemID = knownItemID or GuildItemID(tab, slot)
     if not itemID then return end
     Start("gwithdraw", itemID, GuildStacks(tab, itemID), nil, tab)
@@ -495,7 +495,7 @@ mouse:SetScript("OnEvent", function(_, event, button)
             .. " guild=" .. tostring(GuildOpen()) .. " pointing at " .. (target and (target.kind .. " " .. tostring(target.bag or target.tab)
             .. "/" .. tostring(target.slot) .. " item " .. tostring(target.itemID)) or "nothing"))
     end
-    if run or not Modifier() or not (atMerchant or atBank or GuildOpen()) or not target then return end
+    if AllAtOnceDB.off or run or not Modifier() or not (atMerchant or atBank or GuildOpen()) or not target then return end
     if target.kind == "guild" then TriggerGuild(target.tab, target.slot, target.itemID)
     elseif target.kind == "bag" then Trigger(target.bag, target.slot, true, target.itemID) end
 end)
@@ -504,6 +504,7 @@ end)
 -- Events and settings
 
 local ev = CreateFrame("Frame")
+ev:RegisterEvent("ADDON_LOADED")
 ev:RegisterEvent("MERCHANT_SHOW")
 ev:RegisterEvent("MERCHANT_CLOSED")
 ev:RegisterEvent("BANKFRAME_OPENED")
@@ -514,6 +515,11 @@ pcall(ev.RegisterEvent, ev, "GUILDBANKBAGSLOTS_CHANGED")
 ev:RegisterEvent("GUILDBANKFRAME_OPENED")
 ev:RegisterEvent("GUILDBANKFRAME_CLOSED")
 ev:SetScript("OnEvent", function(_, event, arg1)
+    if event == "ADDON_LOADED" then
+        -- the saved settings are in only now, after the file has run
+        if arg1 == "AllAtOnce" then AllAtOnceDB = AllAtOnceDB or {} debug = AllAtOnceDB.debug and true or false end
+        return
+    end
     if event == "MERCHANT_SHOW" then atMerchant = true
     elseif event == "MERCHANT_CLOSED" then atMerchant = false
     elseif event == "BANKFRAME_OPENED" then atBank = true
@@ -533,20 +539,27 @@ end)
 SLASH_ALLATONCE1 = "/allatonce"
 SlashCmdList["ALLATONCE"] = function(msg)
     local key = string.match(string.lower(msg or ""), "^key%s+(%a+)")
-    if string.lower(msg or "") == "log" then
+    local word = string.lower(string.match(msg or "", "^%s*(%S*)") or "")
+    if word == "on" or word == "off" or word == "toggle" then
+        if word == "toggle" then AllAtOnceDB.off = not AllAtOnceDB.off else AllAtOnceDB.off = word == "off" end
+        if AllAtOnceDB.off then run = nil end
+        Print(AllAtOnceDB.off and "off." or "on.")
+    elseif string.lower(msg or "") == "log" then
         ShowLog()
     elseif string.lower(msg or "") == "debug" then
         debug = not debug
+        AllAtOnceDB.debug = debug or nil
         Print("debug " .. (debug and "on" or "off") .. ". merchant=" .. tostring(atMerchant) .. " bank=" .. tostring(atBank) .. " guild=" .. tostring(GuildOpen()) .. " (event " .. tostring(atGuild) .. ", frame " .. tostring(GuildBankFrame ~= nil) .. ", slotbutton " .. tostring(GuildBankColumn1Button1 ~= nil) .. ")"
             .. " modifier=" .. (AllAtOnceDB.key or "alt") .. " down=" .. tostring(Modifier()))
     elseif key == "alt" or key == "ctrl" or key == "shift" then
         AllAtOnceDB.key = key
         Print("modifier is now " .. key .. ".")
     else
-        Print("hold " .. (AllAtOnceDB.key or "alt") .. " and right-click an item: sells every stack at a vendor; "
-            .. "deposits every stack (bag item) or withdraws every stack (bank item) at the bank. "
-            .. "/allatonce key alt|ctrl|shift changes the modifier.")
+        local k = AllAtOnceDB.key or "alt"
+        Print((AllAtOnceDB.off and "off. /allatonce on turns it on." or "on.") .. " " .. k:sub(1, 1):upper() .. k:sub(2) .. " + right-click an item:")
+        Print("At a vendor: sells every stack.")
+        Print("At the bank: banks every stack, or takes every stack out.")
+        Print("At the guild bank: the same, with the tab on screen.")
+        Print("/allatonce key alt, ctrl or shift. /allatonce off. /allatonce log.")
     end
 end
-
-Print("loaded. Hold " .. (AllAtOnceDB.key or "alt") .. " and right-click an item at a vendor or bank. /allatonce log shows what it did; debug lines go to the AAO chat tab.")
