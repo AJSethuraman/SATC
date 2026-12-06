@@ -8,6 +8,9 @@ import shutil
 import subprocess
 
 WINDOWS = r'C:\Program Files\Tailscale\tailscale.exe'
+# tailscale.exe is a console program: started from pythonw it flashes a window, which can take focus from the game.
+# The owner, 6 Dec 2026: "i just saw a command prompt screen come up momentarily".
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
 def tailscale():
@@ -20,7 +23,7 @@ def send(path, device, log=None):
     """True when Tailscale took the file. The file keeps its name at the other end."""
     try:
         r = subprocess.run([tailscale(), 'file', 'cp', path, device + ':'], capture_output=True, text=True,
-                           timeout=600)
+                           timeout=600, creationflags=NO_WINDOW)
     except (OSError, subprocess.TimeoutExpired) as e:
         if log:
             log('send %s to %s: %s' % (os.path.basename(path), device, e))

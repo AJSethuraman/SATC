@@ -305,3 +305,19 @@ def test_the_running_forge_switches_to_the_new_code_without_a_restart(tmp_path):
     assert 'running the new code' in log
     assert 'NEW CODE RUNNING with the new signing.py' in log   # what it imports was reloaded too
     assert marker in (run / 'forge.py').read_text(encoding='utf-8')
+
+
+def test_sending_opens_no_window(monkeypatch):
+    # tailscale.exe is a console program; started from pythonw it flashed a window over the game
+    import subprocess
+    import link
+    seen = {}
+
+    def run(cmd, **kw):
+        seen.update(kw)
+        return subprocess.CompletedProcess(cmd, 0, '', '')
+    monkeypatch.setattr(subprocess, 'run', run)
+    assert link.send('x.lua', 'satc-forge') is True
+    assert seen.get('creationflags') == link.NO_WINDOW
+    if os.name == 'nt':
+        assert link.NO_WINDOW == 0x08000000
