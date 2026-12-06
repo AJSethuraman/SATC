@@ -122,20 +122,27 @@ check(B.Trainer.Cost(2385) == 50, "and used")
 Hammerprice.db.trainers[2385].cost = 70
 check(not B.CarryOver() and B.Trainer.Cost(2385) == 50, "once only")
 
--- with no data file yet: Hammerprice Crafting's loaded recipes stand in, read as the game runs
-local data = CW.DATA
-CW.DATA = nil
+-- Hammerprice Crafting loaded beside it changes nothing: the book is the data file's alone
 Hammerprice.Craft = { Known = {
   Skills = function() return { "Cooking" } end,
   Recipes = function(sk) return sk == "Cooking" and { { spell = 2538, item = 2679, makes = 1, reagents = { 2672, 1 }, yellow = 45, grey = 65, rank = 1 } } or {} end,
 } }
 Hammerprice.RecipeItems = { [2538] = { 2697 } }
 B.Reset()
-check(B.Known.Recipe(2538) and B.Known.Recipe(2538).item == 2679 and B.Known.Recipe(2538).grey == 65, "interim: its recipes")
-check(B.Level.Source(2538).items[1] == 2697, "interim: its recipe items")
-CW.DATA = data
+check(B.Known.Recipe(2538) == nil and B.Known.Recipe(3275), "only the data file's recipes")
 Hammerprice = nil
-B.Reset()
-check(B.Known.Recipe(2538) == nil and B.Known.Recipe(3275), "the data file, once it's there")
+
+-- the real file, as the game loads it (Craftwright/Data.lua, from build 1.60.1.71309's tables)
+local real = {}
+assert(loadfile(ADDON_ROOT .. "/Data.lua"))("Craftwright", real)
+local n, profs = 0, 0
+for _, list in pairs(real.DATA.recipes) do profs = profs + 1 n = n + #list end
+check(real.DATA.build == "1.60.1.71309" and n > 2400 and profs >= 12, "the real book: " .. n .. " recipes over " .. profs)
+local function find(skill, spell)
+  for _, l in ipairs(real.DATA.recipes[skill] or {}) do if l:match("^" .. spell .. ",") then return l end end
+end
+check(find("First Aid", 3275) == "3275,1251,1,1,1,30,60,2589:1", "Linen Bandage, as the game has it")
+check(find("Mining", 2657) == "2657,2840,1,1,1,25,70,2770:1", "Smelt Copper")
+check(real.DATA.teach[2389] == "2598" and real.DATA.teach[2545] == "2698", "Pattern: Red Linen Robe and Recipe: Cooked Crab Claw teach theirs")
 
 print(fails == 0 and "BOOK OK" or ("BOOK FAILS " .. fails))

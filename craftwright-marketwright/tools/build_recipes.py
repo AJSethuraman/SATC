@@ -13,6 +13,8 @@ Save these in one folder, then run:
     ItemEffect.csv         and what that use casts (a recipe item: the spell that teaches the recipe)
     SpellCooldowns.csv     crafts with a cooldown of their own (optional)
     SpellCategories.csv    which share one (optional)
+    ItemSparse.csv         the skill a recipe item asks for: where a recipe it teaches is learned (optional; without
+                           it, most recipes have no learned-at, and Craftwright uses a trainer's or yellow)
 
 It took the place of Hammerprice Crafting's list. The owner, 6 Dec 2026: "it's time to completely break from
 hammerprice". Nothing here is guessed: a recipe the tables don't give a yellow and grey for has none, and Craftwright
@@ -28,6 +30,7 @@ CREATE_ITEM, LEARN_SPELL = 24, 36
 PROFESSION_CATEGORIES = {9, 11}   # SkillLine.CategoryID: secondary skills, professions
 CLASS_PROFESSIONS = {"Poisons"}   # a class skill that crafts like a profession
 ON_USE = 0                        # ItemEffect.TriggerType: on use (a recipe item is used to learn it)
+LEARNS = 6                        # ItemEffect.TriggerType: the spell the item teaches (most recipe items say it so)
 
 
 def _rows(folder, name, required=True):
@@ -97,16 +100,22 @@ def build(folder):
         if not is_profession(line) or spell in seen_spell or spell not in reagents:
             continue
         skill = name_of(line)
-        if not skill:
+        if not skill or "[DNT]" in skill:   # the game's own test lines ("do not translate")
             continue
         seen_spell.add(spell)
         used_lines.add(line)
         item, count = made(spell)
         rank, yellow, grey = _int(r.get("MinSkillLineRank")), _int(r.get("TrivialSkillLineRankLow")), \
             _int(r.get("TrivialSkillLineRankHigh"))
+        learned_with = _int(r.get("AcquireMethod")) in (1, 2)   # with the profession, or on reaching its rank
+        # WoW Forever's tables say 1 here for nearly every recipe (7,837 of 7,845 rows on build 1.60.1.71309), so a 1
+        # says nothing unless the recipe comes with the profession: none, and Craftwright takes a trainer's rank or
+        # where it turns yellow instead
+        if rank <= 1 and not learned_with:
+            rank = 0
         mats = ";".join(f"{i}:{n}" for i, n in reagents[spell])
         recipes[skill].append((spell, f"{spell},{item},{count},{count},{rank},{yellow},{grey},{mats}"))
-        if _int(r.get("AcquireMethod")) in (1, 2):   # learned with the profession, or on reaching its rank
+        if learned_with:
             auto.append(spell)
     # every line of a profession we have recipes for: Forever's tier lines and the game's own
     names = {name_of(l) for l in used_lines}
@@ -133,7 +142,7 @@ def build(folder):
     teach = defaultdict(set)
     for r in _rows(folder, "ItemXItemEffect"):
         ie = item_effects.get(_int(r["ItemEffectID"]))
-        if not ie or _int(ie.get("TriggerType")) != ON_USE:
+        if not ie or _int(ie.get("TriggerType")) not in (ON_USE, LEARNS):
             continue
         learned = teaches.get(_int(ie["SpellID"]))
         if learned is None and _int(ie["SpellID"]) in seen_spell:
@@ -152,6 +161,22 @@ def build(folder):
             key = f"c{cats[spell]}" if cats.get(spell) else f"s{spell}"
             cooldowns[key]["skill"] = skill_of[spell]
             cooldowns[key]["spells"][spell] = ms // 1000
+
+    # the skill a recipe is learned at, for one a recipe item teaches: the skill the item asks for (the lowest, when
+    # several teach it). Matched Hammerprice's on 1,542 of 1,544 recipes both had (the other two: an older build's)
+    asks = {}
+    wanted = {i for items in teach.values() for i in items}
+    for r in _rows(folder, "ItemSparse", False):
+        i = _int(r["ID"])
+        if i in wanted and _int(r.get("RequiredSkillRank")) > 0:
+            asks[i] = _int(r["RequiredSkillRank"])
+    for skill, lst in recipes.items():
+        for n, (spell, line) in enumerate(lst):
+            f = line.split(",")
+            ranks = [asks[i] for i in teach.get(spell, ()) if i in asks]
+            if f[4] == "0" and ranks:
+                f[4] = str(min(ranks))
+                lst[n] = (spell, ",".join(f))
 
     out_recipes = {s: [line for _, line in sorted(lst)] for s, lst in recipes.items()}
     counts = {s: len(v) for s, v in out_recipes.items()}

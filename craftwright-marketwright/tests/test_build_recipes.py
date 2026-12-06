@@ -19,7 +19,11 @@ def test_recipes():
     assert r["Tailoring"] == ["2385,2580,1,1,15,35,55,2996:2;2320:1", "1244431,4239,3,3,0,70,90,2996:4"]
     assert r["Enchanting"] == ["7421,0,1,1,1,10,40,6217:1;10940:1"], "an enchant: makes no item"
     assert "Poisons" in r, "a class skill that crafts"
+    assert r["Poisons"][1].split(",")[4] == "75", "learned at: the lowest skill its recipe items ask for"
+    assert r["Tailoring"][0].split(",")[4] == "15", "the table's own learned-at comes first"
+    assert r["Tailoring"][1].split(",")[4] == "0", "no item asks a skill, the table says 1: unknown"
     assert "Frost" not in r, "a spell school isn't a profession"
+    assert not any("[DNT]" in s for s in r), "the game's test profession isn't one"
     assert not any("3908," in line for lines in r.values() for line in lines), "no materials: not a recipe"
 
 
@@ -33,8 +37,10 @@ def test_lines_icons_auto():
 
 def test_recipe_items():
     d = B.build(TABLES)
-    # an item whose use teaches a recipe; one used another way (TriggerType 1) doesn't count
-    assert d["teach"] == {2385: [4345], 1244431: [4346, 4347]}
+    # an item whose use teaches a recipe, or that names the recipe it teaches (TriggerType 6, as most do in WoW
+    # Forever's tables: 2,020 of them on build 1.60.1.71309); one used another way (TriggerType 1) doesn't count, nor
+    # one that teaches a spell that isn't a recipe
+    assert d["teach"] == {2385: [4345], 1244431: [4346, 4347, 4348], 9200: [4349, 4350]}
 
 
 def test_cooldowns():

@@ -20,43 +20,7 @@ CW.Book = B
 
 local function DB() return CW.DB and CW.DB() end
 
--- Until Data.lua is built from the game's tables, the recipes Hammerprice Crafting has loaded stand in, read as the
--- game runs (nothing of it is copied into Craftwright). Goes with Data.lua's first build.
-local function Interim()
-  local hp = rawget(_G, "Hammerprice")
-  local K = type(hp) == "table" and hp.Craft
-  if not (K and K.Known and K.Known.Skills and K.Known.Recipes) then return {} end
-  local d = { recipes = {}, teach = {}, lines = {}, icons = {}, cooldowns = {}, auto = "" }
-  for _, skill in ipairs(K.Known.Skills() or {}) do
-    local list = {}
-    for _, r in ipairs(K.Known.Recipes(skill) or {}) do
-      local mats = {}
-      for i = 1, #(r.reagents or {}), 2 do mats[#mats + 1] = r.reagents[i] .. ":" .. r.reagents[i + 1] end
-      local n = math.floor(r.makes or 1)
-      list[#list + 1] = table.concat({ r.spell, r.item or 0, n, n, r.rank or 0, r.yellow or 0, r.grey or 0,
-                                       table.concat(mats, ";") }, ",")
-    end
-    d.recipes[skill] = list
-  end
-  for spell, items in pairs(type(hp.RecipeItems) == "table" and hp.RecipeItems or {}) do
-    d.teach[spell] = type(items) == "table" and table.concat(items, ",") or tostring(items)
-  end
-  local who = hp.Who or {}
-  for line, name in pairs(type(who.SKILL_LINES) == "table" and who.SKILL_LINES or {}) do d.lines[line] = name end
-  for name, icon in pairs(type(who.PROFESSION_ICONS) == "table" and who.PROFESSION_ICONS or {}) do d.icons[name] = icon end
-  local auto = {}
-  for sp in pairs(type(hp.RecipeAuto) == "table" and hp.RecipeAuto or {}) do auto[#auto + 1] = sp end
-  d.auto = table.concat(auto, ",")
-  d.cooldowns = type(hp.Cooldowns) == "table" and hp.Cooldowns or {}
-  return d
-end
-
-local interim
-local function Data()
-  if CW.DATA then return CW.DATA end
-  if not interim or not next(interim.recipes or {}) then interim = Interim() end
-  return interim
-end
+local function Data() return CW.DATA or {} end
 
 ---------------------------------------------------------------------------------------------------------------------
 -- The data, read once. A recipe: "spell,item,min,max,rank,yellow,grey,id:n;id:n" (item 0 for an enchant, rank 0 when
@@ -94,7 +58,7 @@ local function Parse()
 end
 
 -- for tests: read the data again
-function B.Reset() recipes, bySkill, skills, makers, interim = nil, nil, nil, nil, nil B.known = {} B.Load() end
+function B.Reset() recipes, bySkill, skills, makers = nil, nil, nil, nil B.known = {} B.Load() end
 
 ---------------------------------------------------------------------------------------------------------------------
 -- What Craftwright took from Hammerprice itself
@@ -610,7 +574,7 @@ function B.CheckSummary(e)
   local parts = { e.checked .. " checked", e.differ == 0 and "all match the book" or (e.differ .. " differ") }
   if (e.notListed or 0) > 0 then parts[#parts + 1] = e.notListed .. " more in the book the game doesn't list" end
   if (e.unanswered or 0) > 0 then parts[#parts + 1] = e.unanswered .. " the game didn't answer" end
-  return e.skill .. ": " .. table.concat(parts, ", ") .. (e.standIn and " (Hammerprice's book standing in)" or "")
+  return e.skill .. ": " .. table.concat(parts, ", ")
 end
 
 local function Finish(c)
@@ -627,8 +591,7 @@ local function Finish(c)
     end
   end
   local e = { at = CW.Now(), char = CW.Char(), skill = c.skill, listed = #c.ids, checked = c.checked, differ = c.differ,
-              notListed = c.notListed, unanswered = c.unanswered, found = c.found, frames = c.frames,
-              standIn = not CW.DATA or nil }
+              notListed = c.notListed, unanswered = c.unanswered, found = c.found, frames = c.frames }
   local d = DB()
   if d then
     d.bookCheck = type(d.bookCheck) == "table" and d.bookCheck or {}
@@ -734,8 +697,6 @@ ev:SetScript("OnEvent", function(_, e)
     pcall(B.RecordMerchant)
     return
   end
-  -- every add-on is loaded by now: the interim recipes can be read (see Interim)
-  if e == "PLAYER_LOGIN" and not CW.DATA then B.Reset() end
   if e ~= "PLAYER_LEVEL_UP" then B.Forget() end
   pcall(B.Note)
 end)

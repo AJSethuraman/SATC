@@ -13,7 +13,7 @@
     "folder": "craftwright-marketwright/Craftwright",
     "tests": "craftwright-marketwright",
     "command": "/cw",
-    "blurb": "Plans your profession leveling and finds crafts that make money. Needs Marketwright and Hammerprice."
+    "blurb": "Plans your profession leveling and finds crafts that make money. Needs Marketwright."
   },
   {
     "name": "DezzStreak",
