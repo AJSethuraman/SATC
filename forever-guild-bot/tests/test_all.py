@@ -2457,8 +2457,9 @@ def test_lookup_is_for_officers_only(tmp_path):
     assert checks, "the /lookup command must carry the Manage Events check"
 
 
-def _addon_repo(root, lua="print(1)", note="Gizmo: first build"):
-    """A tiny git repository holding one add-on, committed to main. Call again to land a patch."""
+def _addon_repo(root, lua="print(1)", note="Gizmo: first build", version=None):
+    """A tiny git repository holding one add-on, committed to main (or whatever branch is checked out). Call again
+    to land a patch. version: the .toc's ## Version line, if given."""
     import subprocess
     git = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t",
                                      "-c", "commit.gpgsign=false", *a], check=True, capture_output=True)
@@ -2466,7 +2467,8 @@ def _addon_repo(root, lua="print(1)", note="Gizmo: first build"):
     if not d.exists():
         d.mkdir(parents=True)
         git("init", "-q", "-b", "main")
-    (d / "Gizmo.toc").write_text("## Interface: 16001\n## Title: Gizmo\nGizmo.lua\n", encoding="utf-8")
+    (d / "Gizmo.toc").write_text("## Interface: 16001\n## Title: Gizmo\n"
+                                 + (f"## Version: {version}\n" if version else "") + "Gizmo.lua\n", encoding="utf-8")
     (d / "Gizmo.lua").write_text(lua, encoding="utf-8")
     (d / "notes.md").write_text("not for the game", encoding="utf-8")
     git("add", "-A")
@@ -2509,12 +2511,19 @@ def test_nothing_is_offered_but_the_guild_list():
     assert A.CATALOG == ()
 
 
+def _view(cls, *args):
+    """Build a Discord view inside an event loop (older discord.py needs a running loop to make one)."""
+    async def make():
+        return cls(*args)
+    return asyncio.run(make())
+
+
 def _pick(bot, uid, key):
     """Pick an add-on from the /addons dropdown. Returns what the bot sent (zip, text, the updates button)."""
     from guildbot.bot import AddonsView
     ix, sent = _cmd_ix(uid)
     ix.data = {"values": [key]}
-    sel = [c for c in AddonsView(bot).children if hasattr(c, "options")][0]
+    sel = [c for c in _view(AddonsView, bot, uid).children if hasattr(c, "options")][0]   # the menu as this player sees it
     assert key in [o.value for o in sel.options]
     asyncio.run(sel.callback(ix))
     return sent[-1]
@@ -2532,8 +2541,10 @@ def _addon_bot(tmp_path, monkeypatch):
     g = _gizmo()
     monkeypatch.setattr(A, "REPO", tmp_path / "repo")
     monkeypatch.setattr(A, "REF", "main")
+    monkeypatch.setattr(A, "TEST_REF", "next")                            # the test track: no such branch until made
     monkeypatch.setattr(A, "CATALOG", (g,))
     monkeypatch.setattr(A, "_listed", ())
+    monkeypatch.setattr(A, "_listed_test", ())
     monkeypatch.setattr(A, "fetch", lambda root=None: None)               # nothing to fetch from in a test
     db = make_db(tmp_path)
     return db, _bot(db)
@@ -2562,7 +2573,7 @@ def test_addons_lists_privately_hands_over_the_latest_and_says_when_yours_is_out
     _addon_repo(tmp_path / "repo", lua="print(2)", note="Gizmo: faster bolts")   # a patch merges
     ix, sent = _cmd_ix(9)
     asyncio.run(cmd(ix))
-    assert "A newer build is out" in sent[-1]["embed"].fields[0].value and "Faster bolts" in sent[-1]["embed"].fields[0].value
+    assert "A newer version is out" in sent[-1]["embed"].fields[0].value and "Faster bolts" in sent[-1]["embed"].fields[0].value
     ix, sent = _cmd_ix(10)                                               # someone who never took it is not told
     asyncio.run(cmd(ix))
     assert "newer" not in sent[-1]["embed"].fields[0].value
@@ -2570,11 +2581,15 @@ def test_addons_lists_privately_hands_over_the_latest_and_says_when_yours_is_out
 
 def test_a_new_build_messages_only_those_who_asked_and_only_once(tmp_path, monkeypatch):
     """Patches are frequent, so messages are opt-in and rationed: whoever took it with updates on hears once per
-    new build and at most once a day, with what changed. Nobody else is messaged, and turning it off stops it."""
+    new build and at most once a day, with what changed. Nobody else is messaged, and turning it off stops it.
+    These are testers, who hear about every change on their track (with no test branch, that is release);
+    release-track players hear about full releases only (test_addon_tracks.py)."""
     from types import SimpleNamespace
     from guildbot import addons as A
     _addon_repo(tmp_path / "repo")
     db, bot = _addon_bot(tmp_path, monkeypatch)
+    for uid in (1, 2, 3):
+        db.set_addon_tester(uid, True, utcnow())
     cmd = bot.tree.get_command("addons").callback
     def take(uid, press=0):
         got = _pick(bot, uid, "gizmo")
@@ -2642,7 +2657,7 @@ def test_an_addon_pushed_to_the_guild_list_is_offered_without_a_restart(tmp_path
     assert [a.key for a in A.catalog()] == ["gizmo"]
     assert A.by_key("gizmo") is A.by_key("GIZMO DELUXE") is A.catalog()[0]
     from guildbot.bot import AddonsView
-    sel = [c for c in AddonsView(bot).children if hasattr(c, "options")][0]
+    sel = [c for c in _view(AddonsView, bot).children if hasattr(c, "options")][0]
     assert [(o.label, o.value) for o in sel.options] == [("Gizmo Deluxe", "gizmo")]
     got = _pick(bot, 9, "gizmo")
     assert got["file"].filename == "Gizmo.zip" and "`/gizmo`" in got["content"]

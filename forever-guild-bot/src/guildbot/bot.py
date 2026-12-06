@@ -511,6 +511,28 @@ class AddonRelease:
     zip: bytes
     interface: str | None
     changes: list
+    version: str | None = None      # the .toc's ## Version
+    track: str = A.RELEASE          # which track this copy came from
+
+
+def addon_label(rel: AddonRelease) -> str:
+    """How a copy is named to players: "version 1.1.0", and for a test copy "test version 1.1.1 (build `abc1234`)",
+    since a test copy can keep its version number while it changes."""
+    if rel.track == A.TEST:
+        return f"test version {rel.version} (build `{rel.build}`)" if rel.version else f"test build `{rel.build}`"
+    return f"version {rel.version}" if rel.version else f"build `{rel.build}`"
+
+
+def addon_mine_label(row) -> str:
+    """What someone has, from their download record."""
+    if row["track"] == A.TEST:
+        return f"test version {row['version']}" if row["version"] else f"test build `{row['build']}`"
+    return f"version {row['version']}" if row["version"] else f"build `{row['build']}`"
+
+
+TESTING_ON = ("You're testing. Where an add-on has a newer test version, you get that one. Test versions may have "
+              "bugs; tell whoever made it what broke.")
+TESTING_OFF = "Want to try new versions before everyone else? Press **Test new versions** below."
 
 
 CLAIM_HINT = ("Not claimed yet? `/link` your character to sign up for raids, see your Legacy points, "
@@ -582,26 +604,40 @@ def gaps_for(db: Database, profession: str) -> discord.Embed:
 
 
 async def addons_overview(bot: "GuildBot", uid: int) -> discord.Embed:
-    """What /addons shows first: each add-on, how to start it, and whether yours is the latest."""
+    """What /addons shows first: each add-on, its version, how to start it, and whether yours is the latest.
+    A tester sees the copy of their track: the test version where there is a newer one."""
     db = bot.db
-    mine, counts, notify = db.addon_builds(uid), db.addon_download_counts(), db.addon_notify(uid)
+    mine, counts, notify = db.addon_mine(uid), db.addon_download_counts(), db.addon_notify(uid)
+    testing = db.addon_tester(uid)
     e = discord.Embed(title="The guild's own add-ons",
-                      description="Made in the guild, free, and entirely optional. Pick one below to download it.")
-    for a in A.catalog():
-        rel = await bot.addon_release(a)
+                      description="Made in the guild, free, and entirely optional. Pick one below to download it.\n\n"
+                                  + (TESTING_ON if testing else TESTING_OFF))
+    tracks = await bot.addon_heads() if testing else None
+    for a in A.catalog(testing):
+        rel = await bot.addon_for(a, testing, tracks)
         if rel is None:
             e.add_field(name=a.title, value="Not available right now.", inline=False)
             continue
         have = mine.get(a.key)
-        status = ("You have the latest." if have == rel.build else
-                  "**A newer build is out**: pick it below to update." if have else "")
+        if have is None:
+            status = ""
+        elif have["build"] == rel.build:
+            status = "You have the latest."
+        elif (rel.track == A.RELEASE and have["track"] == A.TEST and A.version_key(have["version"])
+              and A.version_key(rel.version) and A.version_key(have["version"]) > A.version_key(rel.version)):
+            status = f"You have {addon_mine_label(have)}, newer than the released one."
+        else:
+            status = f"**A newer version is out** (you have {addon_mine_label(have)}): pick it below to update."
         if have and notify.get(a.key):
-            status += " You'll get a message when it's updated."
+            status += (" You'll get a message when it's updated." if testing else
+                       " You'll get a message when there's a full release.")
         n = counts.get(a.key, 0)
         last = f"Last updated {rel.changes[0]}" if rel.changes else ""
-        e.add_field(name=a.title, value="\n".join(x for x in (
-            a.blurb, f"Start it with `{a.start}`. Build `{rel.build}`"
-            + (f", {n} guildie{'s have' if n != 1 else ' has'} it." if n else "."), last,
+        label = addon_label(rel)
+        e.add_field(name=f"{a.title} {rel.version}" if rel.version else a.title, value="\n".join(x for x in (
+            a.blurb, f"Start it with `{a.start}`. {label[:1].upper()}{label[1:]}"
+            + (", newer than the released one" if rel.track == A.TEST else "")
+            + (f". {n} guildie{'s have' if n != 1 else ' has'} it." if n else "."), last,
             status.strip()) if x), inline=False)
     if not e.fields:
         e.description = "No add-ons to hand out right now."
@@ -609,19 +645,36 @@ async def addons_overview(bot: "GuildBot", uid: int) -> discord.Embed:
 
 
 class AddonsView(discord.ui.View):
-    """The dropdown under /addons: pick one and its zip arrives privately, with a button for update messages."""
+    """The dropdown under /addons: pick one and its zip arrives privately, with a button for update messages.
+    Below it, one button to join or leave the test track."""
 
-    def __init__(self, bot: "GuildBot"):
+    def __init__(self, bot: "GuildBot", uid: int | None = None):
         super().__init__(timeout=900)
         self.bot = bot
-        opts = [discord.SelectOption(label=a.title, value=a.key, description=a.blurb[:100]) for a in A.catalog()][:25]
+        testing = uid is not None and bot.db.addon_tester(uid)
+        opts = [discord.SelectOption(label=a.title, value=a.key, description=a.blurb[:100])
+                for a in A.catalog(testing)][:25]
         if opts:
             sel = discord.ui.Select(placeholder="Pick an add-on to download", options=opts)
             sel.callback = self._picked
             self.add_item(sel)
+        b = discord.ui.Button(label="Back to released versions" if testing else "Test new versions",
+                              style=discord.ButtonStyle.secondary)
+        b.callback = self._testing
+        self.add_item(b)
 
     async def _picked(self, interaction: discord.Interaction) -> None:
         await send_addon(self.bot, interaction, interaction.data["values"][0])
+
+    async def _testing(self, interaction: discord.Interaction) -> None:
+        uid = interaction.user.id
+        on = not self.bot.db.addon_tester(uid)
+        self.bot.db.set_addon_tester(uid, on, utcnow())
+        text = ("You're on the test track: `/addons` now gives you the newest test version of each add-on where "
+                "there is one, and update messages (if you asked for them) cover every change." if on else
+                "You're back on released versions. Update messages now come only for full releases.")
+        await interaction.response.send_message(text, embed=await addons_overview(self.bot, uid),
+                                                view=AddonsView(self.bot, uid), ephemeral=True)
 
 
 class AddonFollow(discord.ui.View):
@@ -640,7 +693,9 @@ class AddonFollow(discord.ui.View):
         self.bot.db.set_addon_notify(interaction.user.id, self.key, on)
         a = A.by_key(self.key)
         title = a.title if a else self.key
-        text = (f"You'll get a message when there's a new build of {title} (at most one a day)." if on
+        tester = self.bot.db.addon_tester(interaction.user.id)
+        text = (f"You'll get a message when there's a new "
+                + ("version of " if tester else "full release of ") + f"{title} (at most one a day)." if on
                 else f"No more update messages about {title}.")
         await interaction.response.send_message(text, view=AddonFollow(self.bot, self.key, on), ephemeral=True)
 
@@ -648,25 +703,37 @@ class AddonFollow(discord.ui.View):
 async def send_addon(bot: "GuildBot", interaction: discord.Interaction, key: str) -> None:
     """Privately: the add-on's zip, what's new, install steps, and the update-messages button."""
     uid = interaction.user.id
+    testing = bot.db.addon_tester(uid)
     a = A.by_key(key)
-    rel = await bot.addon_release(a) if a else None
+    if a not in A.catalog(testing):     # a pick from an older menu (say, from before leaving the test track): only
+        a = None                        # what this player's track lists is handed out, whatever files a branch holds
+    rel = await bot.addon_for(a, testing) if a else None
     if rel is None:
         await interaction.response.send_message("That add-on isn't available right now.", ephemeral=True)
         return
     had = bot.db.addon_builds(uid).get(a.key)
     news = "\n".join(f"- {c}" for c in rel.changes[:3])
-    head = (f"**{a.title}**, build `{rel.build}`" + (" (the one you already have)" if had == rel.build else "")
-            + f"\n{a.blurb}"
+    if rel.track == A.TEST:
+        released = await bot.addon_release(a) if a in A.catalog() else None   # not on release yet: nothing to name
+        track =("This is the **test version**: newer than the released "
+                 + (addon_label(released) if released else "one") + ", and it may have bugs.")
+    elif testing:
+        track = "This is the **released version**: there's no newer test version of it right now."
+    else:
+        track = "This is the **released version**."
+    head = (f"**{a.title}**, {addon_label(rel)}" + (" (the one you already have)" if had == rel.build else "")
+            + f"\n{track}\n{a.blurb}"
             + (f"\n\n**What's new**\n{news}" if news else "")
             + "\n\n**Install**\n" + A.install_steps(a, rel.interface)
             + f"\n\nTo remove it, delete the `{a.name}` folder from AddOns.")
     on = bot.db.addon_notify(uid).get(a.key, False)
-    head += ("\n\nYou'll get a message when there's a new build." if on else
-             "\n\nWant a message when it's updated? Press the button below.")
+    news_kind = "new version" if testing else "full release"
+    head += (f"\n\nYou'll get a message when there's a {news_kind}." if on else
+             f"\n\nWant a message when there's a {news_kind}? Press the button below.")
     await interaction.response.send_message(head[:2000],
                                             file=discord.File(io.BytesIO(rel.zip), filename=f"{a.name}.zip"),
                                             view=AddonFollow(bot, a.key, on), ephemeral=True)
-    bot.db.record_addon_download(uid, a.key, rel.build, utcnow())
+    bot.db.record_addon_download(uid, a.key, rel.build, utcnow(), version=rel.version, track=rel.track)
 
 
 class GapsView(discord.ui.View):
@@ -856,52 +923,113 @@ class GuildBot(discord.Client):
         register_commands(self)
 
     ADDON_FETCH_MINUTES = 10
-    ADDON_DM_GAP = timedelta(hours=20)     # at most one "new build" message per add-on per person a day
+    ADDON_DM_GAP = timedelta(hours=20)     # at most one update message per add-on per person a day
 
-    async def addon_release(self, addon: "A.Addon"):
-        """The released build of an add-on (zip, build, interface, change notes), or None if it can't be read.
-        Packed once per build and kept, so asking again is cheap until the next patch lands."""
+    async def addon_release(self, addon: "A.Addon", track: str = A.RELEASE):
+        """An add-on's copy on one track (zip, build, interface, version, change notes), or None if it can't be read.
+        Packed once per build and kept, so asking again is cheap until the next push lands."""
         cache = self.__dict__.setdefault("_addon_cache", {})
+        ref, key = A.TRACK_REF[track], (addon.key, track)
         try:
-            build = await asyncio.to_thread(A.build_of, addon)
-            if cache.get(addon.key) is None or cache[addon.key].build != build:
-                data, build = await asyncio.to_thread(A.pack, addon)
-                interface = (await asyncio.to_thread(A.toc, addon)).get("Interface")
-                notes = await asyncio.to_thread(A.changes, addon)
-                cache[addon.key] = AddonRelease(build, data, interface, notes)
+            build = await asyncio.to_thread(A.build_of, addon, None, ref)
+            if cache.get(key) is None or cache[key].build != build:
+                data, build = await asyncio.to_thread(A.pack, addon, None, ref)
+                toc = await asyncio.to_thread(A.toc, addon, None, ref)
+                notes = await asyncio.to_thread(A.changes, addon, None, ref)
+                version = (toc.get("Version") or "").strip()[:20] or None
+                cache[key] = AddonRelease(build, data, toc.get("Interface"), notes, version, track)
         except Exception:
-            log.exception("reading add-on %s", addon.key)
+            log.exception("reading add-on %s (%s track)", addon.key, track)
             return None
-        return cache[addon.key]
+        return cache[key]
+
+    async def addon_heads(self) -> tuple[str, str]:
+        """Where the two tracks point now: a tester's copy is decided once per pair of heads, not on every ask."""
+        try:
+            return await asyncio.to_thread(A.heads)
+        except Exception:
+            log.exception("reading the add-on tracks")
+            return ("", "")
+
+    async def addon_track(self, addon: "A.Addon", testing: bool, heads: tuple[str, str] | None = None) -> str:
+        """Which track someone gets this add-on from: test only for a tester, and only while it is ahead there."""
+        if not testing:
+            return A.RELEASE
+        heads = heads if heads is not None else await self.addon_heads()
+        if not heads[1]:
+            return A.RELEASE
+        memo = self.__dict__.setdefault("_addon_ahead", {})
+        if memo.get("heads") != heads:                  # a push moved a track: decide again (and forget the old)
+            memo.clear()
+            memo["heads"] = heads
+        k = (addon.key, addon.folder)
+        if k not in memo:
+            try:
+                memo[k] = await asyncio.to_thread(A.newer_on_test, addon)
+            except Exception:
+                log.exception("comparing the tracks for %s", addon.key)
+                return A.RELEASE
+        return A.TEST if memo[k] else A.RELEASE
+
+    async def addon_for(self, addon: "A.Addon", testing: bool, heads: tuple[str, str] | None = None):
+        """The copy of an add-on someone gets: the test one for a tester while it is ahead, else the released one."""
+        return await self.addon_release(addon, await self.addon_track(addon, testing, heads))
 
     async def _watch_addons(self) -> None:
-        """Fetch main; tell whoever asked for it, once per build, that their add-on has a new build."""
+        """Fetch both tracks and the tags. Then message whoever asked for it, at most once a day per add-on: someone
+        on the release track when a full release (a new <Name>-x.y.0 tag) is out that they don't have, a tester
+        when their track's copy changes."""
         try:
             await asyncio.to_thread(A.fetch)
         except Exception as exc:
             log.warning("add-on fetch failed (serving the last fetched build): %s", exc)
         await asyncio.to_thread(A.refresh)              # the guild list on the branch: new add-ons, no restart
-        for a in A.catalog():
-            rel = await self.addon_release(a)
-            if rel is None:
-                continue
+        testers = self.db.addon_testers()
+        heads = await self.addon_heads()
+        released = {a.key for a in A.catalog()}
+        for a in A.catalog(testing=True):
+            rel = await self.addon_release(a) if a.key in released else None
+            full = None
+            if rel is not None:
+                try:
+                    full = await asyncio.to_thread(A.full_release, a)
+                except Exception as exc:
+                    log.warning("couldn't read the full releases of %s: %s", a.key, exc)
+            tst = await self.addon_for(a, True, heads)      # also warms the test copy, so a tester's ask is quick
             now = utcnow()
             quiet = (datetime.fromisoformat(now) - self.ADDON_DM_GAP).isoformat(timespec="seconds")
-            for row in self.db.addon_update_due(a.key, rel.build, quiet):
-                try:
-                    since = await asyncio.to_thread(A.changes, a, A.REPO, A.REF, row["at"])
-                except Exception:
-                    since = []
-                since = since or rel.changes[:3]                # a patch committed before they downloaded, merged after
-                text = (f"**{a.title}** has a new build (`{rel.build}`; you have `{row['build']}`)."
-                        + ("\n" + "\n".join(f"- {c}" for c in since[:8]) if since else "")
-                        + f"\nGet it with `/addons` and pick {a.title}. The button under the download stops these.")
+            for row in self.db.addon_followers(a.key, quiet):
+                if row["discord_id"] in testers:
+                    if tst is None or row["build"] == tst.build or row["told_build"] == tst.build:
+                        continue
+                    try:
+                        since = await asyncio.to_thread(A.changes, a, None, A.TRACK_REF[tst.track], row["at"])
+                    except Exception:
+                        since = []
+                    since = since or tst.changes[:3]            # a change committed before they downloaded, pushed after
+                    text = (f"**{a.title}** has a new {addon_label(tst)} (you have {addon_mine_label(row)})."
+                            + ("\n" + "\n".join(f"- {c}" for c in since[:8]) if since else "")
+                            + f"\nGet it with `/addons` and pick {a.title}. The button under the download stops these.")
+                    told = tst.build
+                else:
+                    if full is None or A.has_release(full, row["build"], row["version"]) or row["told_build"] == full.tag:
+                        continue
+                    notes = full.notes
+                    if not notes:
+                        try:
+                            notes = await asyncio.to_thread(A.changes, a, None, "released", row["at"])
+                        except Exception:
+                            notes = []
+                    text = (f"**{a.title} {full.version}** is out (you have {addon_mine_label(row)})."
+                            + ("\n" + "\n".join(f"- {c}" for c in notes[:8]) if notes else "")
+                            + f"\nGet it with `/addons` and pick {a.title}. The button under the download stops these.")
+                    told = full.tag
                 try:
                     user = self.get_user(row["discord_id"]) or await self.fetch_user(row["discord_id"])
                     await user.send(text[:2000])
                 except (discord.HTTPException, discord.Forbidden):
                     log.info("couldn't message %s about %s", row["discord_id"], a.key)
-                self.db.mark_addon_told(row["discord_id"], a.key, rel.build, now)   # once per build, sent or not
+                self.db.mark_addon_told(row["discord_id"], a.key, told, now)   # once per build or release, sent or not
 
     async def setup_hook(self) -> None:
         self.add_view(ClaimPanel(self))
@@ -2089,7 +2217,7 @@ def register_commands(bot: GuildBot) -> None:
     @tree.command(name="addons", description="The guild's own WoW add-ons: see them, and pick one to download it")
     async def addons(interaction: discord.Interaction):
         await interaction.response.send_message(embed=await addons_overview(bot, interaction.user.id),
-                                                view=AddonsView(bot), ephemeral=True)
+                                                view=AddonsView(bot, interaction.user.id), ephemeral=True)
 
     # ---- raids ----------------------------------------------------------
     @tree.command(name="raid-create", description="Create a raid (step by step, or fill in everything at once)")

@@ -204,7 +204,14 @@ CREATE TABLE IF NOT EXISTS addon_downloads (
     notify INTEGER NOT NULL DEFAULT 0,          -- 1 = they asked for a DM when a new build is out
     told_build TEXT,                            -- the build we last DMed them about (once per build)
     told_at TEXT,                               -- when: at most one such message a day, however often it's patched
+    version TEXT,                               -- the .toc's ## Version of what they took (NULL: taken before versions)
+    track TEXT,                                 -- 'release' or 'test': which track it came from
     PRIMARY KEY (discord_id, addon)
+);
+
+-- Guildies who opted in to test versions of the add-ons (/addons, the test-track button).
+CREATE TABLE IF NOT EXISTS addon_testers (
+    discord_id INTEGER PRIMARY KEY, since TEXT NOT NULL
 );
 """
 
@@ -255,8 +262,9 @@ class Database:
                 self.conn.execute(f"ALTER TABLE equipment ADD COLUMN {col} TEXT")
                 self.conn.commit()
         acols = {r["name"] for r in self.conn.execute("PRAGMA table_info(addon_downloads)")}
-        for col, ddl in (("notify", "INTEGER NOT NULL DEFAULT 0"), ("told_build", "TEXT"), ("told_at", "TEXT")):
-            if col not in acols:                        # downloads recorded before update DMs existed
+        for col, ddl in (("notify", "INTEGER NOT NULL DEFAULT 0"), ("told_build", "TEXT"), ("told_at", "TEXT"),
+                         ("version", "TEXT"), ("track", "TEXT")):
+            if col not in acols:                        # downloads recorded before update DMs, or before versions
                 self.conn.execute(f"ALTER TABLE addon_downloads ADD COLUMN {col} {ddl}")
                 self.conn.commit()
         if "series_id" not in {r["name"] for r in self.conn.execute("PRAGMA table_info(raids)")}:
@@ -617,23 +625,24 @@ class Database:
                ORDER BY c.name, c.surname""", ("%" + text.lower() + "%",)).fetchall()
 
     def record_addon_download(self, discord_id: int, addon: str, build: str, at: str,
-                              notify: bool | None = None) -> None:
-        """Remember the build someone took. notify=None keeps whatever they chose before."""
+                              notify: bool | None = None, version: str | None = None, track: str = "release") -> None:
+        """Remember the build someone took, its version and its track. notify=None keeps whatever they chose before."""
         with self.conn:
             self.conn.execute(
-                """INSERT INTO addon_downloads (discord_id, addon, build, at, notify) VALUES (?,?,?,?,?)
+                """INSERT INTO addon_downloads (discord_id, addon, build, at, notify, version, track)
+                   VALUES (?,?,?,?,?,?,?)
                    ON CONFLICT (discord_id, addon) DO UPDATE SET build=excluded.build, at=excluded.at,
-                   notify=COALESCE(?, notify)""",
-                (discord_id, addon, build, at, int(bool(notify)), None if notify is None else int(notify)))
+                   version=excluded.version, track=excluded.track, notify=COALESCE(?, notify)""",
+                (discord_id, addon, build, at, int(bool(notify)), version, track,
+                 None if notify is None else int(notify)))
 
-    def addon_update_due(self, addon: str, build: str, quiet_before: str):
-        """People who asked to hear about new builds, hold an older one, haven't been told about this one, and
-        weren't told about any build after `quiet_before` (so a day of patches is one message)."""
+    def addon_followers(self, addon: str, quiet_before: str):
+        """People who asked to hear when the add-on is updated and weren't told about anything after `quiet_before`
+        (so a day of patches is one message). Whether there is news for each is the caller's to decide."""
         return self.conn.execute(
-            """SELECT discord_id, build, at FROM addon_downloads
-               WHERE addon=? AND notify=1 AND build<>? AND COALESCE(told_build,'')<>?
-                 AND COALESCE(told_at,'')<?""",
-            (addon, build, build, quiet_before)).fetchall()
+            """SELECT discord_id, build, version, track, at, told_build FROM addon_downloads
+               WHERE addon=? AND notify=1 AND COALESCE(told_at,'')<?""",
+            (addon, quiet_before)).fetchall()
 
     def mark_addon_told(self, discord_id: int, addon: str, build: str, at: str) -> None:
         with self.conn:
@@ -649,6 +658,25 @@ class Database:
     def addon_notify(self, discord_id: int) -> dict[str, bool]:
         return {r["addon"]: bool(r["notify"]) for r in self.conn.execute(
             "SELECT addon, notify FROM addon_downloads WHERE discord_id=?", (discord_id,))}
+
+    def addon_mine(self, discord_id: int) -> dict:
+        """{add-on key: what this person last took (build, version, track)}."""
+        return {r["addon"]: r for r in self.conn.execute(
+            "SELECT addon, build, version, track FROM addon_downloads WHERE discord_id=?", (discord_id,))}
+
+    def addon_tester(self, discord_id: int) -> bool:
+        return self.conn.execute("SELECT 1 FROM addon_testers WHERE discord_id=?", (discord_id,)).fetchone() is not None
+
+    def addon_testers(self) -> set[int]:
+        return {r["discord_id"] for r in self.conn.execute("SELECT discord_id FROM addon_testers")}
+
+    def set_addon_tester(self, discord_id: int, on: bool, at: str) -> None:
+        """Opt someone in to (or out of) the add-ons' test track."""
+        with self.conn:
+            if on:
+                self.conn.execute("INSERT OR IGNORE INTO addon_testers (discord_id, since) VALUES (?,?)", (discord_id, at))
+            else:
+                self.conn.execute("DELETE FROM addon_testers WHERE discord_id=?", (discord_id,))
 
     def addon_builds(self, discord_id: int) -> dict[str, str]:
         """{add-on key: the build this person last downloaded}."""
