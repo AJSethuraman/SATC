@@ -38,7 +38,8 @@ MW.AH.Deliver("commodity", 103, { { price = 95, qty = 50 }, { price = 105, qty =
 Advance(16) CW.UI.Render() Advance(0.5)
 local dust
 for _, r in ipairs(CW.S.flips.rows) do if r.id == 103 then dust = r end end
-check(dust and dust.n == 50 and dust.profit == 250 and dust.src == "search", "dust on the list from the search: 50, +2s 50c (got " .. tostring(dust and dust.n) .. ")")
+check(dust and dust.n == 50 and dust.profit == 250 and dust.src == "live", "dust on the list from the search: 50, +2s 50c (got " .. tostring(dust and dust.n) .. ")")
+check(CW.FlipIsReady(dust) and CW.S.flipReady == dust and CW.FlipRows()[1] == dust, "and ready to buy, on top")
 -- something you clicked goes first: nothing searched meanwhile
 local before = #AHCALLS
 CW.S.checking = { id = 999, at = GetTime() }

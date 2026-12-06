@@ -2436,7 +2436,7 @@ local function MoneyTip(self)
   local names = {}
   for _, c in ipairs(row.who) do names[#names + 1] = c.name .. (c.mine and "" or " (guild)") end
   Line("Made by " .. table.concat(names, ", "), T.dim)
-  Line("Right-click: the last week in charts.", T.faint)
+  Line("Right-click: its prices, and what to sell or buy at.", T.faint)
   if CanMake(row) then
     local n, up = MakeCount(row)
     if n > 0 then
@@ -3194,7 +3194,9 @@ local function ShopTip(self)
     if not (row.done or row.gone) then
       local n, pay, _, _, part = CW.FlipOffer(row)
       if n == 0 then Line("Not enough gold for one.", T.bad)
-      elseif n then Line("Click to buy " .. n .. " for " .. CW.Money(pay) .. (part and ", what your gold buys." or "."), T.accent)
+      elseif n then
+        Line("Ready: checked just now. Click (or press your Craftwright key) to buy " .. n .. " for " .. CW.Money(pay)
+          .. (part and ", what your gold buys." or "."), T.accent)
       else Line("Click to check it's still listed, then again to buy. Never for more than a vendor pays.", T.accent) end
     end
     GameTooltip:Show()
@@ -3470,7 +3472,9 @@ function UI.RenderShop()
       r.icon:Set(CW.ItemIcon(row.id))
       if row.kind == "flip" then
         local over = row.done or row.gone
-        SetColor(r.name, over and T.dim or (row == S.flipReady and T.accent or T.text))
+        -- checked just now: a click buys it (green); the one your key buys, in the accent
+        local ready = CW.FlipIsReady and CW.FlipIsReady(row)
+        SetColor(r.name, over and T.dim or (row == S.flipReady and T.accent or (ready and T.good or T.text)))
         UI.Fit(r.name, CW.ItemName(row.id))
         SetColor(r.n, over and T.dim or T.text)
         UI.Fit(r.n, row.done and tostring(row.got or 0) or (row.n and tostring(row.n) or "?"))
@@ -3494,7 +3498,9 @@ function UI.RenderShop()
           UI.Fit(r.cost, row.cost and CW.Money(row.cost) or "?")
         end
       end
-      r.mark:SetShown(row.done and true or false)
+      local readyMark = row.kind == "flip" and CW.FlipIsReady and CW.FlipIsReady(row)
+      r.mark:SetShown((row.done or readyMark) and true or false)
+      Paint(r.mark, readyMark and T.good or T.accent)
     end
     r:Show()
   end

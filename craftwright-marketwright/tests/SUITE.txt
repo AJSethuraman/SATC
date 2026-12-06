@@ -4,6 +4,7 @@ mw_adv_sales_test.lua
 mw_ah_test.lua
 mw_bar_test.lua
 mw_browse_test.lua
+mw_sweep_test.lua
 mw_diffsend_test.lua
 mw_gap_test.lua
 mw_hist_test.lua
@@ -30,6 +31,7 @@ mw_evidence_test.lua
 unit_flips_clicks.lua
 unit_flips_partial.lua
 unit_flipwatch.lua
+unit_flipfast.lua
 unit_gearsets.lua
 unit_job.lua
 unit_learnable.lua
@@ -55,3 +57,4 @@ unit_moneypick.lua
 unit_sellsmark.lua
 mw_saleprofit_test.lua
 mw_page_test.lua
+unit_logkeep.lua

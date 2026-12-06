@@ -26,19 +26,35 @@ local GONE = 12 * 3600        -- a look that found none listed (a search, or a f
 -- Helpers
 
 local LOG = {}
+-- The log: this session's last 400 lines for /cw log, and the last CW.LOG_KEEP kept across reloads and logins in
+-- CraftwrightDB.log (about 300 KB at most), each with its date, a line marking where each session starts.
+CW.LOG_KEEP = 3000
+function CW.LogTrim(t, keep)
+  if #t <= keep then return t end
+  local out = {}
+  for i = #t - keep + 1, #t do out[#out + 1] = t[i] end
+  return out
+end
 function CW.Log(fmt, ...)
   local ok, line = pcall(string.format, fmt, ...)
-  line = date("%H:%M:%S ") .. (ok and line or tostring(fmt))
+  line = date("%m-%d %H:%M:%S ") .. (ok and line or tostring(fmt))
   LOG[#LOG + 1] = line
-  if #LOG > 400 then table.remove(LOG, 1) end
+  if #LOG > 450 then LOG = CW.LogTrim(LOG, 400) end
   if DB then
     DB.log = DB.log or {}
     DB.log[#DB.log + 1] = line
-    if #DB.log > 300 then table.remove(DB.log, 1) end
+    -- trimmed a few hundred at a time, not a line at a time
+    if #DB.log > CW.LOG_KEEP + 300 then DB.log = CW.LogTrim(DB.log, CW.LOG_KEEP) end
   end
   if DB and DB.debug and CW.Out then CW.Out("|cff888888CW|r " .. line) end
 end
 function CW.LogLines() return LOG end
+function CW.LogStart()
+  DB.log = CW.LogTrim(DB.log or {}, CW.LOG_KEEP)
+  local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+  local okV, v = pcall(get or function() end, "Craftwright", "Version")
+  CW.Log("=== session: %s, Craftwright %s ===", CW.Char(), okV and tostring(v) or "?")
+end
 -- Chat lines go to the chat tab named in DB.chatTab ("SI" unless set: /cw chat <tab>), else the main one.
 local function Out(line)
   local mw = rawget(_G, "Marketwright")
@@ -2111,6 +2127,7 @@ function CW.FindFlips(done)
     end)
     out.count = #out.rows
     for i = #out.rows, FLIP_ROWS + 1, -1 do out.rows[i] = nil end
+    for i, r in ipairs(out.rows) do r.ord = i end
   end
   local function finish(ok, err)
     if S.flipJob == job then S.flipJob = nil end
@@ -2140,8 +2157,12 @@ end
 -- Watching likely flips between full scans: stackables whose lowest is under what a vendor pays, or close to it, are
 -- searched one at a time at the auction house while nothing else is (one every few seconds), so the list stays current
 -- without waiting for the next full scan. Only with the window open, at the auction house, with flips on.
-local WATCH_EVERY, WATCH_MAX, WATCH_NEAR, WATCH_LIST = 3, 40, 1.15, 60
-local BG_GAP = 1.5   -- seconds between searches nobody clicked for (the flip watch's and the money list's together)
+local WATCH_EVERY, WATCH_MAX, WATCH_NEAR, WATCH_LIST = 0.5, 300, 1.15, 60
+local BG_GAP = 0.5   -- seconds between searches nobody clicked for (the flip watch's and the money list's together)
+CW.SWEEP_EVERY = 10  -- seconds between sweeps of the whole auction house's list (Marketwright's AH.Sweep)
+CW.HOT_KEEP = 30     -- seconds a sweep's find waits to be checked before it's dropped
+-- Watched: stackables whose lowest is under what a vendor pays or near it (a search shows every listing, so how many
+-- are under), and gear under it by at least a click's worth. A sweep finds the rest between.
 function CW.FlipWatchList()
   local mw = MW()
   if not (mw and mw.I and mw.I.Items and mw.Item) then return {} end
@@ -2150,7 +2171,9 @@ function CW.FlipWatchList()
   for id in pairs(ok and items or {}) do
     local low, listed = mw.Item(id)
     local sell = DB.sellPrices and DB.sellPrices[id]
-    if low and (listed or 0) > 0 and sell and sell > 0 and low < sell * WATCH_NEAR and (CW.StackSize(id) or 1) > 1 then
+    local single = (CW.StackSize(id) or 1) == 1
+    if low and (listed or 0) > 0 and sell and sell > 0
+       and ((not single and low < sell * WATCH_NEAR) or (single and sell - low >= CW.FlipFloor())) then
       cand[#cand + 1] = { id = id, r = low / sell }
     end
   end
@@ -2169,14 +2192,21 @@ function CW.PumpFlipWatch()
     S.watch = w
   end
   if w.cur and GetTime() - w.cur.at > 8 then w.cur = nil end
-  if w.cur or #w.list == 0 or GetTime() < w.next then return end
+  CW.FlipSweep()
+  if w.cur or GetTime() < w.next then return end
+  local hot = CW.FlipHotNext()
+  if not hot and #w.list == 0 then return end
   -- anything you clicked, or the price check, goes first; the money list's watch takes turns with this one
   if S.refresh or S.quote or S.offer or S.checking or S.flipBuy or S.listing or S.selling then return end
   if (S.mwatch and S.mwatch.cur) or GetTime() < (S.bgNext or 0) or GetTime() < (S.bgQuiet or 0) then return end
   if not AHReady() then return end
-  w.i = w.i % #w.list + 1
-  local id = w.list[w.i]
-  w.cur, w.next = { id = id, at = GetTime() }, GetTime() + WATCH_EVERY
+  local id = hot
+  if hot then S.flipHot[hot] = nil
+  else
+    w.i = w.i % #w.list + 1
+    id = w.list[w.i]
+  end
+  w.cur, w.next = { id = id, at = GetTime(), hot = hot and true or nil }, GetTime() + WATCH_EVERY
   S.bgNext = GetTime() + BG_GAP
   MW().AH.Search(id)
 end
@@ -2231,16 +2261,18 @@ end
 
 -- A watched item's search came back: the list is worked out again (no more than every 15 seconds) when it's on it or
 -- now under what a vendor pays.
-function CW.FlipWatched(id, ls)
+function CW.FlipWatched(id, ls, kind)
   local w = S.watch
   if not (w and w.cur and w.cur.id == id) then return end
   w.cur, w.seen, w.lastAt, w.lastGT, w.lastId = nil, w.seen + 1, CW.Now(), GetTime(), id
   local sell = CW.SellPrice(id) or 0
   local under = false
   for _, l in ipairs(ls or {}) do if not l.own and (l.price or 0) > 0 and l.price < sell then under = true break end end
-  local onList = false
-  for _, r in ipairs(S.flips and S.flips.rows or {}) do if r.id == id then onList = true end end
+  local onList
+  for _, r in ipairs(S.flips and S.flips.rows or {}) do if r.id == id then onList = r end end
   if not (under or onList) then return end
+  -- what the search found is what a click buys now: ready, on top of the list
+  if kind and S.flips and not S.flipBuy and not S.quote then pcall(CW.FlipFound, id, ls, kind, onList) end
   local fl = S.flips
   if not fl or fl.rebuildAt then return end
   fl.rebuildAt = true
@@ -2249,17 +2281,119 @@ function CW.FlipWatched(id, ls)
   end)
 end
 
--- The rows to show at the auction house (worked out again when the data's moved on), or none with flips off.
+-- A row checked within FLIP_FRESH: a click (or the key) buys it.
+function CW.FlipIsReady(r) return r and r.live and GetTime() - r.live.at < FLIP_FRESH and not (r.done or r.gone) or false end
+
+-- The ready one that makes most, for the key (nil: none).
+function CW.FlipBestReady()
+  local best
+  for _, r in ipairs(S.flips and S.flips.rows or {}) do
+    if CW.FlipIsReady(r) and (not best or (r.profit or 0) > (best.profit or 0)) then best = r end
+  end
+  return best
+end
+
+-- The rows to show at the auction house (worked out again when the data's moved on), or none with flips off. The ones
+-- ready to buy first; the rest keep their places (the most profit first, as worked out; one bought keeps its place).
 function CW.FlipRows()
   if not (S.ctx.ah and DB.flipMin) then return {} end
   local key = CW.FlipKey()
   if key and not S.flipJob and not (S.flips and S.flips.key == key) then CW.FindFlips() end
-  return S.flips and S.flips.rows or {}
+  local rows = S.flips and S.flips.rows or {}
+  for i, r in ipairs(rows) do if not r.ord then r.ord = i end end
+  table.sort(rows, function(a, b)
+    local ra, rb = CW.FlipIsReady(a), CW.FlipIsReady(b)
+    if ra ~= rb then return ra end
+    if a.ord ~= b.ord then return a.ord < b.ord end
+    if (a.profit or 0) ~= (b.profit or 0) then return (a.profit or 0) > (b.profit or 0) end
+    return a.id < b.id
+  end)
+  return rows
+end
+
+-- Sweeps: the whole auction house's list, every CW.SWEEP_EVERY seconds while you're there with flips on. Anything in
+-- it listed under what a vendor pays (by a click's worth) is searched next, ahead of the watch list.
+function CW.FlipSweep()
+  local mw = MW()
+  local A = mw and mw.AH
+  if not (A and A.Sweep and S.ctx.ah and DB.flipMin) then return end
+  if not S.flipLooker and mw.OnLook then
+    S.flipLooker = true
+    mw.OnLook(function(ids, kind) if kind == "browse" then pcall(CW.FlipLooked, ids) end end)
+  end
+  if A.Sweeping() then return end
+  local last = A.LastSweep()
+  if (last and GetTime() - last < CW.SWEEP_EVERY) or (S.sweepTried and GetTime() - S.sweepTried < CW.SWEEP_EVERY) then return end
+  if S.checking or S.quote or S.offer or S.flipBuy or S.listing or S.selling then return end
+  S.sweepTried = GetTime()
+  A.Sweep()
+end
+
+-- The auction house's list (a sweep, or you browsing): what's under a vendor's price goes to be searched.
+function CW.FlipLooked(ids)
+  if not (S.ctx.ah and DB and DB.flipMin) then return end
+  S.flipHot = S.flipHot or {}
+  local floor, now = CW.FlipFloor(), GetTime()
+  for id, e in pairs(ids or {}) do
+    if e.b and (e.q or 0) > 0 then
+      local sell = CW.SellPrice(id)
+      if not sell then CW.WantSellPrice(id)
+      elseif sell > e.b then
+        local single = (CW.StackSize(id) or 1) == 1
+        local gain = single and (sell - e.b) or (sell - e.b) * e.q
+        if gain >= floor and not S.flipHot[id] then
+          local ready
+          for _, r in ipairs(S.flips and S.flips.rows or {}) do if r.id == id and CW.FlipIsReady(r) then ready = true end end
+          if not ready then S.flipHot[id] = now end
+        end
+      end
+    end
+  end
+end
+
+-- The sweep's find waiting longest (none older than CW.HOT_KEEP).
+function CW.FlipHotNext()
+  local best, at
+  for id, t in pairs(S.flipHot or {}) do
+    if GetTime() - t > CW.HOT_KEEP then S.flipHot[id] = nil
+    elseif not at or t < at then best, at = id, t end
+  end
+  return best
+end
+
+-- A search of ours found an item under what a vendor pays: it's checked, so it goes on top of the list, ready to buy,
+-- with a sound when it's new. row: its row already on the list, if it is.
+function CW.FlipFound(id, ls, kind, row)
+  local fl = S.flips
+  local sell = CW.SellPrice(id) or 0
+  if not fl or sell <= 0 then return end
+  local onList = row ~= nil
+  if not row then
+    local low
+    for _, l in ipairs(ls or {}) do if not l.own and (l.price or 0) > 0 and (not low or l.price < low) then low = l.price end end
+    row = { kind = "flip", id = id, sell = sell, low = low, t = CW.Now(), src = "live" }
+  end
+  local was, before = CW.FlipIsReady(row), S.flipReady
+  CW.FlipLive(row, kind, ls, false, true)
+  if not onList then
+    if not row.live or (row.profit or 0) < math.max(1, DB.flipMin or 1) then S.flipReady = before return end
+    row.ord = 0
+    table.insert(fl.rows, 1, row)
+    fl.count, fl.total = (fl.count or 0) + 1, (fl.total or 0) + row.profit
+  end
+  if row.live and not was then
+    CW.Log("flip ready: %d x %d, +%s", row.n or 0, id, CW.Money(row.profit or 0))
+    if DB.flipSound ~= false and PlaySound and GetTime() - (S.flipSoundAt or -10) > 2 then
+      S.flipSoundAt = GetTime()
+      pcall(PlaySound, (SOUNDKIT and SOUNDKIT.MAP_PING) or 3175)
+    end
+  end
+  CW.Changed()
 end
 
 -- A check of one flip came back: what's under the vendor price now, and what a click buys. Your own listings don't
 -- count. An item auction is bought whole (or one of a group of a non-stacking item), the one that makes most first.
-function CW.FlipLive(row, kind, ls, go)
+function CW.FlipLive(row, kind, ls, go, quiet)
   local sell = CW.SellPrice(row.id) or row.sell
   row.sell = sell
   local live = { at = GetTime(), kind = kind, n = 0, cost = 0, auctions = {}, ladder = {} }
@@ -2287,11 +2421,16 @@ function CW.FlipLive(row, kind, ls, go)
   if live.n == 0 then
     row.gone, row.live = true, nil
     if S.flipReady == row then S.flipReady = nil end
+    if quiet then CW.Changed() return end
     CW.Msg(small > 0 and ("None worth " .. CW.Money(floor) .. " a click now: " .. CW.ItemName(row.id))
       or ("None under the vendor price now: " .. CW.ItemName(row.id)), "bad")
   else
     row.live = live
-    S.flipReady = row
+    -- the one that makes most is what a click (or the key) buys
+    local fr = S.flipReady
+    if not (quiet and fr and fr ~= row and fr.live and GetTime() - fr.live.at < FLIP_FRESH and (fr.profit or 0) >= row.profit) then
+      S.flipReady = row
+    end
     -- a stackable checked by a click: its price is asked for straight away (paid by itself when the game allows)
     if go and kind == "commodity" and not DB.startByClick then CW.FlipDo(row) end
   end
@@ -2316,21 +2455,29 @@ function CW.FlipOffer(row)
     return n, cost, row.sell * n, nil, true
   end
   if not live.auctions[1] then return nil end
+  local any
   for i, a in ipairs(live.auctions) do
-    if a.pay <= money then return a.units, a.pay, row.sell * a.units, a, i > 1 end
+    if a.left - (a.bids or 0) > 0 then
+      any = true
+      if a.pay <= money then return a.units, a.pay, row.sell * a.units, a, i > 1 end
+    end
   end
+  if not any then return nil end
   return 0, 0, 0, nil, true
 end
 
 -- A click on a flip: a check first (is it still there, at what), then buying what the check found.
 function CW.FlipDo(row)
   if not (row and S.ctx.ah) then return end
-  if S.quote or S.offer or S.listing or S.checking or S.flipBuy then
+  -- gear: the next auction of the same one is bid on without waiting for the last to be confirmed (they go fast)
+  local more = S.flipBuy and S.flipBuy.row == row and row.live and row.live.kind ~= "commodity"
+  if S.quote or S.offer or S.listing or S.checking or (S.flipBuy and not more) then
     CW.Msg("Waiting for the auction house on the last one.", "warn")
     return
   end
   if row.done or row.gone then return end
   local n, pay, _, a, part = CW.FlipOffer(row)
+  if not n and more then CW.Msg("Waiting for the auction house on the ones bid on.", "warn") return end
   if not n then
     if not AHReady() then CW.Msg("The auction house is busy. Click again in a moment.", "warn") return end
     if S.flipReady == row then S.flipReady = nil end
@@ -2347,7 +2494,10 @@ function CW.FlipDo(row)
       S.quote.flip = { row = row, worth = row.sell * n, expect = pay, part = part or nil, all = row.live.n, allCost = row.live.cost }
     end
   else
-    S.flipBuy = { row = row, a = a, at = GetTime() }
+    a.bids = (a.bids or 0) + 1
+    local fb = S.flipBuy or { row = row, n = 0 }
+    fb.n, fb.a, fb.at = fb.n + 1, a, GetTime()
+    S.flipBuy = fb
     CW.Log("flip: buy auction %s of %d x %d for %s", tostring(a.auctionID), a.units, row.id, CW.Money(a.pay))
     MW().AH.BuyAuction(a.auctionID, a.pay)
   end
@@ -2357,9 +2507,18 @@ end
 -- An item auction bought (or the answer that it was).
 function CW.FlipBought(auctionID)
   local fb = S.flipBuy
-  if not fb or (auctionID and fb.a.auctionID and auctionID ~= fb.a.auctionID) then return false end
-  S.flipBuy = nil
-  local row, a, live = fb.row, fb.a, fb.row.live
+  if not fb then return false end
+  local row, live = fb.row, fb.row.live
+  -- which of the bids out it was (several go out back to back for gear)
+  local a = fb.a
+  if auctionID and a.auctionID ~= auctionID then
+    a = nil
+    for _, x in ipairs(live and live.auctions or {}) do if x.auctionID == auctionID and (x.bids or 0) > 0 then a = x break end end
+    if not a then return false end
+  end
+  a.bids = math.max(0, (a.bids or 1) - 1)
+  fb.n = (fb.n or 1) - 1
+  if fb.n <= 0 then S.flipBuy = nil end
   a.left = a.left - 1
   row.got, row.spent = (row.got or 0) + a.units, (row.spent or 0) + a.pay
   CW.FlipNoteBuy(row.id, a.units, a.pay)
@@ -2373,6 +2532,7 @@ function CW.FlipBought(auctionID)
   row.cost = live and live.cost or 0
   row.profit = row.sell * row.n - row.cost
   if not (live and #live.auctions > 0) then row.done, row.doneAt, row.live = true, CW.Now(), nil else S.flipReady = row end
+  if row.done then S.flipBuy = nil if S.flipReady == row then S.flipReady = CW.FlipBestReady() end end
   CW.Log("flip: bought %d x %d for %s", a.units, row.id, CW.Money(a.pay))
   CW.Msg("Bought " .. a.units .. " " .. CW.ItemName(row.id) .. ": +" .. CW.Money(row.sell * a.units - a.pay) .. " at a vendor", "good")
   return true
@@ -3291,7 +3451,15 @@ function CW.Action()
              icon = CW.ItemIcon(o.id), run = CW.BuyOffer, key = false }
   end
   if S.flipBuy then
-    local id = S.flipBuy.row.id
+    local fb = S.flipBuy
+    local id = fb.row.id
+    -- gear: the next one can be bid on while the last is out
+    local n, pay, worth = CW.FlipOffer(fb.row)
+    if n and n > 0 and fb.row.live and fb.row.live.kind ~= "commodity" then
+      return { kind = "confirm", label = "Buy " .. n .. " more " .. CW.ItemName(id) .. " for " .. CW.Money(pay),
+               sub = "A vendor pays " .. CW.Money(worth) .. ": +" .. CW.Money(worth - pay) .. ". " .. fb.n .. " bid on, waiting for the house",
+               icon = CW.ItemIcon(id), run = function() CW.FlipDo(fb.row) end }
+    end
     return { kind = "busy", label = "Buying " .. CW.ItemName(id), sub = "To sell to a vendor. Waiting for the auction house", icon = CW.ItemIcon(id) }
   end
   local runA = not S.flipReady and CW.FlipRunAction()
@@ -3304,7 +3472,7 @@ function CW.Action()
       return { kind = "confirm", label = "Buy " .. n .. (all and (" of " .. all) or "") .. " " .. CW.ItemName(fr.id) .. " for " .. CW.Money(pay),
                sub = part and ("What your gold buys. A vendor pays " .. CW.Money(worth) .. ": +" .. CW.Money(worth - pay))
                  or ("A vendor pays " .. CW.Money(worth) .. ": +" .. CW.Money(worth - pay) .. ". Click to buy."),
-               icon = CW.ItemIcon(fr.id), run = function() CW.FlipDo(fr) end, key = false }
+               icon = CW.ItemIcon(fr.id), run = function() CW.FlipDo(fr) end }
     end
   end
 
@@ -4380,7 +4548,7 @@ local function Init()
   end
 end
 
-On("ADDON_LOADED", function(name) if name == "Craftwright" then Init() DB.log = {} end end)
+On("ADDON_LOADED", function(name) if name == "Craftwright" then Init() CW.LogStart() end end)
 -- "Interface action failed because of an AddOn": which addon and which call, in the log
 local function Blocked(addon, fn)
   CW.Log("BLOCKED: %s called %s", tostring(addon), tostring(fn))
@@ -4452,7 +4620,7 @@ On("PLAYER_LOGIN", function()
         SetBook(id, ls, kind == "commodity")
         if full then PriceIn(id) end
         if flip then CW.FlipLive(flip, kind, ls, chk.go) end
-        if full then CW.FlipWatched(id, ls) end
+        if full then CW.FlipWatched(id, ls, kind) end
         local o = S.offer
         if kind == "item" and o and not o.l and id == o.id then
           local best
@@ -4510,6 +4678,9 @@ On("PLAYER_LOGIN", function()
       local pending
       MWA.OnLook(function(_, kind)
         if DB.off then return end
+        -- a sweep of ours: like a search (and its finds go to the flips)
+        local ours = kind == "browse" and MWA.AH and MWA.AH.Sweeping and MWA.AH.Sweeping()
+        if ours then kind = "search" end
         if kind == "browse" then S.bgQuiet = GetTime() + 4 end   -- you're using the house's list: our searches wait
         if CW.Profit then CW.Profit.cache = nil end
         if not (CW.UI.MoneyShown and CW.UI.MoneyShown()) then return end
@@ -4610,6 +4781,7 @@ On("COMMODITY_PURCHASE_SUCCEEDED", function()
     end
     row.n, row.cost, row.profit = 0, 0, 0
     row.done, row.doneAt, row.live = true, CW.Now(), nil
+    if S.flipReady == row or not S.flipReady then S.flipReady = CW.FlipBestReady() end
     CW.Msg("Bought " .. q.n .. " " .. CW.ItemName(q.id) .. ": +" .. CW.Money(q.flip.worth - q.total) .. " at a vendor", "good")
     return
   end
@@ -4868,7 +5040,7 @@ C_Timer.NewTicker(0.2, function()
   if not CW.ready or (DB and DB.off) then return end
   tick = tick + 1
   CW.PumpSellPrices()
-  if tick % 5 == 0 then CW.PumpFlipWatch() end
+  CW.PumpFlipWatch()
   if tick % 5 == 2 then CW.PumpMoneyWatch() end
   -- the list at the auction house: its "last checked" and scan countdown move on
   if tick % 5 == 4 and S.ctx.ah and CW.UI.ShopShown and CW.UI.ShopShown() then pcall(CW.UI.RenderShop) end
