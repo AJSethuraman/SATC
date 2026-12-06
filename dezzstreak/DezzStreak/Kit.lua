@@ -615,12 +615,12 @@ end
 local confirm
 function Kit.Confirm(o)
   if not confirm then
-    confirm = Kit.Window((ADDON or "GuildKit") .. "Confirm", 340, 150, "")
+    confirm = Kit.Window((ADDON or "GuildKit") .. "Confirm", 380, 150, "")
     confirm:SetFrameStrata("FULLSCREEN_DIALOG")
     confirm:SetPoint("CENTER", UIParent, "CENTER", 0, 120)
     confirm.lines = {}
     for i = 1, 4 do
-      local l = Kit.Text(confirm, "GameFontHighlightSmall", 316, "LEFT", i == 1 and T.text or T.dim)
+      local l = Kit.Text(confirm, "GameFontHighlightSmall", 356, "LEFT", i == 1 and T.text or T.dim)
       l:SetPoint("TOPLEFT", 12, -44 - (i - 1) * 18)
       confirm.lines[i] = l
     end
