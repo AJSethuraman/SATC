@@ -1533,7 +1533,7 @@ end
 
 -- /mw flips, /mw flips on, /mw flips off
 function F.Slash(msg)
-  local arg = strtrim((msg or ""):gsub("^flips?", ""))
+  local arg = strtrim(((msg or ""):gsub("^flips?", "")))   -- gsub's count, passed on, is what strtrim would trim
   if not DB() then return end
   if arg == "on" or arg == "off" then
     F.SetOn(arg == "on")

@@ -129,7 +129,12 @@ UISpecialFrames = {}
 SlashCmdList = {}
 NUM_BAG_SLOTS = 4
 function BreakUpLargeNumbers(n) return tostring(n) end
-function strtrim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+-- as the game's: the second argument is the characters to trim (whitespace when it's missing). So strtrim(s:gsub(...))
+-- trims gsub's count, "1", and leaves the spaces: /mw flips on read as " on" until 6 Dec 2026
+function strtrim(s, chars)
+  local set = "[" .. (chars ~= nil and tostring(chars) or " \t\r\n"):gsub("[%]%^%-%%]", "%%%0") .. "]"
+  return (s:gsub("^" .. set .. "+", ""):gsub(set .. "+$", ""))
+end
 function GetBuildInfo() return "1.0", "1", "x", 16001 end
 function UnitName() return "Jesus Macy" end
 function GetRealmName() return "Forever" end
