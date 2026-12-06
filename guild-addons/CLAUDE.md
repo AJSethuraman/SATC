@@ -86,6 +86,17 @@ change follows the rules below, with no exceptions.**
   short what's new since the last full release, written for a player. Push the tag with the branch.
 - **2.0.0**: only when older copies can no longer share with it, or saved settings change. Everyone has to update.
 - Whether a change is a patch or a full release is said when it's made; the owner can overrule it.
+- **Keep to patches, and keep sharing working with older copies.** The owner, 6 Dec 2026: "i want to try our best
+  at this point to keep to patch changes. If we make changes on our side for data collection for instance my base
+  hope is it is compatible with receiving the data still so guild doesn't need to keep track so hard". So a change to
+  what's collected or shared is built so copies a version or two behind still send and receive:
+  - Each guild-channel format carries a version and **drops anything sent under another one**: `Sync.lua`
+    `VERSION`, `Crafters.lua` and `History.lua` `KIND, VERSION`. Raising one cuts every older copy off. Don't;
+    add to what's sent in a way the older reader ignores. Check that reader first: `Crafters.lua` reads a line's
+    last field as spell ids with `%d+`, so a field added after it would be read as spells.
+  - The newer copy reads what older copies send (as with first names from copies before the full-names change).
+  - The Forge reads every format still in guildmates' hands (as with `=` search lines, `forge/tests/test_same.py`).
+  - If a change truly can't be made that way, it's a 2.0.0: say so to the owner before building it.
 - **Tag names never start with "v"**: in this repository a `v*` tag builds the SATC desktop app
   (`.github/workflows/build-desktop-app.yml`). Name tags `<Name>-<version>`, the `.toc`'s folder name.
 - The bot shows no version number yet and messages guildies about every change. Still to do, on its own branch: show
