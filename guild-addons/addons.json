@@ -30,5 +30,13 @@
     "tests": "service-inviter",
     "command": "/si",
     "blurb": "Sells summons and blessings: finds buyers in chat, invites them, and tracks each one to paid."
+  },
+  {
+    "name": "AllAtOnce",
+    "title": "All At Once",
+    "folder": "all-at-once/AllAtOnce",
+    "tests": "all-at-once",
+    "command": "/allatonce",
+    "blurb": "Alt + right-click an item to sell, bank or guild-bank every stack of it at once."
   }
 ]

@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: All At Once
+## Notes: Hold Alt and right-click an item: at a vendor it sells every stack of it, at the bank it deposits every stack of it (from your bags) or withdraws every stack of it (from the bank).
+## Author: AJ
+## Version: 0.1.0
+## SavedVariables: AllAtOnceDB
+
+AllAtOnce.lua

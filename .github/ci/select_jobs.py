@@ -179,6 +179,13 @@ PYTEST: List[Dict[str, object]] = [
         "install": "pip install lupa pytest",
         "reads": [],
     },
+    # All At Once: the owner's WoW add-on that moves or sells every stack of an item at once.
+    # The tests run the real Lua in Lua 5.1 (lupa) against a small stand-in game.
+    {
+        "project": "all-at-once",
+        "install": "pip install lupa pytest",
+        "reads": [],
+    },
     # The guild add-ons list (guild-addons/addons.json), which the bot also reads:
     # its checks open each add-on's folder, tests, CI entry and CLAUDE.md.
     {
@@ -188,6 +195,7 @@ PYTEST: List[Dict[str, object]] = [
             "craftwright-marketwright/",                  # test_addons_list.py: .toc, slash commands, CLAUDE.md
             "dezzstreak/",                                # the same
             "service-inviter/",                           # the same
+            "all-at-once/",                               # the same
             ".github/ci/select_jobs.py",                  # test_addons_list.py: every add-on has a CI entry
         ],
     },
