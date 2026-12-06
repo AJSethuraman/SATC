@@ -1627,6 +1627,16 @@ On("AUCTION_HOUSE_CLOSED", function()
   F.Changed()
 end)
 
+-- A row whose check turned out wrong at the price (some sold since): not ready, and checked again by itself straight
+-- away rather than at the next press. The owner, 6 Dec 2026: when it's busy "it has to be told to manually buy, check,
+-- buy, check". True: it's checked again by itself (flips are on, so the background checks run).
+local function Recheck(row)
+  row.live = nil
+  row.noDirect = true   -- what was seen is wrong now: the next press checks
+  if S.flipAuto then S.flipAuto[row.id] = nil end
+  return F.FlipsOn()
+end
+
 On("COMMODITY_PRICE_UPDATED", function(unit, total)
   local q = S.quote
   if not (q and not q.total and not q.confirmed) then return end
@@ -1636,12 +1646,12 @@ On("COMMODITY_PRICE_UPDATED", function(unit, total)
   -- since, and the game fills the rest from listings above them) and it isn't bought.
   local fl = q.flip
   if fl and (total >= fl.worth or total > fl.expect) then
-    fl.row.live = nil
-    fl.row.noDirect = true   -- what was seen is wrong now: the next press checks
+    local again = Recheck(fl.row)
     Log("flip: %d x %d quoted %s (checked at %s, a vendor pays %s): not bought", q.n, q.id, Money(total),
       Money(fl.expect), Money(fl.worth))
     F.CancelPurchase(total >= fl.worth and "Dearer now than a vendor pays. Not bought."
-      or (fl.direct and "Not worth it at today's prices. Press to check." or "Some sold since the check. Click to check again."))
+      or (fl.direct and "Not worth it at today's prices. Press to check." or (again
+      and "Some sold since the check. Checking again." or "Some sold since the check. Click to check again.")))
     F.Changed()
     return
   end
@@ -1662,10 +1672,10 @@ On("COMMODITY_PRICE_UNAVAILABLE", function()
   local q = S.quote
   if not (q and not q.confirmed) then return end
   if q.flip then   -- fewer listed than the check found: check again
-    q.flip.row.live = nil
-    q.flip.row.noDirect = true
+    local again = Recheck(q.flip.row)
     S.quote = nil
-    F.Msg("Fewer listed than the check found. Click to check again.", "bad")
+    F.Msg(again and "Fewer listed than the check found. Checking again."
+      or "Fewer listed than the check found. Click to check again.", "bad")
     return
   end
   S.quote = nil

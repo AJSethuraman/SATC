@@ -111,7 +111,8 @@ function AH.Search(itemID)
   if not (MW.S.ahOpen and C_AuctionHouse and C_AuctionHouse.SendSearchQuery) then return false end
   -- gear: the version the auction house's list last showed cheapest (a plain item number finds none "of the Monkey")
   local key = MW.S.keys and MW.S.keys[itemID] or C_AuctionHouse.MakeItemKey(itemID)
-  cur = { id = itemID, key = key, count = 0, more = 0, at = GetTime() }
+  -- ready: whether the house said it could take one when this went (one sent when it couldn't may never be answered)
+  cur = { id = itemID, key = key, count = 0, more = 0, at = GetTime(), events = 0, ready = AH.Ready() }
   ours = true
   local ok, err = pcall(C_AuctionHouse.SendSearchQuery, key, SORTS, true)
   ours = false
@@ -147,6 +148,7 @@ local function Answer(kind, itemID, key, added)
   if kind == "commodity" then full = C_AuctionHouse.HasFullCommoditySearchResults(itemID)
   else full = C_AuctionHouse.HasFullItemSearchResults(key) end
   if full then return Deliver(kind, itemID, ls, true) end
+  if cur and cur.id == itemID then cur.events = (cur.events or 0) + 1 end
   if not added and #ls == 0 then return end   -- the first batch is still on its way
   if cur and cur.id == itemID then
     cur.kind = kind
@@ -202,7 +204,12 @@ C_Timer.NewTicker(1, function()
   if cur and GetTime() - cur.at > TIMEOUT then
     local c = cur
     cur = nil
-    I.Log("search %d: no full answer in %d s", c.id, TIMEOUT)
+    -- what came, to tell a search never answered from one answered in part (6 Dec 2026: runs of these, each
+    -- holding a flip's check for the whole 8 seconds)
+    local got = c.kind == "commodity" and #Commodity(c.id) or (c.kind == "item" and #Items(c.key)) or 0
+    I.Log("search %s: no full answer in %d s (%d answers, %d listings, %d more asked%s%s)", MW.Flips and MW.Flips.ItemName and MW.Flips.ItemName(c.id) or c.id,
+      TIMEOUT, c.events or 0, got, c.more or 0, c.waiting and ", waiting for the house" or "",
+      c.ready == false and ", sent while the house was busy" or "")
     if c.kind == "commodity" then Deliver("commodity", c.id, Commodity(c.id), false)
     elseif c.kind == "item" then Deliver("item", c.id, Items(c.key), false)
     else Deliver("item", c.id, {}, false) end

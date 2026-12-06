@@ -123,10 +123,12 @@ print("  " .. tostring(a.label) .. " | " .. tostring(a.sub))
 check(a.label == "Getting a price", "the big button waits for it (got " .. tostring(a.label) .. ")")
 -- 100 checked, 80 left: the game fills the rest from dearer listings. Still under what a vendor pays in all, but
 -- dearer than the check: not bought
+FL.S.flipAuto = FL.S.flipAuto or {} FL.S.flipAuto[101] = GetTime()   -- as if its check had gone by itself: not due again for a while
 FireEvent("COMMODITY_PRICE_UPDATED", 85, 3400)
 Advance(0.5)
 check(AHCALLS[#AHCALLS][1] == "cancel" and not FL.S.quote, "dearer than the check (33s), though under 40s: cancelled")
-check(FL.S.msg and FL.S.msg.text == "Some sold since the check. Click to check again.", "said why (got " .. tostring(FL.S.msg and FL.S.msg.text) .. ")")
+check(FL.S.msg and FL.S.msg.text == "Some sold since the check. Checking again.", "said why (got " .. tostring(FL.S.msg and FL.S.msg.text) .. ")")
+check(FL.FlipRowNext() == 101, "and it's next to be checked by itself, not left for a press (got " .. tostring(FL.FlipRowNext()) .. ")")
 check(not linen.live and not linen.done, "a click checks again first")
 -- a click while it's waiting on the auction house: said, not lost without a word
 FL.S.checking = { id = 999, at = GetTime() }
@@ -140,9 +142,11 @@ Advance(0.1)
 q = AHCALLS[#AHCALLS]
 check(q[1] == "start" and q[3] == 40, "and asks again")
 -- fewer listed in all than asked for: the game gives no price; nothing bought, the next click checks again
+FL.S.flipAuto = FL.S.flipAuto or {} FL.S.flipAuto[101] = GetTime()
 FireEvent("COMMODITY_PRICE_UNAVAILABLE")
 Advance(0.1)
-check(not FL.S.quote and not linen.live and FL.S.msg.text == "Fewer listed than the check found. Click to check again.", "no price: checked again next")
+check(not FL.S.quote and not linen.live and FL.S.msg.text == "Fewer listed than the check found. Checking again.", "no price: checked again next")
+check(FL.FlipRowNext() == 101, "and checked again by itself (got " .. tostring(FL.FlipRowNext()) .. ")")
 FL.FlipDo(linen)
 check(AHCALLS[#AHCALLS][1] == "search", "the click checks again")
 MW.AH.Deliver("commodity", 101, { { price = 75, qty = 20 }, { price = 90, qty = 20 }, { price = 95, qty = 5, own = true }, { price = 110, qty = 20 } }, true)

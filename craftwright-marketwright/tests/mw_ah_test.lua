@@ -178,6 +178,26 @@ check(MW.AH.ConfirmPost() == true and POSTS[#POSTS][1] == "confirm", "second pre
 A.SupportsCopperValues = function() return false end
 check(MW.AH.PostPrice(2589, 457) == 400, "no copper: whole silver (got " .. MW.AH.PostPrice(2589, 457) .. ")")
 check(MW.AH.PostPrice(2589, 37) == 100, "never under 1s then")
+-- a search that times out says what came, so a search never answered is told from one answered in part
+local function logged(what)
+  for _, l in ipairs(MarketwrightDB.log or {}) do if l:find(what, 1, true) then return l end end
+end
+READY = false
+MW.AH.Search(5000)
+READY = true
+Advance(10)
+check(logged("search 5000: no full answer in 8 s (0 answers, 0 listings, 0 more asked, sent while the house was busy)"),
+  "nothing came, and it went while the house was busy")
+local more0 = A.RequestMoreCommoditySearchResults
+A.RequestMoreCommoditySearchResults = function(id) CALLS[#CALLS + 1] = "more " .. id return false end   -- never answered
+COMMODITY[5001] = { rows = { { 10, 5 }, { 12, 5 } }, full = false }
+MW.AH.Search(5001)
+FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 5001)
+Advance(10)
+A.RequestMoreCommoditySearchResults = more0
+check(logged("search 5001: no full answer in 8 s (1 answers, 2 listings, 1 more asked)"),
+  "the first part came, the rest never did (got " .. tostring(MarketwrightDB.log[#MarketwrightDB.log]) .. ")")
+
 -- closed: refused
 FireEvent("AUCTION_HOUSE_CLOSED")
 local no, why = MW.AH.Post(2589, 1, 500)
