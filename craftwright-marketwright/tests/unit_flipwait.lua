@@ -70,8 +70,9 @@ check(#SOUNDS == heard + 1, "the flip sound, it waited (got " .. (#SOUNDS - hear
 S.shopClosed = nil
 check(S.flipReady == row, "a press buys it now")
 
--- a check that didn't wait: sent at once
+-- a check that didn't wait: sent at once (a stack whose straight buy was turned down: a check, not the price)
 row.live = nil
+row.noDirect = true
 S.flipReady = nil
 Advance(2)
 heard = #SOUNDS

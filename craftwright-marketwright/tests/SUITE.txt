@@ -73,3 +73,5 @@ unit_flipquick.lua
 unit_sellpause.lua
 unit_flipfloors.lua
 unit_flipfloors_off.lua
+unit_flipdirect.lua
+unit_flipheard.lua

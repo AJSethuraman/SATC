@@ -3411,8 +3411,10 @@ local function BuildShop()
     if not a then return end
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     GameTooltip:SetText("Quick buy", 1, 1, 1)
-    Line(a.n and a.n > 0 and ("Buys " .. a.n .. " " .. CW.ItemName(a.row.id) .. " for " .. CW.Money(a.pay) .. ".")
-      or ("Checks " .. CW.ItemName(a.row.id) .. " is still listed. Stackables then buy by themselves."), T.text)
+    if a.direct then Line("Asks the game's price for " .. a.n .. " " .. CW.ItemName(a.row.id) .. ".", T.text)
+      Line("Bought only if a vendor still pays more.", T.text)
+    else Line(a.n and a.n > 0 and ("Buys " .. a.n .. " " .. CW.ItemName(a.row.id) .. " for " .. CW.Money(a.pay) .. ".")
+      or ("Checks " .. CW.ItemName(a.row.id) .. " is still listed. Stackables then buy by themselves."), T.text) end
     Line("The most profit ready first, then down the list. Lit when the auction house can take the next one.", T.dim)
     if not a.can then
       Line(a.why == "gold" and "Not enough gold for one." or ("Waiting on " .. a.why .. "."), T.warn)
@@ -3454,8 +3456,8 @@ function UI.QuickSync(force)
   if short and Kit.Width(q.text, long) > q.text.boxW then text = short end
   q:SetLabel(text)
   -- lit with something to buy: the sound, so you know to press
-  local buy = a and a.can and a.n and a.n > 0 or false
-  if buy and not q.buy then CW.FlipPing() end
+  local buy = a and a.can and a.n and a.n > 0 and not a.direct or false   -- checked: a straight buy isn't, yet
+  if buy and not q.buy then CW.FlipPing(a.row) end
   q.buy = buy
   q:SetOn(a and a.can or false)
   q:SetAlpha(a and a.can and 1 or 0.45)   -- dim while waiting, but its tooltip still says on what

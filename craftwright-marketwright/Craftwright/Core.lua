@@ -2584,7 +2584,7 @@ function CW.FlipFound(id, ls, kind, row)
   end
   if row.live and not was then
     CW.Log("flip ready: %d x %d, +%s", row.n or 0, id, CW.Money(row.profit or 0))
-    CW.FlipPing()
+    CW.FlipPing(row)
   end
   CW.Changed()
 end
@@ -2630,9 +2630,19 @@ function CW.PlayFlipSound(kit)
 end
 
 -- The flip sound, not twice in a second.
-function CW.FlipPing()
+-- row: the flip it's for. Heard once per flip: not again when the button relights after the house was busy, nor when
+-- a check a minute later finds the same ones. Again only when more are listed under the vendor price than were heard.
+-- The owner, 5 Dec 2026: "i am hearing a notification ... nothing changed".
+function CW.FlipPing(row)
   local kit = CW.FlipSound()
-  if not kit or not PlaySound or GetTime() - (S.flipSoundAt or -10) < 1 then return end
+  if not kit or not PlaySound then return end
+  if row and row.id then
+    S.flipHeard = S.flipHeard or {}
+    local h = S.flipHeard[row.id]
+    if h and (row.n or 0) <= h then return end
+    S.flipHeard[row.id] = row.n or 0
+  end
+  if GetTime() - (S.flipSoundAt or -10) < 1 then return end
   S.flipSoundAt = GetTime()
   CW.PlayFlipSound(kit)
 end
@@ -2664,6 +2674,10 @@ function CW.FlipLive(row, kind, ls, go, quiet)
   table.sort(live.auctions, function(a, b) return sell * a.units - a.pay > sell * b.units - b.pay end)
   table.sort(live.ladder, function(a, b) return a.price < b.price end)
   row.n, row.cost, row.profit, row.t, row.src = live.n, live.cost, sell * live.n - live.cost, CW.Now(), "live"
+  row.noDirect = nil   -- checked: a straight buy may go again once this goes stale
+  -- fewer under the price than were heard (bought, or someone else got them): more again is news
+  local heard = S.flipHeard and S.flipHeard[row.id]
+  if heard and live.n < heard then S.flipHeard[row.id] = live.n > 0 and live.n or nil end
   if live.n == 0 then
     row.gone, row.live = true, nil
     if S.flipReady == row then S.flipReady = nil end
@@ -2712,7 +2726,28 @@ function CW.FlipOffer(row)
   return 0, 0, 0, nil, true
 end
 
--- A click on a flip: a check first (is it still there, at what), then buying what the check found.
+-- A stack on the list that isn't checked lately can go straight to the game's price for what was last seen under the
+-- vendor price: the quote is the check (COMMODITY_PRICE_UPDATED buys only if a vendor still pays your minimum more
+-- than it costs). n, cost, worth; nil when it can't: not a stack the auction house sells as one, no count seen, not
+-- worth the minimum, not enough gold, or a straight buy of it was turned down since (then a check). The owner, 5 Dec
+-- 2026: "why do i have to check then buy".
+function CW.FlipDirect(row)
+  if not row or row.noDirect or row.done or row.gone or not (row.n and row.n > 0 and row.cost) then return nil end
+  local b = S.books[row.id]
+  local commodity = b and b.commodity
+  if commodity == nil and C_AuctionHouse and C_AuctionHouse.GetItemKeyInfo and C_AuctionHouse.MakeItemKey then
+    local ok, info = pcall(function() return C_AuctionHouse.GetItemKeyInfo(C_AuctionHouse.MakeItemKey(row.id)) end)
+    if ok and info then commodity = info.isCommodity end
+  end
+  if not commodity then return nil end
+  local worth = (CW.SellPrice(row.id) or row.sell or 0) * row.n
+  local floor = CW.FlipFloor(false)
+  if not floor or worth - row.cost < floor or GetMoney() < row.cost then return nil end
+  return row.n, row.cost, worth
+end
+
+-- A click on a flip: a check first (is it still there, at what), then buying what the check found. A stack not
+-- checked lately goes straight to the price instead (CW.FlipDirect).
 function CW.FlipDo(row)
   if not (row and S.ctx.ah) then return end
   -- gear: the next auction of the same one is bid on without waiting for the last to be confirmed (they go fast)
@@ -2724,6 +2759,19 @@ function CW.FlipDo(row)
   if row.done or row.gone then return end
   local n, pay, _, a, part = CW.FlipOffer(row)
   if not n and more then CW.Msg("Waiting for the auction house on the ones bid on.", "warn") return end
+  if not n and AHReady() then
+    local dn, dcost, dworth = CW.FlipDirect(row)
+    if dn then
+      if S.flipReady == row then S.flipReady = nil end
+      CW.Log("flip: straight to the price, %d x %d (seen at %s)", dn, row.id, CW.Money(dcost))
+      CW.StartPurchase(row.id, dn, dcost)
+      if S.quote then
+        S.quote.flip = { row = row, worth = dworth, expect = dworth - (CW.FlipFloor(false) or 0), direct = true }
+      end
+      CW.Changed()
+      return
+    end
+  end
   if not n then
     if not AHReady() then
       -- busy: the check waits and goes as soon as the house is free (CW.PumpFlipWant), ahead of anything in the
@@ -2835,6 +2883,10 @@ function CW.FlipNext()
   local fb = S.flipBuy
   local more = fb and fb.row == row and row.live and row.live.kind ~= "commodity"
   local n, pay, worth = CW.FlipOffer(row)
+  if not n then
+    n, pay, worth = CW.FlipDirect(row)
+    out.direct = n and true or nil
+  end
   out.n, out.pay, out.gain = n, pay, n and n > 0 and (worth - pay) or nil
   if S.quote or S.offer or S.listing or S.checking or (fb and not more) then out.why = "the last one"
   elseif not AHReady() then out.why = "the auction house"
@@ -2847,7 +2899,7 @@ end
 function CW.FlipQuick()
   local a = CW.FlipNext()
   -- a check can wait for a busy house (CW.FlipDo queues it); a buy can't, the game wants the press for that
-  local wait = a and not a.n and a.why == "the auction house"
+  local wait = a and (not a.n or a.direct) and a.why == "the auction house"
   if not (a and (a.can or wait)) then return false end
   CW.Log("quick buy: %s %d", a.n and "buy" or (wait and "check when free" or "check"), a.row.id)
   CW.FlipDo(a.row)
@@ -2868,6 +2920,7 @@ function CW.FlipRunAction()
     return nil
   end
   local n, pay = CW.FlipOffer(row)
+  if not n then n, pay = CW.FlipDirect(row) end
   return { kind = "primary", label = "Vendor flips: " .. k .. " of " .. #rows, icon = CW.ItemIcon(row.id),
            sub = (n and n > 0) and ("Buy " .. n .. " " .. CW.ItemName(row.id) .. " for " .. CW.Money(pay))
                  or ("Check " .. CW.ItemName(row.id) .. " is still listed"),
@@ -5038,7 +5091,7 @@ On("PLAYER_LOGIN", function()
         if full then PriceIn(id) end
         if flip then
           CW.FlipLive(flip, kind, ls, chk.go)
-          if chk.waited and flip.live then CW.FlipPing() end
+          if chk.waited and flip.live then CW.FlipPing(flip) end
         end
         if full then CW.FlipWatched(id, ls, kind) end
         local o = S.offer
@@ -5130,10 +5183,11 @@ On("COMMODITY_PRICE_UPDATED", function(unit, total)
     if q.flip then
       if total >= q.flip.worth or total > q.flip.expect then
         q.flip.row.live = nil
+        q.flip.row.noDirect = true   -- what was seen is wrong now: the next press checks
         CW.Log("flip: %d x %d quoted %s (checked at %s, a vendor pays %s): not bought", q.n, q.id, CW.Money(total),
           CW.Money(q.flip.expect), CW.Money(q.flip.worth))
         CW.CancelPurchase(total >= q.flip.worth and "Dearer now than a vendor pays. Not bought."
-          or "Some sold since the check. Click to check again.")
+          or (q.flip.direct and "Not worth it at today's prices. Press to check." or "Some sold since the check. Click to check again."))
         CW.Changed()
         return
       end
@@ -5166,6 +5220,7 @@ On("COMMODITY_PRICE_UNAVAILABLE", function()
   local q = S.quote
   if q and not q.confirmed and q.flip then   -- fewer listed than the check found: check again
     q.flip.row.live = nil
+    q.flip.row.noDirect = true   -- what was seen is wrong now: the next press checks
     S.quote = nil
     CW.Msg("Fewer listed than the check found. Click to check again.", "bad")
     return
@@ -5234,7 +5289,7 @@ On("AUCTION_HOUSE_CLOSED", function()
   CW.CancelPurchase()
   S.offer, S.refresh, S.checking, S.listing, S.shop, S.ahList, S.shopClosed = nil, nil, nil, nil, nil, nil, nil
   S.flipBuy, S.flipReady, S.flips, S.flipRun, S.watch = nil, nil, nil, nil, nil
-  S.flipAuto, S.flipWant = nil, nil
+  S.flipAuto, S.flipWant, S.flipHeard = nil, nil, nil
   CW.Changed()
 end)
 On("MERCHANT_SHOW", function()

@@ -108,20 +108,21 @@ check(q:GetAlpha() < 1 and not q.on, "the house busy: dim")
 AHCALLS = {}
 q:GetScript("OnClick")(q)
 check(#AHCALLS == 0, "a click while dim: nothing sent")
--- ready again: lit on the next frame, no wait, with the sound to say press
+-- ready again: lit on the next frame, no wait. No sound: this sword was heard when it was found ("i am hearing a
+-- notification ... nothing changed", 5 Dec 2026)
 Advance(1.1)
 tick()
 local heard = #SOUNDS
 ready = true
 tick()
 check(q:GetAlpha() == 1 and q.on, "ready again: lit at once")
-check(#SOUNDS == heard + 1 and CHANNELS[#CHANNELS] == "Master", "lit with a buy: the sound (got " .. (#SOUNDS - heard) .. ")")
+check(#SOUNDS == heard, "the same sword lit again: no sound (got " .. (#SOUNDS - heard) .. ")")
 tick()
 Advance(1.1)
 CW.UI.QuickSync(true)
-check(#SOUNDS == heard + 1, "still lit: once, not every frame")
+check(#SOUNDS == heard, "still lit: none")
 CW.FlipPing() CW.FlipPing()
-check(#SOUNDS == heard + 2, "two at once: one sound")
+check(#SOUNDS == heard + 1 and CHANNELS[#CHANNELS] == "Master", "two at once: one sound")
 -- a click: the sword bid on; gear goes again without waiting for the last
 q:GetScript("OnClick")(q)
 Craftwright_QuickBuy()
