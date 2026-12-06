@@ -26,7 +26,7 @@ function f:GetRight() return 1060 end
 function f:GetEffectiveScale() return 1 end
 CW.UI.ShowOpts()
 local opts = _G.CraftwrightSettings
-check(opts and opts.w == 600 and opts.h == 432, "the settings window, 600 x 432")
+check(opts and opts.w == 600 and opts.h == 458, "the settings window, 600 x 458")
 check(opts and opts:IsShown(), "settings open")
 local p = opts and opts.points[1]
 check(p and p[1] == "TOPLEFT" and p[2] == f and p[3] == "TOPRIGHT", "beside the window, to its right")

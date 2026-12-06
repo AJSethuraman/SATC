@@ -510,7 +510,7 @@ end
 
 -- Settings: a window of its own beside the main one, two columns of grouped rows. Every control reads and writes
 -- the same saved setting it always has.
-local OPTS_H, COL_W = 432, 282
+local OPTS_H, COL_W = 458, 282
 local function BuildOpts()
   opts = Kit.Window("CraftwrightSettings", OPTS_W, OPTS_H, "Craftwright settings")
   opts:SetFrameStrata("DIALOG")
@@ -797,6 +797,18 @@ local function BuildOpts()
   end
   flipBox("Stack flips worth", "flipMin", "A whole buy, one click.", "Type 50c, 2s or 1g, or off.")
   flipBox("Gear flips worth, each", "flipMinGear", "Each one is a click and a bag slot.", "Type 10s or 1g, or off.")
+  -- the sound when a flip is ready: a click goes to the next and plays it
+  local sndL = label(2, "Flip sound", COL_W - 116)
+  opts.sound = SmallButton(opts, 110, 20, "")
+  opts.sound:SetPoint("TOPLEFT", right(2) - 110, Y[2] - 3)
+  opts.sound:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  opts.sound:SetScript("OnClick", function(_, button) CW.NextFlipSound(button == "RightButton") UI.SyncOpts() end)
+  sndL:EnableMouse(true)
+  for _, w in ipairs({ sndL, opts.sound }) do
+    tipOn(w, "Flip sound", "Plays when a vendor flip is ready to buy.")
+    w:HookScript("OnEnter", function() Line("Click for the next one. It plays so you hear it.", T.dim) Line("Right-click goes back.", T.dim) GameTooltip:Show() end)
+  end
+  Y[2] = Y[2] - 26
 
   ---------------------------------------------------------------- right: AUTOMATIC
   section(2, "Automatic")
@@ -887,6 +899,10 @@ function UI.SyncOpts()
   UI.Fit(opts.skipText, n > 0 and ("Skipped recipes: " .. n) or "No skipped recipes")
   opts.reset:SetLive(n > 0)
   for _, b in ipairs(opts.sizes) do b:SetOn(math.abs((CW.DB().scale or 1) - b.scale) < 0.01) end
+  if opts.sound then
+    local _, name = CW.FlipSound()
+    opts.sound:SetLabel(name or "Off")
+  end
   for _, eb in ipairs(opts.flips) do
     if not eb:HasFocus() then
       local v = CW.DB()[eb.key]

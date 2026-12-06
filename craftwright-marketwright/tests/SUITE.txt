@@ -35,6 +35,7 @@ unit_flipreach.lua
 unit_planmoney.lua
 unit_gamerecipe.lua
 unit_recipeprice.lua
+unit_flipsound.lua
 unit_flipfast.lua
 unit_gearsets.lua
 unit_job.lua

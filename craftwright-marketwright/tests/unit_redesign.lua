@@ -49,10 +49,10 @@ end
 -- the header: the ON button
 check(texts()["ON"], "an ON button in the header")
 
--- settings: their own window, 600 x 432, two columns, every control
+-- settings: their own window, 600 x 458, two columns, every control
 CW.UI.ShowOpts()
 local opts = _G.CraftwrightSettings
-check(opts and opts:IsShown() and opts.w == 600 and opts.h == 432, "settings: a window of their own, 600 x 432")
+check(opts and opts:IsShown() and opts.w == 600 and opts.h == 458, "settings: a window of their own, 600 x 458")
 check(opts.parent ~= _G.CraftwrightFrame, "not drawn over the main window")
 local tx = texts()
 for _, want in ipairs({ "CRAFTWRIGHT SETTINGS", "PLAN", "Target skill", "Plan with recipes I can still learn",
@@ -67,7 +67,7 @@ for _, want in ipairs({ "CRAFTWRIGHT SETTINGS", "PLAN", "Target skill", "Plan wi
 end
 check(not cut(), "settings: nothing cut short (" .. tostring((cut())) .. ")")
 check(not overflow(), "settings: nothing past its box (" .. tostring((overflow())) .. ")")
--- nothing below the window's bottom: every control's top-left offset plus its height inside 432
+-- nothing below the window's bottom: every control's top-left offset plus its height inside the window's height
 local deepest = 0
 for _, fr in ipairs(ALLFRAMES) do
   if rawget(fr, "parent") == opts and fr:IsVisible() then
@@ -78,7 +78,7 @@ for _, fr in ipairs(ALLFRAMES) do
     end
   end
 end
-check(deepest > 300 and deepest <= 432 - 6, "settings: everything above the bottom edge (deepest " .. deepest .. ")")
+check(deepest > 300 and deepest <= opts.h - 6, "settings: everything above the bottom edge (deepest " .. deepest .. ")")
 
 -- each control writes the same saved setting
 local function click(label, field, value)

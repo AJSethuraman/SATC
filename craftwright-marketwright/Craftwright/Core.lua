@@ -2526,11 +2526,52 @@ function CW.FlipFound(id, ls, kind, row)
   CW.Changed()
 end
 
--- The flip sound: on the Master channel, so it's heard with the game's sound effects turned down. Not twice in a second.
+-- The flip sounds to choose from in settings: the game's own, by the ids in its SOUNDKIT table (Blizzard's UI source,
+-- the forever branch, SoundKitConstants.lua). The first is the default; map ping was the only one before 0.8.18.
+CW.FLIP_SOUNDS = {
+  { 12889, "Alarm clock" },     -- ALARM_CLOCK_WARNING_3
+  { 8960, "Ready check" },      -- READY_CHECK
+  { 18019, "Friend online" },   -- UI_BNET_TOAST
+  { 31578, "Epic loot" },       -- UI_EPICLOOT_TOAST
+  { 120, "Coins" },             -- LOOT_WINDOW_COIN_SOUND
+  { 3175, "Map ping" },         -- MAP_PING
+}
+local PING = 3175
+
+-- The chosen flip sound: its id and name, or nil when it's off.
+function CW.FlipSound()
+  if DB.flipSound == false then return nil end
+  for _, s in ipairs(CW.FLIP_SOUNDS) do
+    if s[1] == DB.flipSoundKit then return s[1], s[2] end
+  end
+  return CW.FLIP_SOUNDS[1][1], CW.FLIP_SOUNDS[1][2]
+end
+
+-- Settings: the next sound in the list (after the last, off; after off, the first), played so it's heard.
+function CW.NextFlipSound(back)
+  local list, at = CW.FLIP_SOUNDS, #CW.FLIP_SOUNDS + 1   -- the place after the last is off
+  local cur = CW.FlipSound()
+  for i, s in ipairs(list) do if s[1] == cur then at = i end end
+  at = (at - 1 + (back and -1 or 1)) % (#list + 1) + 1
+  if at > #list then DB.flipSound = false
+  else DB.flipSound, DB.flipSoundKit = nil, list[at][1] CW.PlayFlipSound(list[at][1]) end
+  CW.Changed()
+end
+
+-- On the Master channel, so it's heard with the game's sound effects turned down. A sound the game won't play falls
+-- back to the map ping.
+function CW.PlayFlipSound(kit)
+  if not PlaySound then return end
+  local ok, will = pcall(PlaySound, kit, "Master")
+  if kit ~= PING and (not ok or will == false) then pcall(PlaySound, PING, "Master") end
+end
+
+-- The flip sound, not twice in a second.
 function CW.FlipPing()
-  if DB.flipSound == false or not PlaySound or GetTime() - (S.flipSoundAt or -10) < 1 then return end
+  local kit = CW.FlipSound()
+  if not kit or not PlaySound or GetTime() - (S.flipSoundAt or -10) < 1 then return end
   S.flipSoundAt = GetTime()
-  pcall(PlaySound, (SOUNDKIT and SOUNDKIT.MAP_PING) or 3175, "Master")
+  CW.PlayFlipSound(kit)
 end
 
 -- A check of one flip came back: what's under the vendor price now, and what a click buys. Your own listings don't
