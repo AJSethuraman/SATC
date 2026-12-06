@@ -3583,7 +3583,8 @@ function UI.RenderShop()
         SetColor(r.n, over and T.dim or T.text)
         UI.Fit(r.n, row.done and tostring(row.got or 0) or (row.n and tostring(row.n) or "?"))
         SetColor(r.cost, row.gone and T.dim or T.good)
-        UI.Fit(r.cost, row.gone and "gone"
+        -- checked, and none left cheap enough to be worth a click: still listed, maybe, just not for less
+        UI.Fit(r.cost, row.gone and "too high"
           or ("+" .. CW.Money(row.done and ((row.sell or 0) * (row.got or 0) - (row.spent or 0)) or row.profit)))
       else
         local over = row.done or row.none or row.skip

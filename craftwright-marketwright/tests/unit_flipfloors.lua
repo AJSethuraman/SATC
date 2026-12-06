@@ -65,4 +65,35 @@ check(CW.FlipFloorText() == "stacks 1s, gear off", "in words (got " .. CW.FlipFl
 -- both off
 DB.flipMin = false
 check(not CW.FlipsOn() and #CW.FlipRows() == 0, "both off: none")
+-- not loaded this session (vendor prices kept from before): a recipe, one to a slot, 30 of them 3c under each, and a
+-- stack, 20 at 50c under. Neither is guessed: they wait for the game, then the stack counts and the recipe doesn't.
+DB.flipMin, DB.flipMinGear = 100, 100
+ITEMS[110] = { name = "Recipe: Wildvine Potion", icon = 7, stack = 1, sell = 300, unloaded = true }
+ITEMS[111] = { name = "Raw Spinefin Halibut", icon = 7, stack = 20, sell = 100, unloaded = true }
+local info, maxs = C_Item.GetItemInfo, C_Item.GetItemMaxStackSizeByID
+C_Item.GetItemInfo = function(id) if ITEMS[id] and ITEMS[id].unloaded then return nil end return info(id) end
+C_Item.GetItemMaxStackSizeByID = function(id) if ITEMS[id] and ITEMS[id].unloaded then return nil end return maxs(id) end
+local asked = {}
+C_Item.RequestLoadItemDataByID = function(id) asked[id] = true end
+DB.sellPrices[110], DB.sellPrices[111] = 300, 100
+check(CW.StackSize(110) == nil, "the recipe: not loaded, not known")
+for _ = 1, 30 do lines[#lines + 1] = "110,1,297,0,4," end
+lines[#lines + 1] = "111,20,1000,0,4,"
+m.prev = { t = T0 + 60, enc = "csv", veryLong = 4, data = table.concat(lines, "\n") }
+m.items = m.items .. "\n110,297,30,297\n111,50,20,50"
+m.scanAt, m.itemCount = T0 + 60, 5
+MW.I.ResetItems()
+by = rows()
+check(not by[110] and not by[111], "not loaded: neither on the list yet")
+check(asked[110] and asked[111], "both asked for")
+ITEMS[110].unloaded, ITEMS[111].unloaded = nil, nil
+FireEvent("GET_ITEM_INFO_RECEIVED", 110)
+FireEvent("GET_ITEM_INFO_RECEIVED", 111)
+for _ = 1, 30 do Advance(0.5) end
+by = rows()
+check(by[111] and by[111].profit == 1000, "loaded: the stack, +10s in one click (got " .. tostring(by[111] and by[111].profit) .. ")")
+check(not by[110], "loaded: the recipe, 3c a click, isn't a flip")
+check(DB.stackSizes[110] == 1 and DB.stackSizes[111] == 20, "how many to a slot, kept")
+ITEMS[110].unloaded = true
+check(CW.StackSize(110) == 1, "next session, not loaded: still known")
 print(fails == 0 and "FLIP FLOORS OK" or ("FLIP FLOORS FAILS " .. fails))

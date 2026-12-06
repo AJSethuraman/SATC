@@ -109,9 +109,17 @@ function CW.ItemIcon(id)
   return (C_Item.GetItemIconByID and C_Item.GetItemIconByID(id)) or (GetItemIcon and GetItemIcon(id)) or CW.ICON.unknown
 end
 
+-- How many to a bag slot, or nil when the game hasn't loaded the item yet. Kept once seen (DB.stackSizes), like
+-- vendor prices: a recipe at 3c under a vendor's price is a click each, whether or not it's loaded this session.
 function CW.StackSize(id)
   local n = C_Item.GetItemMaxStackSizeByID and C_Item.GetItemMaxStackSizeByID(id)
   if not n and C_Item.GetItemInfo then n = select(8, C_Item.GetItemInfo(id)) end
+  if n and DB and id then
+    DB.stackSizes = DB.stackSizes or {}
+    if DB.stackSizes[id] ~= n then DB.stackSizes[id] = n end
+  elseif not n and DB and DB.stackSizes and id then
+    n = DB.stackSizes[id]
+  end
   -- not loaded yet (most gear, until you've seen it): anything worn is one to a bag slot, which the game always knows
   if not n then
     local instant = C_Item.GetItemInfoInstant or rawget(_G, "GetItemInfoInstant")
@@ -164,6 +172,7 @@ function CW.SellPrice(id)
   if sell and DB then
     DB.sellPrices = DB.sellPrices or {}
     DB.sellPrices[id] = sell
+    CW.StackSize(id)   -- kept too, while it's loaded
   end
   return sell
 end
@@ -173,7 +182,7 @@ end
 local sellQueue, sellQueued, sellWaiting, sellNew, sellDone = {}, {}, {}, 0, {}
 local SELL_BATCH = 10   -- asked for each fifth of a second: 50 a second
 function CW.WantSellPrice(id, done)
-  if not id or sellQueued[id] or (DB and DB.sellPrices and DB.sellPrices[id]) then return end
+  if not id or sellQueued[id] or (DB and DB.sellPrices and DB.sellPrices[id] and CW.StackSize(id)) then return end
   sellQueued[id] = true
   sellQueue[#sellQueue + 1] = id
   if done then sellDone[done] = true end
@@ -185,7 +194,8 @@ local function SellArrived(id)
   local sell = C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(id))
   if sell then
     DB.sellPrices = DB.sellPrices or {}
-    DB.sellPrices[id] = CW.VendorPrice(id, sell)
+    if not DB.sellPrices[id] then DB.sellPrices[id] = CW.VendorPrice(id, sell) end
+    CW.StackSize(id)   -- kept
     sellNew = sellNew + 1
   end
 end
@@ -194,11 +204,12 @@ function CW.PumpSellPrices()
     local id = table.remove(sellQueue)
     if not id then break end
     sellQueued[id] = nil
-    if not (DB.sellPrices and DB.sellPrices[id]) then
+    if not (DB.sellPrices and DB.sellPrices[id] and CW.StackSize(id)) then
       local sell = C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(id))
       if sell then
         DB.sellPrices = DB.sellPrices or {}
-        DB.sellPrices[id] = CW.VendorPrice(id, sell)
+        if not DB.sellPrices[id] then DB.sellPrices[id] = CW.VendorPrice(id, sell) end
+        CW.StackSize(id)   -- kept
         sellNew = sellNew + 1
       else
         sellWaiting[id] = GetTime()
@@ -2115,8 +2126,15 @@ function CW.FindFlips(done)
         out.asked = out.asked + 1
         CW.WantSellPrice(id, CW.FlipPricesIn)
       elseif sell > 0 and low < sell then
-        local single = CW.StackSize(id) == 1
-        if CW.FlipFloor(single) then cand[id] = { sell = sell, low = low, at = at, single = single } end
+        local stack = CW.StackSize(id)
+        if not stack then
+          -- not loaded: one to a slot or a stack isn't known, so it waits for the game rather than being guessed
+          out.unknown = out.unknown + 1
+          out.asked = out.asked + 1
+          CW.WantSellPrice(id, CW.FlipPricesIn)
+        elseif CW.FlipFloor(stack == 1) then
+          cand[id] = { sell = sell, low = low, at = at, single = stack == 1 }
+        end
       end
     end
     local okI, items = pcall(mw.I.Items)
