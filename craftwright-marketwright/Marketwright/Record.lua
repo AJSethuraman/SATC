@@ -28,6 +28,12 @@ Record.SAME_EVERY = 60                 -- seconds: a search that found nothing c
 Record.ANNOUNCE = 600                  -- seconds between a collector's "I collect"
 local K_COLLECT, K_HELD, K_GOT = "K", "X", "x"
 local K_FORGE_ASK, K_FORGE = "f", "F"   -- "what I have of the Forge's figures", and the figures
+-- Feedback (/mw feedback): a guildmate's note, and the collector's "got it". New kinds, so copies from before simply
+-- don't hear them; nothing they send changed.
+local K_NOTE, K_NOTE_GOT = "B", "b"
+Record.NOTE_MAX = 400       -- characters of one note
+Record.NOTES_HELD = 20      -- a guildmate's notes waiting for a collector
+Record.NOTES_KEPT = 200     -- the collector's, newest kept (the Forge keeps the saved file whole)
 
 local function DB() return I.DB and I.DB() end
 local function Short(name) return (name or ""):gsub("%-.*$", "") end
@@ -377,6 +383,7 @@ local function GotCollect(sender, text)
   sending = nil   -- whatever was on its way may not have reached them: from the oldest again
   Record.SendHeld()
   Record.AskForge()
+  Record.SendNotes()
 end
 
 local function GotHeld(sender, text)
@@ -405,6 +412,117 @@ local function GotAck(_, text)
   Record.SendHeld()
 end
 
+---------------------------------------------------------------------------------------------------------------------
+-- Feedback. The owner, 6 Dec 2026: "why can't the addons themselves collect feedback". /mw feedback <text> holds a
+-- note (with the add-ons' versions) on this copy and sends it to the collector, the owner's, when one is heard; the
+-- collector keeps it (MarketwrightDB.notesIn), says it in chat, and answers "got it", and only then is it dropped here.
+--   B "t\tby\tversions\ttext"     b "by\tt"
+
+local function Versions()
+  local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+  local out = {}
+  for _, a in ipairs({ "Marketwright", "Craftwright" }) do
+    local ok, v = pcall(get or function() end, a, "Version")
+    if ok and v then out[#out + 1] = a .. " " .. tostring(v) end
+  end
+  return table.concat(out, ", ")
+end
+
+-- the collector's: kept once (the same note may come again if our "got it" was lost), and said in chat when new
+local function KeepNote(n)
+  local d = DB()
+  if not d then return false end
+  d.notesIn = type(d.notesIn) == "table" and d.notesIn or {}
+  for _, k in ipairs(d.notesIn) do if k.t == n.t and k.by == n.by then return false end end
+  d.notesIn[#d.notesIn + 1] = n
+  while #d.notesIn > Record.NOTES_KEPT do table.remove(d.notesIn, 1) end
+  I.Log("record: feedback from %s (%s)", Short(n.by), n.v ~= "" and n.v or "versions not said")
+  return true
+end
+
+function Record.HeardCollector()
+  return collector and collectorAt and GetTime() - collectorAt <= Record.ANNOUNCE * 2 and collector or nil
+end
+
+-- every note still held, to the collector (cheap: small, and the collector keeps each once)
+function Record.SendNotes()
+  local S, d = MW.Sync, DB()
+  if not (S and S.Send and d and type(d.notes) == "table" and d.notes[1]) then return 0 end
+  if Record.Collector() or not Record.HeardCollector() then return 0 end
+  for _, n in ipairs(d.notes) do
+    local line = table.concat({ n.t, n.by, n.v or "", n.text }, "\t")
+    S.Send(K_NOTE, Short(n.by) .. "@" .. n.t, function() return line end)
+  end
+  return #d.notes
+end
+
+-- /mw feedback <text>: "kept" on the collector, "sent" with one heard, "held" until one is
+function Record.Note(text)
+  text = strtrim(((text or ""):gsub("[%c]", " "))):sub(1, Record.NOTE_MAX)
+  local d = DB()
+  if text == "" or not d then return nil end
+  local n = { t = I.Now(), by = MW.Me(), v = Versions(), text = text }
+  if Record.Collector() then
+    n.from = n.by
+    KeepNote(n)
+    return "kept"
+  end
+  d.notes = type(d.notes) == "table" and d.notes or {}
+  for _, h in ipairs(d.notes) do if h.t >= n.t then n.t = h.t + 1 end end   -- two in one second: each its own
+  d.notes[#d.notes + 1] = n
+  while #d.notes > Record.NOTES_HELD do table.remove(d.notes, 1) end
+  return Record.SendNotes() > 0 and "sent" or "held"
+end
+
+local function GotNote(sender, text)
+  if not Record.Collector() then return end
+  local t, by, v, note = text:match("^(%d+)\t([^\t]*)\t([^\t]*)\t(.+)$")
+  t = tonumber(t)
+  if not t then return end
+  by = by ~= "" and by or sender
+  local n = { t = t, by = by, v = v, text = note:sub(1, Record.NOTE_MAX), from = sender }
+  if KeepNote(n) then
+    MW.Say(("feedback from %s%s: %s"):format(Short(by), v ~= "" and (" (" .. v .. ")") or "", n.text))
+  end
+  local S = MW.Sync
+  if S and S.Send then S.Send(K_NOTE_GOT, Short(by) .. "@" .. t, function() return by .. "\t" .. t end) end
+end
+
+local function GotNoteAck(sender, text)
+  local name, t = text:match("^([^\t]+)\t(%d+)$")
+  t = tonumber(t)
+  local d = DB()
+  if not (name and t and d and type(d.notes) == "table") or not MW.IsMe(name) then return end
+  for i, n in ipairs(d.notes) do
+    if n.t == t then
+      table.remove(d.notes, i)
+      I.Log("record: %s has our feedback; %d still to send", Short(sender), #d.notes)
+      return
+    end
+  end
+end
+
+-- What /mw feedback with nothing after it says: the collector, what it has; anyone else, how to use it.
+function Record.NoteLines(all)
+  local d = DB() or {}
+  local out = {}
+  if Record.Collector() then
+    local got = type(d.notesIn) == "table" and d.notesIn or {}
+    if not got[1] then return { "no feedback yet." } end
+    local show = all and #got or math.min(10, #got)
+    out[1] = ("feedback, newest first (%d of %d%s):"):format(show, #got, show < #got and "; /mw feedback all" or "")
+    for i = #got, #got - show + 1, -1 do
+      local n = got[i]
+      out[#out + 1] = ("%s, %s%s: %s"):format(MW.Ago(n.t), Short(n.by), (n.v or "") ~= "" and (" (" .. n.v .. ")") or "", n.text)
+    end
+    return out
+  end
+  out[1] = "/mw feedback <what's wrong, or an idea>: sends it to whoever makes Marketwright, with your add-on versions."
+  local held = type(d.notes) == "table" and #d.notes or 0
+  if held > 0 then out[2] = ("%d waiting to send. They go on their own once they can."):format(held) end
+  return out
+end
+
 function Record.Announce()
   local S = MW.Sync
   if not (Record.Collector() and S and S.Send and S.On and S.On()) then return end
@@ -428,6 +546,8 @@ function Record.Start()
     S.Register(K_GOT, GotAck)
     S.Register(K_FORGE_ASK, GotForgeAsk)
     S.Register(K_FORGE, GotForge)
+    S.Register(K_NOTE, GotNote)
+    S.Register(K_NOTE_GOT, GotNoteAck)
   end
   if Record.Collector() then
     I.Log("record: collecting for the Forge (outbox %d batches)", #(Outbox() and Outbox().b or {}))

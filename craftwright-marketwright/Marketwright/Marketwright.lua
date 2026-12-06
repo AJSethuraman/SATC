@@ -2158,6 +2158,15 @@ SlashCmdList.MARKETWRIGHT = function(msg)
       local id = MW.Charts.Find(what)
       if id then MW.Charts.Show(id) else Say("no item called \"" .. what .. "\" seen yet.") end
     end
+  elseif (msg == "feedback" or msg:match("^feedback%s")) and MW.Record then
+    local text = strtrim(raw:sub(9))
+    if text == "" or text:lower() == "all" then
+      for _, l in ipairs(MW.Record.NoteLines(text ~= "")) do Say(l) end
+    else
+      local how = MW.Record.Note(text)
+      Say(how == "kept" and "kept." or how == "sent" and "thanks, sent."
+        or "thanks. It's saved and sends itself the next time it can.")
+    end
   elseif msg == "sales" then
     if MW.Charts then MW.Charts.ShowMySales() end
   elseif msg:match("^chat") then
@@ -2231,7 +2240,7 @@ function MW.StatusLines()
   end
   out[#out + 1] = "/mw (this window)  ·  /mw status  ·  /mw price <item> (or right-click it at the AH, Ctrl+right-click anywhere)  ·  /mw sales  ·  /mw scan  ·  /mw chat <tab>  ·  /mw auto (scan when the AH opens: " .. (DB.autoScan and "on" or "off") .. ")  ·  /mw tip (tooltip: "
     .. (DB.tooltip and "on" or "off") .. ")  ·  /mw hp (Hammerprice's tooltip too: " .. (DB.keepHammerprice and "yes" or "no")
-    .. ")  ·  /mw flips (on, off)  ·  /mw log  ·  /mw on, off  ·  /mw minimap"
+    .. ")  ·  /mw flips (on, off)  ·  /mw feedback <text>  ·  /mw log  ·  /mw on, off  ·  /mw minimap"
   return out
 end
 

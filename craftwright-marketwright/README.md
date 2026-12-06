@@ -44,6 +44,10 @@ Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\Ad
     the collector says it has it. Three new sync kinds through `Sync.Register`: `K` "I collect", `X` a held scan,
     `x` "got it"; older copies ignore them. `Sync.SendLater` queues behind what's waiting. The item tooltip shows
     the Forge's count when it has one ("Forge: about 412 a day, 9 days", re-posted, taken down).
+    Marketwright 1.1.1: feedback, `/mw feedback <text>`. A guildmate's note, with their add-on versions, is held
+    (`MarketwrightDB.notes`, at most 20) and sent to a collector when one is heard, as `B` "t, by, versions, text";
+    the collector keeps it once (`MarketwrightDB.notesIn`, newest 200), says it in chat, and answers `b` "got it",
+    and only then is it dropped. `/mw feedback` on the collector lists them. New kinds, so older copies ignore them.
     Marketwright 0.7.20: the sales a day only after 2 hours of watching (`MW.FORGE_HRS`, the brain's `hrs`); the
     Forge's first answer, from 6 minutes, said one item sold 12,755 a day. Re-posted and taken down still show.
     Marketwright 0.7.21: sweeps are recorded with every item in the house's list (`MW.OnBrowseAll`), not only the
