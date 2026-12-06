@@ -1,12 +1,14 @@
--- Charts: any item's last week (how many sold a day, its prices a day) and last 3 days (sold each 6 hours, its prices
--- at each scan and search), and your own sales this week. Open one: right-click an item in the auction house window
+-- An item's page: what to decide from, in words (its price now against its usual, how fast what's up sells, where
+-- yours stand, what to list at, and what's worth buying to flip or craft), then its days as a table; and your own
+-- sales this week. Open one: right-click an item in the auction house window
 -- (Blizzard's or Hammerprice's), Ctrl+right-click an item anywhere else (bags, chat links, other windows), or
 -- /mw price <item link or name>.
 --
---   Marketwright.Charts.Show(id, opts)     opts, all optional: mode ("week", "days"); line1 (the line under the title);
+--   Marketwright.Charts.Show(id, opts)     opts, all optional: line1 (the line under the title);
 --                                          ids (other items cost needs prices of); cost(price), materials cost each
 --                                          from price(id) -> lowest, typical at that point; anchor (a frame to sit under)
 --   Marketwright.Charts.ShowMySales(anchor)
+--   Marketwright.Charts.Panel(id, opts)    the figures an item's page shows, worked out
 --   Marketwright.Charts.Week(id, opts), Blocks(id, opts), MyWeek()   the figures behind them
 --   Marketwright.Charts.Find(text)         an item id from a link, an id, or a name
 --   Marketwright.Charts.Shown()
@@ -279,12 +281,11 @@ end
 local P = 12
 local CH_W, CH_H = 420, 392
 local CIW = CH_W - 2 * P
-local BAR_H, LINE_H = 96, 96
+local BAR_H = 96
 local cf
-local shownId, shownOpts, chartMode   -- what's shown: an item and how; nil id: your sales
+local shownId   -- the item shown; nil: your sales
 
 local function DayName(day) return date("!%a", day * 86400) end
-local function HourName(t) return (date("%I%p", t):gsub("^0", ""):gsub("M$", ""):lower()) end
 local function Num(x) return x >= 10 and tostring(math.floor(x + 0.5)) or tostring(math.floor(x * 10 + 0.5) / 10) end
 
 -- A chart area: bars (n columns), dots and lines; labels under it.
@@ -358,59 +359,6 @@ local function SetBars(c, values, labels, mine, n)
   c.max = max
 end
 
--- Lines: { { points = { { x (0-1), value } }, color } }; a dot at each point, joined to the one before (a point with no
--- value breaks the line).
-local function SetLines(c, series)
-  local lo, hi
-  for _, sr in ipairs(series) do
-    for _, pt in ipairs(sr[1]) do
-      if pt[2] then lo, hi = math.min(lo or pt[2], pt[2]), math.max(hi or pt[2], pt[2]) end
-    end
-  end
-  for i = 1, #c.bars do c.bars[i]:Hide() c.mine[i]:Hide() c.vals[i]:Hide() end
-  local nd, nl = 0, 0
-  c.dataLo, c.dataHi = lo, hi   -- the prices themselves (the scale below is widened when they're all one)
-  if lo then
-    if hi - lo < 1 then hi, lo = hi + 1, math.max(0, lo - 1) end
-    local room = c.h - 12
-    local function y(v) return 6 + room * (v - lo) / (hi - lo) end
-    for _, sr in ipairs(series) do
-      local px, py
-      for _, pt in ipairs(sr[1]) do
-        if pt[2] then
-          local x, yy = pt[1] * CIW, y(pt[2])
-          nd = nd + 1
-          local d = c.dots[nd] or Tex(c, "OVERLAY", sr[2])
-          c.dots[nd] = d
-          Kit.Paint(d, sr[2], 1)
-          d:ClearAllPoints()
-          d:SetPoint("CENTER", c, "BOTTOMLEFT", x, yy)
-          d:SetSize(5, 5)
-          d:Show()
-          if px and c.CreateLine then
-            nl = nl + 1
-            local l = c.lines[nl] or c:CreateLine(nil, "ARTWORK")
-            c.lines[nl] = l
-            if l then
-              Kit.Paint(l, sr[2], 0.9)
-              l:SetThickness(2)
-              l:SetStartPoint("BOTTOMLEFT", c, px, py)
-              l:SetEndPoint("BOTTOMLEFT", c, x, yy)
-              l:Show()
-            end
-          end
-          px, py = x, yy
-        else
-          px, py = nil, nil
-        end
-      end
-    end
-  end
-  for i = nd + 1, #c.dots do c.dots[i]:Hide() end
-  for i = nl + 1, #c.lines do if c.lines[i] then c.lines[i]:Hide() end end
-  c.lo, c.hi = lo, hi
-end
-
 local function Build()
   cf = CreateFrame("Frame", "MarketwrightCharts", UIParent)
   cf:SetSize(CH_W, CH_H)
@@ -437,12 +385,6 @@ local function Build()
   local close = CloseButton(head)
   close:SetPoint("RIGHT", -6, 0)
   close:SetScript("OnClick", function() cf:Hide() end)
-  cf.dayBtn = SmallButton(head, 54, 18, "3 days")
-  cf.dayBtn:SetPoint("RIGHT", close, "LEFT", -6, 0)
-  cf.dayBtn:SetScript("OnClick", function() if shownId then C.Show(shownId, shownOpts, "days") end end)
-  cf.weekBtn = SmallButton(head, 44, 18, "Week")
-  cf.weekBtn:SetPoint("RIGHT", cf.dayBtn, "LEFT", -4, 0)
-  cf.weekBtn:SetScript("OnClick", function() if shownId then C.Show(shownId, shownOpts, "week") end end)
   cf.line1 = Text(cf, "GameFontHighlightSmall", CIW, "LEFT", T.dim)
   cf.line1:SetPoint("TOPLEFT", P, -42)
   cf.t1 = Text(cf, "GameFontNormalSmall", CIW, "LEFT", T.faint)
@@ -450,7 +392,6 @@ local function Build()
   cf.c1 = MakeChart(cf, -78, BAR_H)
   cf.t2 = Text(cf, "GameFontNormalSmall", CIW, "LEFT", T.faint)
   cf.t2:SetPoint("TOPLEFT", P, -198)
-  cf.c2 = MakeChart(cf, -214, LINE_H)
   cf.list = {}
   for i = 1, 6 do
     local n = Text(cf, "GameFontHighlightSmall", 250, "LEFT", T.text)
@@ -463,6 +404,19 @@ local function Build()
   cf.sum:SetPoint("TOPLEFT", P, -336)
   cf.note = Text(cf, "GameFontHighlightSmall", CIW, "LEFT", T.faint)
   cf.note:SetPoint("TOPLEFT", P, -354)
+  -- an item's page: a heading and its words a line, then the days' table (C.ShowPage lays them out)
+  cf.pl, cf.pv = {}, {}
+  cf.th = {}
+  for k, c in ipairs(C.TCOL) do
+    local h = Text(cf, "GameFontNormalSmall", c[3], c[4], T.faint)
+    Fit(h, c[5])
+    cf.th[k] = h
+  end
+  cf.tr = {}
+  for r = 1, C.WEEK do
+    cf.tr[r] = {}
+    for k, c in ipairs(C.TCOL) do cf.tr[r][k] = Text(cf, "GameFontHighlightSmall", c[3], c[4], k == 1 and T.dim or T.text) end
+  end
 end
 
 -- Where it opens: under the frame that asked, beside the auction house window, or in the middle. Once open, it stays
@@ -487,108 +441,337 @@ local function DayLabels(c, days)
   Labels(c, list)
 end
 
--- Under each 6-hour block: the day's name where a day starts, the hour otherwise.
-local function BlockLabels(c, blocks)
-  local list = {}
-  for k, b in ipairs(blocks) do
-    local h = tonumber(date("%H", b.t))
-    list[k] = { (k - 0.5) / #blocks, h == 0 and date("%a", b.t) or HourName(b.t), 32 }
-  end
-  Labels(c, list)
+
+---------------------------------------------------------------------------------------------------------------------
+-- An item's page: the figures, worked out (C.Panel), then said in words (C.Show).
+
+C.CHEAP, C.HIGH = 0.85, 1.15   -- the lowest now against its usual lowest: 15% or more under is cheap, 15% over high
+C.CUT = 0.05                    -- the auction house's cut of a sale
+C.SHARE = 0.25                  -- your share of its sales when the scan didn't say who else sells it
+-- the days' table: key, x, width, justify, heading
+C.TCOL = { { "day", 0, 64, "LEFT", "DAY" }, { "sold", 66, 50, "RIGHT", "SOLD" }, { "low", 120, 72, "RIGHT", "LOWEST" },
+           { "typ", 196, 72, "RIGHT", "TYPICAL" }, { "cost", 272, 68, "RIGHT", "MATERIALS" }, { "mine", 344, 52, "RIGHT", "YOURS" } }
+local LW = 72                   -- the headings' column on an item's page; the words take the rest
+local VW = CIW - LW - 4
+
+local function Median(list)
+  table.sort(list)
+  local n = #list
+  if n % 2 == 1 then return list[(n + 1) / 2] end
+  return (list[n / 2] + list[n / 2 + 1]) / 2
 end
 
--- The line under the title for an item nobody passed one for: its price now and how many sell a day.
-local function DefaultLine(id)
-  local low, listed, typ, at = MW.Item(id)
-  local per = MW.SoldPerDay(id)
-  local parts = {}
+-- "40 minutes", "15 hours", "3 days".
+function C.Span(hours)
+  if hours < 1 then local m = math.max(1, math.floor(hours * 60 + 0.5)) return m .. (m == 1 and " minute" or " minutes") end
+  if hours < 48 then local h = math.floor(hours + 0.5) return h .. (h == 1 and " hour" or " hours") end
+  return math.floor(hours / 24 + 0.5) .. " days"
+end
+
+-- Your listings of an item in the latest full scan, and what others had up cheaper: { t (the scan's time), named
+-- (the scan says who sells), myEach (your cheapest, each; nil: none of yours in it), cheaper (others' listings under
+-- it), cheaperUnits }. nil with no scan kept.
+local ownCache = {}
+function C.Ours(id)
+  local m = I.Market()
+  local pv = m and m.prev
+  if not (pv and pv.t) then return nil end
+  local key = pv.t .. ":" .. id
+  if ownCache.key == key then return ownCache.v end
+  local out = { t = pv.t, named = false }
+  local text = I.Unpack(pv.enc, pv.data)
+  local lots = {}
+  if text then
+    local me = (MW.Me():gsub("%-.*$", ""))
+    for _, pat in ipairs({ "\n" .. id .. ",(%d+),(%d+),%d*,%d,([^\n]*)", "\n" .. id .. "[:%-][%d:%-]*,(%d+),(%d+),%d*,%d,([^\n]*)" }) do
+      for ns, bs, os in text:gmatch(pat) do
+        local n, buyout = tonumber(ns), tonumber(bs)
+        local owner = os:gsub("[%s\r]+$", ""):gsub("%-.*$", "")
+        if owner ~= "" then out.named = true end
+        if n > 0 and buyout > 0 then lots[#lots + 1] = { n = n, each = buyout / n, mine = owner ~= "" and owner == me } end
+      end
+    end
+  end
+  for _, l in ipairs(lots) do if l.mine and (not out.myEach or l.each < out.myEach) then out.myEach = l.each end end
+  if out.myEach then
+    out.cheaper, out.cheaperUnits = 0, 0
+    for _, l in ipairs(lots) do
+      if l.each < out.myEach * (1 - 1e-9) then out.cheaper, out.cheaperUnits = out.cheaper + 1, out.cheaperUnits + l.n end
+    end
+  end
+  ownCache = { key = key, v = out }
+  return out
+end
+
+-- Everything an item's page says, as figures:
+--   low, listed, typical, at, near (MW.Item); usual (its usual lowest: the middle of the days' lowest, 2 days or more),
+--   verdict ("cheap", "about usual", "high"; nil without a usual), rangeLo, rangeHi, rangeDays;
+--   per, hours (MW.SoldPerDay), through (hours for what's up to sell through);
+--   mine (how many of yours are up), mineAt, ours (C.Ours, when you have some up);
+--   sellAt (one step under the lowest; the lowest when it's yours), share, sellUnits, sellHours, vendor;
+--   buy = { { basis ("vendor", "resell", "craft"), under, now (the lowest is under it now) } };
+--   caveat (MW.SalesEvidence's line); week (C.Week); days (the days with anything scanned, newest first).
+function C.Panel(id, opts)
+  opts = opts or {}
+  local p = { id = id }
+  local low, listed, typ, at, near = MW.Item(id)
+  p.low, p.listed, p.typical, p.at, p.near = low, listed or 0, typ, at, near
+  local week = C.Week(id, opts)
+  p.week = week
+  local lows, lo, hi = {}, nil, nil
+  for _, d in ipairs(week.days) do
+    if d.low then
+      lows[#lows + 1] = d.low
+      lo, hi = math.min(lo or d.low, d.low), math.max(hi or d.low, d.low)
+    end
+  end
+  p.rangeDays = #lows
+  if low then lo, hi = math.min(lo or low, low), math.max(hi or low, low) end
+  p.rangeLo, p.rangeHi = lo, hi
+  if #lows >= 2 then p.usual = Median(lows) end
+  if low and p.usual and p.usual > 0 then
+    local r = low / p.usual
+    p.verdict = (r <= C.CHEAP and "cheap") or (r >= C.HIGH and "high") or "about usual"
+    p.off = r - 1
+  end
+  p.per, p.hours = MW.SoldPerDay(id)
+  if p.per and p.per > 0 and p.listed > 0 then p.through = p.listed / p.per * 24 end
+  -- yours
+  local n, nAt = 0, nil
+  if MW.AH and MW.AH.Listed then n, nAt = MW.AH.Listed(id) end
+  p.mine, p.mineAt = n or 0, nAt
+  if p.mine > 0 then p.ours = C.Ours(id) end
+  -- selling
+  local stack = (C_Item and C_Item.GetItemMaxStackSizeByID and C_Item.GetItemMaxStackSizeByID(id)) or 1
+  p.share = near and 1 / (near + 1) or C.SHARE
   if low then
-    parts[#parts + 1] = "Lowest " .. MW.Money(low) .. ((typ and typ ~= low) and (", typical " .. MW.Money(typ)) or "")
-    parts[#parts + 1] = listed .. " up"
-  else
-    local usual = MW.History and MW.History.Get(id)
-    parts[#parts + 1] = at and ("None up now" .. (usual and (", usually " .. MW.Money(usual)) or "")) or "Not in a scan yet"
+    local step = 100
+    if MW.AH and MW.AH.Step then
+      local ok, st = pcall(MW.AH.Step, id, stack > 1)
+      if ok and st then step = st end
+    end
+    local mineLowest = p.ours and p.ours.myEach and p.ours.myEach <= low * (1 + 1e-9)
+    p.sellAt = mineLowest and low or math.max(step, math.floor((low - step) / step) * step)
+    p.sellIsMine = mineLowest or nil
   end
-  parts[#parts + 1] = per and ("about " .. Num(per) .. " sell a day") or "how many sell isn't known yet"
-  return table.concat(parts, "  ·  ")
+  p.sellUnits = p.mine > 0 and p.mine or stack
+  if p.per and p.per > 0 then p.sellHours = p.sellUnits / (p.per * p.share) * 24 end
+  -- buying: to flip to a vendor, to resell at its usual lowest, and against crafting it
+  local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  p.vendor = info and select(11, info(id)) or nil
+  p.buy = {}
+  if (p.vendor or 0) > 0 then p.buy[#p.buy + 1] = { basis = "vendor", under = p.vendor } end
+  if p.usual then p.buy[#p.buy + 1] = { basis = "resell", under = math.floor(p.usual * (1 - C.CUT)) } end
+  if opts.cost then
+    local ok, c = pcall(opts.cost, function(x) local l, _, v = MW.Item(x) return l, v end)
+    if ok and c and c > 0 then p.buy[#p.buy + 1] = { basis = "craft", under = c } end
+  end
+  for _, b in ipairs(p.buy) do b.now = low and low < b.under or false end
+  -- a caveat on the sales figure
+  local ev = rawget(MW, "SalesEvidence")
+  if type(ev) == "function" then
+    local ok, e = pcall(ev, id)
+    if ok and type(e) == "table" and type(e.line) == "string" and e.line ~= "" then p.caveat = e.line end
+  end
+  p.days = {}
+  for i = #week.days, 1, -1 do
+    local d = week.days[i]
+    if d.low or d.sold or (d.mine or 0) > 0 then p.days[#p.days + 1] = d end
+  end
+  return p
 end
 
--- An item's week or last 3 days.
-function C.Show(id, opts, mode)
+-- The page's words: { { heading (on a section's first line), text, colour } }, a section at a time.
+function C.PageLines(p, opts)
+  local out = {}
+  local function add(head, text, c) out[#out + 1] = { head, text, c or T.text } end
+  local M = MW.Money
+  -- price now
+  if p.low then
+    local v = "Lowest " .. M(p.low) .. ((p.typical and p.typical ~= p.low) and (", typical " .. M(p.typical)) or "")
+    if p.verdict == "cheap" then v = v .. ": cheap, " .. math.floor(-p.off * 100 + 0.5) .. "% under its usual " .. M(p.usual)
+    elseif p.verdict == "high" then v = v .. ": high, " .. math.floor(p.off * 100 + 0.5) .. "% over its usual " .. M(p.usual)
+    elseif p.verdict then v = v .. ": about its usual " .. M(p.usual) end
+    add("PRICE NOW", v .. ".")
+    if not p.verdict then add(nil, "Too few days scanned to say if that's cheap.", T.dim) end
+  elseif p.at then
+    local usual = MW.History and MW.History.Get(p.id)
+    add("PRICE NOW", "None up now" .. (usual and (". Usually " .. M(usual)) or "") .. ".")
+  else
+    add("PRICE NOW", "Not in a scan yet.")
+  end
+  if p.rangeDays > 0 and p.rangeLo and p.rangeHi > p.rangeLo then
+    add(nil, "Its lowest ran " .. M(p.rangeLo) .. " to " .. M(p.rangeHi) .. " over " .. p.rangeDays .. (p.rangeDays == 1 and " day" or " days") .. ".", T.dim)
+  end
+  -- supply
+  local C2 = MW.Commas
+  if p.per then
+    add("SUPPLY", C2(p.listed) .. " up, about " .. Num(p.per) .. " sell a day"
+      .. (p.through and (": what's up sells through in about " .. C.Span(p.through)) or "") .. ".")
+  else
+    add("SUPPLY", C2(p.listed) .. " up. How many sell isn't known yet (" .. math.floor((p.hours or 0) + 0.5) .. " hours of scans).")
+  end
+  -- yours
+  if p.mine == 0 then
+    add("YOURS", "None of yours up.", T.dim)
+  else
+    local o, v = p.ours, nil
+    if o and o.myEach then
+      v = "In the scan " .. MW.Ago(o.t) .. " yours were at " .. M(o.myEach) .. ": "
+        .. (o.cheaper == 0 and "nothing cheaper." or (o.cheaper .. (o.cheaper == 1 and " listing" or " listings") .. " ("
+        .. C2(o.cheaperUnits) .. ") cheaper."))
+    elseif o and p.mineAt and p.mineAt > o.t then v = "The last scan was before you listed them, so where they stand isn't known."
+    elseif o and not o.named then v = "The last scan didn't say who sells, so where yours stand isn't known."
+    else v = "Yours weren't in the last scan." end
+    add("YOURS", C2(p.mine) .. " up. " .. v)
+  end
+  -- selling
+  if p.sellAt then
+    local v = p.sellIsMine and ("Keep " .. M(p.sellAt) .. ": the lowest is yours.") or ("List at " .. M(p.sellAt) .. ", a step under the lowest.")
+    add("TO SELL", v)
+    if p.sellHours then
+      local pct = math.floor(p.share * 100 + 0.5)
+      add(nil, "At your share (about " .. pct .. "% of sales), " .. C2(p.sellUnits) .. " go in about " .. C.Span(p.sellHours) .. ".", T.dim)
+    end
+    if (p.vendor or 0) > 0 and p.sellAt * (1 - C.CUT) < p.vendor then
+      add(nil, "A vendor pays " .. M(p.vendor) .. ", more than that brings after the cut.", T.warn)
+    end
+  else
+    add("TO SELL", "Nothing up to price it against.", T.dim)
+  end
+  -- buying
+  if #p.buy == 0 then add("TO BUY", "Nothing to judge a buy by yet: no vendor price, and too few days scanned.", T.dim) end
+  for k, b in ipairs(p.buy) do
+    local v
+    if b.basis == "vendor" then v = "To flip: under " .. M(b.under) .. ", what a vendor pays."
+    elseif b.basis == "resell" then v = "To resell: under " .. M(b.under) .. " leaves a profit at its usual lowest, after the 5% cut."
+    else v = "Against crafting it: under " .. M(b.under) .. ", what its materials cost, buying is cheaper." end
+    if p.low then v = v .. (b.now and (" The lowest, " .. M(p.low) .. ", is under it.") or " Not at the lowest now.") end
+    add(k == 1 and "TO BUY" or nil, v, b.now and T.good or T.dim)
+  end
+  if p.caveat then add("CAUTION", p.caveat, T.warn) end
+  return out
+end
+
+-- A line of words cut into lines that fit `w` (at fs's font), at the spaces.
+function C.Wrap(fs, text, w)
+  local lines, cur = {}, ""
+  for word in text:gmatch("%S+") do
+    local try = cur == "" and word or (cur .. " " .. word)
+    if cur ~= "" and Width(fs, try) > w then lines[#lines + 1] = cur cur = word else cur = try end
+  end
+  if cur ~= "" then lines[#lines + 1] = cur end
+  return lines
+end
+
+-- Shows or hides the item page's pieces and Your sales' (the bars and the list).
+function C.PageShown(on)
+  if not cf then return end
+  for _, x in ipairs({ cf.c1, cf.t1, cf.t2, cf.sum }) do x:SetShown(not on) end
+  if on then
+    Labels(cf.c1, {})
+    for _, l in ipairs(cf.list) do l[1]:Hide() l[2]:Hide() end
+  else
+    for _, fs in ipairs(cf.pl) do fs:Hide() end
+    for _, fs in ipairs(cf.pv) do fs:Hide() end
+    for _, h in ipairs(cf.th) do h:Hide() end
+    for _, r in ipairs(cf.tr) do for _, fs in ipairs(r) do fs:Hide() end end
+    cf.note:ClearAllPoints()
+    cf.note:SetPoint("TOPLEFT", P, -354)
+    cf.line1:Show()
+    cf:SetHeight(CH_H)
+  end
+end
+
+-- An item's page.
+function C.Show(id, opts)
   id = tonumber(id)
   if not id then return end
   opts = opts or {}
   if not cf then Build() end
-  mode = mode or opts.mode or chartMode or "week"
-  shownId, shownOpts, chartMode = id, opts, mode
+  shownId = id
   Place(opts.anchor)
-  cf.weekBtn:Show() cf.dayBtn:Show()
-  cf.weekBtn:SetOn(mode == "week") cf.dayBtn:SetOn(mode == "days")
+  C.PageShown(true)
   Fit(cf.title, ItemName(id) or ("Item " .. id))
-  Color(cf.sum, T.text)
-  Fit(cf.line1, opts.line1 or DefaultLine(id))
-  cf.c2:Show()
-  for _, l in ipairs(cf.list) do l[1]:Hide() l[2]:Hide() end
-  if mode == "days" then
-    local data = C.Blocks(id, opts)
-    local n = #data.blocks
-    local sold, labels, mine = {}, {}, {}
-    for k, b in ipairs(data.blocks) do
-      sold[k], mine[k] = b.sold, b.mine
-      labels[k] = b.sold and Num(b.sold) or ""
-    end
-    SetBars(cf.c1, sold, labels, mine, n)
-    BlockLabels(cf.c1, data.blocks)
-    Fit(cf.t1, "SOLD EACH 6 HOURS: everyone (orange), yours (green)")
-    local low, typ, cost = {}, {}, {}
-    for _, p in ipairs(data.prices) do
-      local k = n
-      while k > 1 and p.t < data.blocks[k].t do k = k - 1 end
-      local x = math.min(1, math.max(0, (k - 1 + (p.t - data.blocks[k].t) / C.BLOCK) / n))
-      low[#low + 1], typ[#typ + 1], cost[#cost + 1] = { x, p.low }, { x, p.typical }, { x, p.cost }
-    end
-    SetLines(cf.c2, { { low, T.text }, { typ, T.blue }, { cost, T.bad } })
-    BlockLabels(cf.c2, data.blocks)
-    Fit(cf.sum, "Last 3 days: about " .. math.floor(data.sold + 0.5) .. " sold"
-      .. (data.mine > 0 and ("; you sold " .. data.mine .. " for " .. MW.Money(data.net)) or "") .. ".")
-    Fit(cf.note, "Blank blocks had no scans. The last block is so far.")
+  local y = -42
+  if opts.line1 then
+    cf.line1:Show()
+    Fit(cf.line1, opts.line1)
+    y = y - 20
   else
-    local data = C.Week(id, opts)
-    local sold, labels, mine = {}, {}, {}
-    for i, d in ipairs(data.days) do
-      sold[i] = d.sold
-      labels[i] = d.sold and Num(d.sold) or ""
-      mine[i] = d.mine
-    end
-    SetBars(cf.c1, sold, labels, mine, #data.days)
-    DayLabels(cf.c1, data.days)
-    Fit(cf.t1, "SOLD A DAY: everyone (orange), yours (green)")
-    local low, typ, cost = {}, {}, {}
-    for i, d in ipairs(data.days) do
-      local x = (i - 0.5) / #data.days
-      low[i], typ[i], cost[i] = { x, d.low }, { x, d.typical }, { x, d.cost }
-    end
-    SetLines(cf.c2, { { low, T.text }, { typ, T.blue }, { cost, T.bad } })
-    DayLabels(cf.c2, data.days)
-    Fit(cf.sum, "This week: " .. math.floor(data.sold + 0.5) .. " counted sold in " .. math.floor(data.hours + 0.5)
-      .. " hours of scans" .. (data.mine > 0 and ("; you sold " .. data.mine .. " for " .. MW.Money(data.net)) or "") .. ".")
-    Fit(cf.note, "Blank days had no scan. It fills in as you and your guild scan.")
+    cf.line1:Hide()
   end
-  local lo, hi = cf.c2.dataLo, cf.c2.dataHi
-  Fit(cf.t2, "PRICE EACH: lowest (white), typical (blue)" .. (opts.cost and ", materials (red)" or "")
-    .. (lo and ("  ·  " .. (math.floor(lo + 0.5) == math.floor(hi + 0.5) and MW.Money(lo) or (MW.Money(lo) .. " to " .. MW.Money(hi)))) or ""))
+  local p = C.Panel(id, opts)
+  C.shown = p
+  local n = 0
+  for k, l in ipairs(C.PageLines(p, opts)) do
+    if l[1] and k > 1 then y = y - 6 end
+    local probe = cf.pv[1] or Text(cf, "GameFontHighlightSmall", VW, "LEFT", T.text)
+    cf.pv[1] = probe
+    for j, part in ipairs(C.Wrap(probe, l[2], VW)) do
+      n = n + 1
+      local h = cf.pl[n] or Text(cf, "GameFontNormalSmall", LW, "LEFT", T.faint)
+      local v = cf.pv[n] or Text(cf, "GameFontHighlightSmall", VW, "LEFT", T.text)
+      cf.pl[n], cf.pv[n] = h, v
+      h:ClearAllPoints() h:SetPoint("TOPLEFT", P, y)
+      v:ClearAllPoints() v:SetPoint("TOPLEFT", P + LW + 4, y)
+      Fit(h, j == 1 and l[1] or "")
+      h:SetShown(j == 1 and l[1] ~= nil)
+      Fit(v, part)
+      v.color = l[3]
+      Color(v, l[3])
+      v:Show()
+      y = y - 15
+    end
+  end
+  for k = n + 1, #cf.pl do cf.pl[k]:Hide() end
+  for k = n + 1, #cf.pv do cf.pv[k]:Hide() end
+  -- the days, newest first
+  y = y - 10
+  local hasCost = opts.cost ~= nil
+  for k, c in ipairs(C.TCOL) do
+    local h = cf.th[k]
+    h:ClearAllPoints() h:SetPoint("TOPLEFT", P + c[2], y)
+    h:SetShown(#p.days > 0 and (c[1] ~= "cost" or hasCost))
+  end
+  if #p.days > 0 then y = y - 15 end
+  for r = 1, C.WEEK do
+    local d = p.days[r]
+    for k, c in ipairs(C.TCOL) do
+      local fs = cf.tr[r][k]
+      if d and (c[1] ~= "cost" or hasCost) then
+        local v
+        if c[1] == "day" then v = date("!%a %b ", d.day * 86400) .. tonumber(date("!%d", d.day * 86400))
+        elseif c[1] == "sold" then v = d.sold and Num(d.sold) or "-"
+        elseif c[1] == "low" then v = d.low and MW.Money(d.low) or "-"
+        elseif c[1] == "typ" then v = d.typical and MW.Money(d.typical) or "-"
+        elseif c[1] == "cost" then v = d.cost and MW.Money(d.cost) or "-"
+        else v = (d.mine or 0) > 0 and tostring(d.mine) or "" end
+        fs:ClearAllPoints() fs:SetPoint("TOPLEFT", P + c[2], y)
+        Fit(fs, v)
+        fs:Show()
+      else
+        fs:Hide()
+      end
+    end
+    if d then y = y - 15 end
+  end
+  cf.note:ClearAllPoints()
+  cf.note:SetPoint("TOPLEFT", P, y - 6)
+  Fit(cf.note, #p.days > 0 and "SOLD: about how many a day, from the hours scanned. YOURS: what you sold."
+    or "No days scanned yet. It fills in as you and your guild scan.")
+  cf:SetHeight(-(y - 6) + 26)
   cf:Show()
   cf:Raise()
 end
 
--- Your sales this week.
 function C.ShowMySales(anchor)
   if not cf then Build() end
   local w = C.MyWeek()
   if not w then return end
   shownId = nil
   Place(anchor)
-  cf.weekBtn:Hide() cf.dayBtn:Hide()
+  C.PageShown(false)
   Fit(cf.title, "Your sales: the last week")
   Fit(cf.line1, w.n > 0 and (w.n .. " sold for " .. MW.Money(w.net) .. ", after the house's cut"
     .. (w.costed > 0 and ("; profit " .. MW.Money(w.profit)) or "")) or "No sales yet this week")
@@ -600,8 +783,6 @@ function C.ShowMySales(anchor)
   end
   SetBars(cf.c1, vals, labels, nil, #w.days)
   DayLabels(cf.c1, w.days)
-  cf.c2:Hide()
-  Labels(cf.c2, {})
   Fit(cf.t2, "MOST GOLD")
   for i, l in ipairs(cf.list) do
     local it = w.items[i]

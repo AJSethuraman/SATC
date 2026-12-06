@@ -244,9 +244,9 @@ Test("flat_price_shown_as_a_range", function()
   m.items, m.scanAt = "100,1000000,3,1000000", SERVER - 60
   MW.Charts.Show(100, nil, "week")
   for _, t in ipairs(Visible()) do
-    if t:match("^PRICE EACH") then return t:match("·%s+(.-)$") == "100g" end
+    if t:match("^Lowest") then return t == "Lowest 100g." end
   end
-  error("no price legend")
+  error("no price line")
 end)
 
 ---------------------------------------------------------------------------------------------------------------------
