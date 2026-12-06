@@ -3346,7 +3346,7 @@ local function BuildShop()
   q:Hide()
   q:SetScript("OnClick", function()
     GameTooltip:Hide()
-    if CW.FlipQuick() then UI.QuickSync(true) CW.Changed() end
+    Craftwright_QuickBuy()
   end)
   q:SetScript("OnEnter", function(self)
     local a = self.next
@@ -3359,6 +3359,8 @@ local function BuildShop()
     if not a.can then
       Line(a.why == "gold" and "Not enough gold for one." or ("Waiting on " .. a.why .. "."), T.warn)
     end
+    local k = GetBindingKey and GetBindingKey("CRAFTWRIGHT_QUICKBUY")
+    Line(k and ("Key: " .. k) or "No key yet. Set one in Key Bindings, AddOns.", T.dim)
     GameTooltip:Show()
   end)
   q:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -3392,6 +3394,10 @@ function UI.QuickSync(force)
   local text = long
   if short and Kit.Width(q.text, long) > q.text.boxW then text = short end
   q:SetLabel(text)
+  -- lit with something to buy: the sound, so you know to press
+  local buy = a and a.can and a.n and a.n > 0 or false
+  if buy and not q.buy then CW.FlipPing() end
+  q.buy = buy
   q:SetOn(a and a.can or false)
   q:SetAlpha(a and a.can and 1 or 0.45)   -- dim while waiting, but its tooltip still says on what
 end

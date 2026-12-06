@@ -2395,12 +2395,16 @@ function CW.FlipFound(id, ls, kind, row)
   end
   if row.live and not was then
     CW.Log("flip ready: %d x %d, +%s", row.n or 0, id, CW.Money(row.profit or 0))
-    if DB.flipSound ~= false and PlaySound and GetTime() - (S.flipSoundAt or -10) > 2 then
-      S.flipSoundAt = GetTime()
-      pcall(PlaySound, (SOUNDKIT and SOUNDKIT.MAP_PING) or 3175)
-    end
+    CW.FlipPing()
   end
   CW.Changed()
+end
+
+-- The flip sound: on the Master channel, so it's heard with the game's sound effects turned down. Not twice in a second.
+function CW.FlipPing()
+  if DB.flipSound == false or not PlaySound or GetTime() - (S.flipSoundAt or -10) < 1 then return end
+  S.flipSoundAt = GetTime()
+  pcall(PlaySound, (SOUNDKIT and SOUNDKIT.MAP_PING) or 3175, "Master")
 end
 
 -- A check of one flip came back: what's under the vendor price now, and what a click buys. Your own listings don't
@@ -4361,6 +4365,15 @@ function CW.CheckRoute()
   CW.EndRoute()
 end
 
+-- The quick buy key: what a click on the Quick buy button does, without going to the button.
+function Craftwright_QuickBuy()
+  if not CW.ready or not CW.On() then return end
+  if CW.FlipQuick() then
+    if CW.UI.QuickSync then CW.UI.QuickSync(true) end
+    CW.Changed()
+  end
+end
+
 -- The keybind and /cw next.
 function Craftwright_Next()
   if not CW.ready then return end
@@ -5222,6 +5235,7 @@ end
 BINDING_HEADER_CRAFTWRIGHT = "Craftwright"
 BINDING_NAME_CRAFTWRIGHT_NEXT = "Do the next step (the big button)"
 BINDING_NAME_CRAFTWRIGHT_TOGGLE = "Show or hide Craftwright"
+BINDING_NAME_CRAFTWRIGHT_QUICKBUY = "Quick buy (the next vendor flip)"
 
 ---------------------------------------------------------------------------------------------------------------------
 -- Craftwright's route planner: Hammerprice Crafting's Level.Build, extended so a recipe can make its own materials.

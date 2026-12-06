@@ -6,8 +6,8 @@ ITEMS[101] = { name = "Linen Cloth", icon = 8, stack = 20, sell = 100 }
 ITEMS[102] = { name = "Green Sword", icon = 7, stack = 1, sell = 5000 }
 ITEMS[103] = { name = "Iron Bar", icon = 7, stack = 20, sell = 200 }
 ITEMS[104] = { name = "Grey Boots", icon = 7, stack = 1, sell = 120 }
-local SOUNDS = {}
-function PlaySound(s) SOUNDS[#SOUNDS + 1] = s end
+local SOUNDS, CHANNELS = {}, {}
+function PlaySound(s, ch) SOUNDS[#SOUNDS + 1] = s CHANNELS[#CHANNELS + 1] = ch end
 C_AuctionHouse = C_AuctionHouse or {}
 C_AuctionHouse.GetItemKeyInfo = function(key) return { isCommodity = (ITEMS[key.itemID] and ITEMS[key.itemID].stack or 1) > 1 } end
 local CW = LoadAddon()
@@ -69,6 +69,7 @@ check(CW.FlipIsReady(sw) and CW.FlipIsReady(bars), "both ready: a click buys")
 check(CW.FlipIsReady(rows[1]) and CW.FlipIsReady(rows[2]), "ready ones on top")
 check(sw and sw.profit == 3 * 2000 and bars and bars.profit == 30 * 50, "profits: 3 swords +20s each, 30 bars +50c each")
 check(#SOUNDS >= 1, "a sound")
+check(CHANNELS[1] == "Master", "on the Master channel, heard with sound effects down (got " .. tostring(CHANNELS[1]) .. ")")
 check(S.flipReady == sw, "the most profit is what the key buys")
 -- beside the auction house: ready ones marked green
 CW.UI.RenderShop()
@@ -99,17 +100,27 @@ check(q:GetAlpha() < 1 and not q.on, "the house busy: dim")
 AHCALLS = {}
 q:GetScript("OnClick")(q)
 check(#AHCALLS == 0, "a click while dim: nothing sent")
--- ready again: lit on the next frame, no wait
+-- ready again: lit on the next frame, no wait, with the sound to say press
+Advance(1.1)
+tick()
+local heard = #SOUNDS
 ready = true
 tick()
 check(q:GetAlpha() == 1 and q.on, "ready again: lit at once")
+check(#SOUNDS == heard + 1 and CHANNELS[#CHANNELS] == "Master", "lit with a buy: the sound (got " .. (#SOUNDS - heard) .. ")")
+tick()
+Advance(1.1)
+CW.UI.QuickSync(true)
+check(#SOUNDS == heard + 1, "still lit: once, not every frame")
+CW.FlipPing() CW.FlipPing()
+check(#SOUNDS == heard + 2, "two at once: one sound")
 -- a click: the sword bid on; gear goes again without waiting for the last
 q:GetScript("OnClick")(q)
-q:GetScript("OnClick")(q)
+Craftwright_QuickBuy()
 q:GetScript("OnClick")(q)
 local bids = 0
 for _, c in ipairs(AHCALLS) do if c[1] == "bid" and c[2] == 11 then bids = bids + 1 end end
-check(bids == 3, "three clicks: three bids on the sword (got " .. bids .. ")")
+check(bids == 3, "two clicks and the key: three bids on the sword (got " .. bids .. ")")
 for _ = 1, 3 do FireEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", 11) Advance(0.05) end
 tick()
 check(label() == "Buy 30 Iron Bar  +15s", "then the bars (got '" .. label() .. "')")
@@ -146,4 +157,13 @@ check(label() == "Buy 20  +40s" and not label():find("%.%.%."), "too long with t
 for _, r in ipairs(CW.S.flips.rows) do r.done = true end
 CW.UI.RenderShop()
 check(not q:IsShown(), "no flips left: no button")
+-- the key: in Bindings.xml, named in Key Bindings, and there to call
+local f = io.open(TEST_ROOT .. "/../Craftwright/Bindings.xml")
+local xml = f and f:read("*a") or ""
+if f then f:close() end
+check(xml:find('name="CRAFTWRIGHT_QUICKBUY"', 1, true) and xml:find("Craftwright_QuickBuy()", 1, true), "the quick buy key is bound")
+for name, body in xml:gmatch('name="([%w_]+)".->%s*([%w_]+)%(%)') do
+  check(type(_G["BINDING_NAME_" .. name]) == "string", name .. ": named in Key Bindings")
+  check(type(_G[body]) == "function", name .. ": " .. body .. " is there")
+end
 print(fails == 0 and "FLIP QUICK OK" or ("FLIP QUICK FAILS " .. fails))

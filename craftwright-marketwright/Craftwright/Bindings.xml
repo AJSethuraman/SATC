@@ -5,4 +5,7 @@
   <Binding name="CRAFTWRIGHT_TOGGLE" category="ADDONS">
     Craftwright_Toggle()
   </Binding>
+  <Binding name="CRAFTWRIGHT_QUICKBUY" category="ADDONS">
+    Craftwright_QuickBuy()
+  </Binding>
 </Bindings>
