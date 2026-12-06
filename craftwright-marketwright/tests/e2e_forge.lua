@@ -1,6 +1,6 @@
 -- The game half of the Forge's end-to-end test (forge/tests/test_end_to_end.py runs it; not in SUITE.txt). A
--- collector's Marketwright records two sweeps an hour apart and searches where a seller takes a listing down and
--- puts it back up, then writes MarketwrightDB the way the game saves it (DUMP). The Python side reads that as the
+-- collector's Marketwright records two sweeps, searches where a seller takes a listing down and puts it back up,
+-- and two full scans 15 minutes apart, then writes MarketwrightDB the way the game saves it (DUMP). The Python side reads that as the
 -- Forge would, sends back a brain, and calls BrainBack(text): the game loads it and drops what the Forge has.
 dofile(TEST_ROOT .. "/stubs.lua")
 C_ChatInfo = C_ChatInfo or {}
@@ -53,7 +53,7 @@ local function search(id, rows)
   FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", id)
 end
 
--- linen: 400 up, then 380 ten minutes later at the same lowest: 20 sold
+-- sweeps: prices only
 sweep({ { 2589, 50, 400 }, { 2592, 80, 200 } })
 later(600)
 sweep({ { 2589, 50, 380 }, { 2592, 80, 200 } })
@@ -63,11 +63,20 @@ later(300)
 search(2592, { { 80, 50, { "Bo" }, 40000 } })
 later(300)
 search(2592, { { 80, 50, { "Bo" }, 40000 }, { 90, 20, { "Abe" }, 172800 } })
+-- linen: Cy's 60 at the cheapest bought out, Di's dearer 10 stay
+search(2589, { { 50, 60, { "Cy" }, 40000 }, { 55, 10, { "Di" }, 40000 } })
+later(60)
+search(2589, { { 55, 10, { "Di" }, 40000 } })
 MW.Record.FlushSearches()
 
--- a scan of ours too
+-- two full scans of ours, 15 minutes apart: one of linen's two listings with days left is gone (sold)
 local m = MW.I.Market()
-m.items, m.scanAt, m.auctions, m.itemCount = "2589,50,380,55\n2592,80,70,85", GetServerTime(), 450, 2
+m.items, m.scanAt, m.auctions, m.itemCount = "2589,50,40,55\n2592,80,70,85", GetServerTime(), 450, 2
+m.prev = { t = m.scanAt, enc = "csv", data = "key,count,buyout,minBid,timeLeft,owner\n2589,20,1000,0,4,Cy\n2589,20,1000,0,4,Cy\n2592,50,4000,0,4,Bo", veryLong = 4 }
+MW.Record.Scanned(m)
+later(900)
+m = MW.I.Market()
+m.items, m.scanAt, m.auctions, m.itemCount = "2589,50,20,55\n2592,80,70,85", GetServerTime(), 450, 2
 m.prev = { t = m.scanAt, enc = "csv", data = "key,count,buyout,minBid,timeLeft,owner\n2589,20,1000,0,4,Cy\n2592,50,4000,0,4,Bo", veryLong = 4 }
 MW.Record.Scanned(m)
 

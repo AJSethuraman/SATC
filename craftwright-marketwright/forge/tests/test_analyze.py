@@ -5,33 +5,6 @@ from store import Store
 DAY = 86400
 
 
-# --- sweeps -------------------------------------------------------------------------------------------------------
-
-def test_sweep_drop_is_sold_rise_is_listings():
-    times = [0, 60, 120, 180]
-    obs = {0: (50, 20), 60: (50, 15), 120: (50, 25), 180: (52, 22)}
-    sold, covered = analyze.sweep_sales(times, obs)
-    assert sold == 5 + 3            # 20->15 and 25->22 (lowest 50->52, no jump); 15->25 is new listings
-    assert covered == 180
-
-
-def test_sweep_jump_not_counted():
-    # the cheapest went in one go and the lowest doubled: could be a takedown as easily as a buy
-    sold, _ = analyze.sweep_sales([0, 60], {0: (50, 20), 60: (100, 5)})
-    assert sold == 0
-
-
-def test_sweep_zero_is_not_sold_and_back_is_a_relist():
-    sold, _ = analyze.sweep_sales([0, 60, 120], {0: (50, 20), 60: (None, 0), 120: (50, 20)})
-    assert sold == 0
-
-
-def test_sweep_hole_is_not_counted():
-    # an hour with no sweeps between: neither the drop across it nor the hour counts
-    sold, covered = analyze.sweep_sales([0, 60, 3660, 3720], {0: (50, 20), 3660: (50, 10), 3720: (50, 8)})
-    assert sold == 2 and covered == 120
-
-
 # --- searches ------------------------------------------------------------------------------------------------------
 
 def test_search_cheapest_gone_is_sold():
@@ -71,6 +44,17 @@ def test_search_own_left_out():
     assert analyze.search_changes('c', before, after) == (10, [])
 
 
+def test_a_row_whose_seller_names_change_is_not_a_sale():
+    # 6 Dec 2026, item 4337: a row at 7.50s named "Kawka Bloodrage/Orsi..." then "Bot Man/Groknar..." while 45 left
+    before = [(740, 2, 'Butim', 40000), (750, 1567, 'Kawka/Orsi', 40000), (770, 4, '', 40000)]
+    after = [(749, 21, 'Too Deadly', 40000), (750, 1522, 'Bot Man/Groknar', 40000), (770, 4, '', 40000)]
+    assert analyze.search_changes('c', before, after) == (2 + 45, [])
+    assert analyze.search_units('c', before, after) == (47, 0)
+    # names the game hadn't loaded yet, then loaded: nothing happened
+    assert analyze.search_units('c', [(748, 5, '', 40000), (760, 3, 'A', 40000)],
+                                [(748, 5, 'Veiled Intent', 40000), (760, 3, 'B', 40000)]) == (0, 0)
+
+
 def test_search_all_gone_is_sold():
     assert analyze.search_changes('c', [(50, 3, 'Ann', 9999), (60, 2, 'Bob', 9999)], []) == (5, [])
 
@@ -99,8 +83,6 @@ def test_items_from_the_archive(tmp_path):
     t0 = 10 * DAY
     b = [fx.batch(1, 'w', t0, fx.sweep(t0, [(2589, 50, 20), (4306, 30, 100)], full=True)),
          fx.batch(2, 'w', t0 + 60, fx.sweep(t0 + 60, [(2589, 50, 14)])),
-         # 4306 isn't in this full sweep: gone (0), not sold
-         fx.batch(3, 'w', t0 + 120, fx.sweep(t0 + 120, [(2589, 50, 12)], full=True)),
          fx.batch(4, 'q', t0 + 200, fx.searches(t0, t0 + 3600, [
              (t0 + 10, 2589, 'c', [(50, 10, 'Ann', 40000), (70, 5, 'Cal', 40000), (45, 2, 'player', 40000)]),
              (t0 + 70, 2589, 'c', [(50, 6, 'Ann', 40000)]),
@@ -109,34 +91,24 @@ def test_items_from_the_archive(tmp_path):
     st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
     got = analyze.items(st)
     e = got[2589]
-    assert e['sold'] == round(8 * DAY / 120, 1)   # 6 then 2 over two minutes of sweeps
-    assert e['hrs'] == round(120 / 3600, 1)
+    assert 'sold' not in e   # sweeps and one scan: no two full scans, no sales
     assert e['takedowns'] == 1 and e['reups'] == 1 and e['sellers'] == 2
     assert e['typ'] == 61 and e['low'] == 50 and e['days'] == 1
-    assert got[4306]['sold'] == 0
 
 
-def test_sweep_with_nothing_changed_still_counts_as_watched(tmp_path):
+def test_sweeps_give_prices_not_sales(tmp_path):
+    # Runecloth, 6 Dec 2026: the sweep's count wobbled by hundreds a minute while, by the full scans either side, no
+    # listing left. Between our two scans nothing went: none sold, however the sweeps between read.
     st = Store(str(tmp_path / 'a.sqlite'))
-    b = [fx.batch(1, 'w', 0 + DAY, fx.sweep(DAY, [(2589, 50, 20)], full=True)),
-         fx.batch(2, 'w', DAY + 600, fx.sweep_header_only(DAY + 600)),
-         fx.batch(3, 'w', DAY + 1200, fx.sweep(DAY + 1200, [(2589, 50, 10)]))]
+    t0 = 10 * DAY
+    same = [(14047, 20, 9600, 4)] * 5
+    b = fx.our_scan(1, t0, same) + fx.our_scan(3, t0 + 900, same) + [fx.all_sold(5, t0 - 3600, item=99)]
+    n = 6
+    for k, listed in enumerate([100, 60, 110, 40, 100, 70, 100]):
+        t = t0 + 60 + k * 150   # the last after the second scan
+        b.append(fx.batch(n, 'w', t, fx.sweep(t, [(14047, 470 + k, listed)], full=(k == 0))))
+        n += 1
     st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
-    e = analyze.items(st)[2589]
-    # without the empty sweep, 20 minutes between the two would be a hole and nothing counted
-    assert e['sold'] == round(10 * DAY / 1200, 1)
-
-
-def test_sweep_zero_with_a_price_still_not_sold():
-    # the game may write the old lowest beside a listed of 0: still not counted as sold
-    sold, _ = analyze.sweep_sales([0, 60], {0: (50, 20), 60: (50, 0)})
-    assert sold == 0
-
-
-def test_full_sweep_without_an_item_means_gone(tmp_path):
-    st = Store(str(tmp_path / 'a.sqlite'))
-    b = [fx.batch(1, 'w', DAY, fx.sweep(DAY, [(2589, 50, 20), (1, 1, 1)], full=True)),
-         fx.batch(2, 'w', DAY + 60, fx.sweep(DAY + 60, [(1, 1, 1)], full=True)),      # 2589 not there: gone
-         fx.batch(3, 'w', DAY + 120, fx.sweep(DAY + 120, [(2589, 50, 15)]))]         # back with 15: new, not 5 sold
-    st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
-    assert analyze.items(st)[2589]['sold'] == 0
+    e = analyze.items(st)[14047]
+    assert e['sold'] == 0 and e['hrs'] == round(900 / 3600, 1)
+    assert e['low'] == 476   # the newest sweep's lowest: sweeps still give prices

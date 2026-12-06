@@ -50,13 +50,23 @@ administrator PowerShell, and without `-User` that is what you get ("Access is d
 
 ## Updating the Forge's code
 
-The Forge runs these scripts from a zip sent over Taildrop (`MarketwrightForge.zip`, the eight files above under
+The Forge runs these scripts from a zip sent over Taildrop (`MarketwrightForge.zip`, the files above plus `backtest.py` under
 `forge\`). With the new zip in Downloads, in PowerShell on the Forge:
 
 ```powershell
 Stop-ScheduledTask -TaskName "Marketwright Forge"
 Expand-Archive "$env:USERPROFILE\Downloads\MarketwrightForge.zip" "$env:USERPROFILE\Marketwright-Forge\code" -Force
 Start-ScheduledTask -TaskName "Marketwright Forge"
+```
+
+## Checking the figures against the real house
+
+`backtest.py` sets the Forge's sales beside two readings it didn't make: the searches (for each 15 minutes of your
+scans an item was searched through, the units the searches saw sold and taken down) and your own sales from the
+auction mail. It changes nothing.
+
+```powershell
+python "$env:USERPROFILE\Marketwright-Forge\code\forge\backtest.py" --data "$env:USERPROFILE\Marketwright-Forge" --names The
 ```
 
 ## Nothing is deleted

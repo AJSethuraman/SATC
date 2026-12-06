@@ -22,9 +22,9 @@ def lua_runtime():
 
 def archive(tmp_path, outbox_id=1796400000):
     st = Store(str(tmp_path / 'a.sqlite'))
-    b = [fx.batch(1, 'w', 1000, fx.sweep(1000, [(2589, 50, 20)], full=True)),
-         fx.batch(2, 'w', 1060, fx.sweep(1060, [(2589, 50, 15)])),
-         fx.batch(3, 's', 1000, fx.snapshot(1000, [(2589, 50, 20, 61)], by='Friend "Q"-Realm'))]
+    # our scans a minute apart, 5 gone; every search a sale; a guildmate's scan (a name to escape) before them
+    b = (fx.our_scan(1, 1000, [(2589, 5, 305, 4)] * 4) + fx.our_scan(3, 1060, [(2589, 5, 305, 4)] * 3)
+         + [fx.all_sold(5, 400), fx.batch(6, 's', 500, fx.snapshot(500, [(2589, 61, 20, 61)], by='Friend "Q"-Realm'))])
     st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b, outbox_id=outbox_id))), 'ACC')
     return st
 
@@ -38,10 +38,10 @@ def test_brain_loads_in_lua(tmp_path):
     lua.execute(text)
     b = lua.globals().MarketwrightBrain
     assert b.v == 1 and b.collector is True and b.at == 1796500000
-    assert b.outbox == 1796400000 and b.acked == 3
-    assert b.scans == 1
+    assert b.outbox == 1796400000 and b.acked == 6
+    assert b.scans == 5   # ours twice, prices and listings, and the guildmate's
     e = b['markets'][fx.MARKET][2589]
-    assert e.sold == round(5 * 86400 / 60, 1) and e.typ == 61 and e.low == 50
+    assert e.sold == round(5 * 86400 / 60, 1) and e.typ == 61 and e.low == 61
     with open(tmp_path / 'MarketwrightBrain' / 'MarketwrightBrain.toc') as f:
         toc = f.read()
     assert '## Interface: 16001' in toc and 'Brain.lua' in toc

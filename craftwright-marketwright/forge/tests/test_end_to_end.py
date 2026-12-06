@@ -37,7 +37,7 @@ def test_game_to_forge_and_back(tmp_path):
     lua = game()
     g = lua.globals()
     n, oid = int(g.OUTBOX_N), int(g.OUTBOX_ID)
-    assert n >= 5   # two sweeps, a batch of searches, a scan's prices, its listings
+    assert n >= 7   # two sweeps, a batch of searches, two scans' prices and listings
     inbox, data = tmp_path / 'inbox', tmp_path / 'data'
     inbox.mkdir()
     saved = inbox / 'Marketwright-ACC-1796500000.lua'
@@ -56,7 +56,7 @@ def test_game_to_forge_and_back(tmp_path):
     assert b.outbox == oid and int(b.acked) == n
     items = b['markets'][lua.globals().Marketwright.MarketKey()]
     linen, wool = items[2589], items[2592]
-    assert linen is not None and float(linen.sold) > 0, 'linen: 20 fewer listed at the same lowest, sold'
+    assert linen is not None and float(linen.sold) > 0, 'linen: a listing with days left gone in 15 minutes, sold'
     assert wool is not None and int(wool.takedowns) >= 1 and int(wool.reups) >= 1, 'wool: taken down, then re-posted'
     assert int(wool.sellers) == 2
 

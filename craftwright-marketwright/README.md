@@ -57,6 +57,9 @@ Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\Ad
     with under 2 hours watched has none; the old count from scans (`MW.ScanSoldPerDay`) is used only before
     the Forge has any. Sweeps carry a version (`Record.SWEEP_V`, the `w` header's 5th field); the Forge
     leaves out every sweep without it, so its history starts with the sweeps that cover the whole house.
+    The Forge counts sales from full scans only (sweeps give prices: a sweep's count of an item wobbles by
+    hundreds a minute while nothing leaves), and counts searches by price, not by the seller names on a row,
+    which change between searches. `forge/backtest.py` sets its figures beside the searches and your own sales.
     The collector shares the Forge's figures with the guild: a guildmate says what it has (`f`, on hearing
     `K`), the collector sends its own when newer (`F`, items watched 2 hours or more), kept in
     `MarketwrightDB.forge` and set aside after 3 days (`MW.FORGE_STALE`). A timing log for lag: after each

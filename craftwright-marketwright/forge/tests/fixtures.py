@@ -15,10 +15,28 @@ def batch(n, k, t, text, by='Me-Realm', h=None):
         n, k, t, lua_str(by), extra, enc, lua_str(data))
 
 
-def raw_scan(n, t, rows):
+def raw_scan(n, t, rows, market=MARKET):
     """A `p` batch: the scan's CSV with its column names first; the header in `h`."""
     csv = 'key,count,buyout,minBid,timeLeft,owner\n' + '\n'.join(rows)
-    return batch(n, 'p', t, csv, h='\t'.join([MARKET, str(t), '4']))
+    return batch(n, 'p', t, csv, h='\t'.join([market, str(t), '4']))
+
+
+def our_scan(n, t, listings, market=MARKET):
+    """One of our full scans as the game records it: its prices (`s`, numbered n) and its listings (`p`, n + 1).
+    listings: [(id, count, buyout, band)], band as the game has it (4 the longest)."""
+    total, low = {}, {}
+    for i, c, buy, _ in listings:
+        total[i] = total.get(i, 0) + c
+        low[i] = min(low.get(i, buy // c), buy // c)
+    s = snapshot(t, [(i, low[i], total[i], low[i]) for i in sorted(total)], by='Me-Realm').replace(MARKET, market, 1)
+    rows = ['%d,%d,%d,0,%d,' % l for l in listings]
+    return [batch(n, 's', t, s), raw_scan(n + 1, t, rows, market)]
+
+
+def all_sold(n, t, item=2589, units=60, market=MARKET):
+    """Two searches of an item a minute apart where every unit went at the cheapest: sold, none taken down."""
+    text = searches(t - 60, t, [(t - 60, item, 'c', [(40, units, 'Ann', 40000)]), (t, item, 'c', [])])
+    return batch(n, 'q', t, text.replace(MARKET, market, 1))
 
 
 SWEEP_V = '2'   # the game's sweep version (store.SWEEP_V); sweeps without it are left out

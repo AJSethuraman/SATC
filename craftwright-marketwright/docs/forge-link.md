@@ -97,7 +97,7 @@ MarketwrightBrain = {
 }
 ```
 
-`sold` is sales a day over every watched stretch, weighed by the hour of day; `hrs` the hours watched, `hrs_close` how many of them were stretches under 20 minutes; `est` the share of `sold` that came from long gaps (listings gone before their time ran out, less the item's share of takedowns). Marketwright reads it at login (`MW.Brain`). A new add-on folder is picked up on /reload (warcraft.wiki.gg,
+`sold` is sales a day from full scans only, weighed by the hour of day: between two of the collector's own scans, the listings gone before their time could run out, less the item's share of takedowns (from searches, counted by price); between other full scans, the drop at the share learned from the collector's. Sweeps give prices only: their count of an item wobbles by itself. `hrs` the hours watched, `hrs_close` how many of them were pairs of scans under 20 minutes apart; `est` the share of `sold` that came from long gaps or guildmates' totals. A full scan can't see a sale replaced by a new listing of the same size and price, so `sold` is a floor; `forge/backtest.py` checks it against the searches and your own sales. Marketwright reads it at login (`MW.Brain`). A new add-on folder is picked up on /reload (warcraft.wiki.gg,
 TOC_format: "Newly created/added files (and even complete addons) are detected when doing a /reload").
 
 ## Taildrop

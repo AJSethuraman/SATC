@@ -5,18 +5,14 @@ up, how many sell it, and its price lately.
 
 The rules, kept simple on purpose:
 
-Sweeps (the auction house's whole list, about once a minute): each item's lowest price and how many are listed.
-  * Only time the sweeps actually covered counts: two sweeps more than GAP_MAX apart end a stretch, and nothing is
-    counted across the hole. Sold a day is units sold over the hours covered, scaled to 24.
-  * Fewer listed than the sweep before counts as that many sold, when the lowest didn't jump: the new lowest is at
-    most JUMP times the old. (A big jump means the cheapest went in one go, which a seller taking theirs down does
-    as easily as a buyer: not counted.)
-  * More listed is new listings: not sales.
-  * Listed going to 0 isn't counted as sold either (sold out, expired and taken down look the same); coming back
-    from 0 is a relist.
+Sales come from full scans only (ours and guildmates', every 15 minutes each). Sweeps give prices, not sales: the
+count a sweep reads for an item is the browse list's total, and it wobbles. On 6 Dec 2026 Runecloth read 19,772,
+20,540, 21,352, 22,124, 22,538, 19,849 a minute apart while, by our full scans either side, no listing left at all;
+counting each fall as sold made 3,663 sales out of none. A full scan's totals matched its listings exactly.
 
 Searches (one item, listing by listing, with the sellers' names): what changed between two searches of an item.
-  * Listings are grouped by seller and price; your own ("player") are left out.
+  * Listings are grouped by price (a commodity's row holds every seller at its price, and the names the game
+    gives for it change from search to search); your own ("player") are left out.
   * Units gone from a group at or under the cheapest that stayed are sold: buyers take the cheapest first.
   * Units gone from a group above a cheaper one that stayed were taken down by the seller, unless they were about
     to run out anyway (a commodity with under EXPIRY seconds left, an item in the game's shortest band, 0): then
@@ -28,39 +24,9 @@ Searches (one item, listing by listing, with the sellers' names): what changed b
 from collections import defaultdict
 import statistics
 
-GAP_MAX = 15 * 60     # seconds: sweeps further apart than this aren't one stretch of watching
-JUMP = 1.25           # the lowest rising past this many times the old one: the drop isn't counted as sold
 EXPIRY = 600          # seconds left on a commodity listing: running out, not taken down
 REUP = 2 * 3600       # seconds after a takedown in which the same seller listing it again is a re-up
 DAY = 86400
-
-
-# ---------------------------------------------------------------------------------------------------------------
-# Sweeps
-
-def sweep_sales(times, obs):
-    """times: every sweep's time (sorted). obs: { t: (low, listed) } for one item, at the sweeps where it changed
-    (and at full sweeps). Returns (units sold, seconds covered)."""
-    covered = 0
-    seg = {}
-    s = 0
-    for i, t in enumerate(times):
-        if i and t - times[i - 1] > GAP_MAX:
-            s += 1
-        elif i:
-            covered += t - times[i - 1]
-        seg[t] = s
-    sold = 0
-    prev = None
-    for t in sorted(obs):
-        low, listed = obs[t]
-        if prev is not None and seg.get(prev[0]) == seg.get(t):
-            plow, plisted = prev[1], prev[2]
-            if listed is not None and plisted and listed < plisted and listed > 0:
-                if plow and low and low <= plow * JUMP:
-                    sold += plisted - listed
-        prev = (t, low, listed)
-    return sold, covered
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -96,27 +62,39 @@ def _expiring(kind, left):
     return left < EXPIRY if kind == 'c' else left == 0
 
 
+def _by_price(listings):
+    """A search's listings, ours left out, by price: { price: units }, { price: {seller names} }, { price: the least
+    time left }. By price, not by seller: a commodity's row holds every seller at its price, and the names the game
+    gives for it change between searches while its units don't (6 Dec 2026: 1,567 at 7.50s read "Kawka Bloodrage/
+    Orsi..." and then "Bot Man/Groknar...", and by seller 1,569 were counted sold when 45 had gone)."""
+    units, names, left = defaultdict(int), defaultdict(set), {}
+    for price, qty, owners, l in listings:
+        if _own(owners):
+            continue
+        units[price] += qty
+        names[price] |= {o for o in (owners or '').split('/') if o}
+        if l is not None:
+            left[price] = l if price not in left else min(left[price], l)
+    return units, names, left
+
+
 def search_changes(kind, before, after):
     """Two searches of one item. Returns (sold units, [sellers who took one down])."""
-    a, b, left = defaultdict(int), defaultdict(int), {}
-    for price, qty, owners, l in before:
-        if not _own(owners):
-            a[(owners, price)] += qty
-            left[(owners, price)] = l
-    for price, qty, owners, _ in after:
-        if not _own(owners):
-            b[(owners, price)] += qty
-    stayed = [k[1] for k in a if b.get(k, 0) > 0]
+    a, na, left = _by_price(before)
+    b, nb, _ = _by_price(after)
+    stayed = [p for p in a if b.get(p, 0) > 0]
     cheapest = min(stayed) if stayed else None
     sold, down = 0, []
-    for k, q in a.items():
-        gone = q - b.get(k, 0)
+    for p, q in a.items():
+        gone = q - b.get(p, 0)
         if gone <= 0:
             continue
-        if cheapest is None or k[1] <= cheapest:
+        if cheapest is None or p <= cheapest:
             sold += gone
-        elif not _expiring(kind, left.get(k)):
-            down.append(k[0])
+        elif not _expiring(kind, left.get(p)):
+            # who: the names gone from that price; with none (the game hadn't named them), one unnamed seller
+            who = sorted(na.get(p, set()) - nb.get(p, set())) or sorted(na.get(p, set()))[:1] or ['?']
+            down.extend(who)
     return sold, down
 
 
@@ -129,46 +107,43 @@ def search_stats(rows):
     prev = None
     for t, kind, text in rows:
         ls = parse_listings(text)
-        for _, _, owners, _ in ls:
-            if not _own(owners):
-                for o in owners.split('/'):
-                    if o:
-                        sellers.add(o)
+        _, names, _ = _by_price(ls)
+        for ns in names.values():
+            sellers |= ns
         if prev is not None:
             s, down = search_changes(kind, prev[1], ls)
             sold += s
             for o in down:
                 takedowns += 1
-                pending[o] = t
-            # new listings from a seller who took one down lately (or just now, between these two): a re-up
-            before = {(o, p) for p, _, o, _ in prev[1]}
-            new = {o for p, _, o, _ in ls if (o, p) not in before and not _own(o)}
-            for o in new:
-                at = pending.pop(o, None)
-                if at is not None and t - at <= REUP:
-                    reups += 1
+                if o != '?':
+                    pending[o] = t
+            # a seller at a price they weren't at before, who took one down lately (or just now): a re-up
+            _, before, _ = _by_price(prev[1])
+            for p, ns in names.items():
+                for o in ns - before.get(p, set()):
+                    at = pending.pop(o, None)
+                    if at is not None and t - at <= REUP:
+                        reups += 1
         prev = (t, ls)
     return sold, takedowns, reups, len(sellers)
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Every look at the house together (the owner, 6 Dec 2026: "It should all be used together not disparately"):
-# sweeps (about once a minute), full scans (ours and guildmates', every 15 minutes each), one timeline per item.
+# Sales, from full scans (the owner, 6 Dec 2026, once the sweeps were checked against them: "This will work
+# hopefully").
 #
-#   * Two looks close together (SHORT_GAP): the sweep rules above, whoever took them.
-#   * Two looks far apart (up to LONG_MAX): a listing gone may have run out, been taken down, or sold. Between two of
-#     our own full scans each listing is read: one whose time left said it couldn't have run out in the gap was sold
-#     or taken down, and the share taken down is what the searches saw for that item (or all items). Between other
-#     looks (a guildmate's scans, item totals only), the drop counts at the share of drops that were sales between
-#     our own scans. With nothing to learn those shares from, a long gap isn't counted.
-#   * Sales a day are weighed by how busy each hour of the day is (from the close looks), so evening hours don't
-#     speak for the whole day.
-#   * Gear with versions ("of the Bear") is counted differently by sweeps and scans; an item whose sweep and scan
-#     disagree a moment apart is read from sweeps only.
+#   * Between two of our own full scans (any gap up to LONG_MAX) each listing is read: one gone whose time left said it
+#     couldn't have run out in the gap was sold or taken down, and the share taken down is what the searches saw for
+#     that item (or all items). Full scans don't name sellers; searches do, which is why the split comes from them.
+#   * Between any other two full scans (a guildmate's: item totals only), the drop counts at the share of drops that
+#     were sales between our own scans, for that item or all.
+#   * With nothing to learn those shares from, nothing is counted.
+#   * Sales a day are weighed by how busy each hour of the day is (from scans SHORT_GAP or less apart), so evening
+#     hours don't speak for the whole day.
+#   * `est` is the share of sales that wasn't read listing by listing 15 minutes apart: long gaps and guildmates'.
 
 SHORT_GAP = 20 * 60   # scans come every 15 minutes; a little late shouldn't break the chain
 LONG_MAX = 2 * DAY    # further apart than this: not counted at all
-AGREE_WITHIN = 5 * 60 # a sweep and a scan this close are compared to see whether the item reads the same in both
 WINDOW = 14 * DAY     # the last two weeks, as Marketwright's own count
 SHARE_MIN = 10        # units of searched sales and takedowns before an item's own share is used
 GLOBAL_MIN = 50       # ... and across all items before any share is
@@ -179,25 +154,19 @@ BAND_LEAST = {0: 0, 1: 30 * 60, 2: 2 * 3600, 3: 12 * 3600}
 
 
 def search_units(kind, before, after):
-    """Two searches of one item: (units sold, units taken down)."""
-    a, b, left = defaultdict(int), defaultdict(int), {}
-    for price, qty, owners, l in before:
-        if not _own(owners):
-            a[(owners, price)] += qty
-            left[(owners, price)] = l
-    for price, qty, owners, _ in after:
-        if not _own(owners):
-            b[(owners, price)] += qty
-    stayed = [k[1] for k in a if b.get(k, 0) > 0]
+    """Two searches of one item: (units sold, units taken down), by price (see _by_price)."""
+    a, _, left = _by_price(before)
+    b, _, _ = _by_price(after)
+    stayed = [p for p in a if b.get(p, 0) > 0]
     cheapest = min(stayed) if stayed else None
     sold = down = 0
-    for k, q in a.items():
-        gone = q - b.get(k, 0)
+    for p, q in a.items():
+        gone = q - b.get(p, 0)
         if gone <= 0:
             continue
-        if cheapest is None or k[1] <= cheapest:
+        if cheapest is None or p <= cheapest:
             sold += gone
-        elif not _expiring(kind, left.get(k)):
+        elif not _expiring(kind, left.get(p)):
             down += gone
     return sold, down
 
@@ -263,12 +232,53 @@ def _p_scans(db, mk, since):
     return out
 
 
-_GAPS = {}   # (archive, market, a, b) -> listing_gap: a pair of our scans never changes
+GAP_RULES = 1   # the version of listing_gap's rules: a pair worked out under another is worked out again
+
+
+def _listing_gaps(store, mk, pairs, p_times):
+    """{ (a, b): { id: units } } for pairs of our own full scans. Kept in the archive once worked out: reading two
+    scans of 260,000 listings takes a second or two, and a pair of scans never changes. A pair whose scans can't be
+    read is left out."""
+    import pack
+    db = store.db
+    db.execute('CREATE TABLE IF NOT EXISTS gaps (market TEXT, a INTEGER, b INTEGER, id INTEGER, units INTEGER, '
+               'PRIMARY KEY (market, a, b, id))')
+    db.execute('CREATE TABLE IF NOT EXISTS gaps_done (market TEXT, a INTEGER, b INTEGER, v INTEGER, '
+               'PRIMARY KEY (market, a, b))')
+    done = {(a, b) for a, b, v in db.execute('SELECT a, b, v FROM gaps_done WHERE market = ?', (mk,))
+            if v == GAP_RULES}
+    parsed = {}
+
+    def read(t):
+        if t not in parsed:
+            if len(parsed) >= 2:       # pairs come in time order: the later scan of one is the earlier of the next
+                parsed.pop(min(parsed))
+            text = pack.unpack(*p_times[t])
+            parsed[t] = scan_listings(text) if text else None
+        return parsed[t]
+
+    with db:
+        for a, b in sorted(pairs):
+            if (a, b) in done:
+                continue
+            la, lb = read(a), read(b)
+            if la is None or lb is None:
+                continue
+            db.execute('DELETE FROM gaps WHERE market = ? AND a = ? AND b = ?', (mk, a, b))
+            db.executemany('INSERT INTO gaps VALUES (?,?,?,?,?)',
+                           [(mk, a, b, i, u) for i, u in listing_gap(la, lb, b - a).items()])
+            db.execute('INSERT OR REPLACE INTO gaps_done VALUES (?,?,?,?)', (mk, a, b, GAP_RULES))
+            done.add((a, b))
+    out = {p: {} for p in pairs if p in done}
+    if out:
+        lo = min(a for a, _ in out)
+        for a, b, i, u in db.execute('SELECT a, b, id, units FROM gaps WHERE market = ? AND a >= ?', (mk, lo)):
+            if (a, b) in out:
+                out[(a, b)][i] = u
+    return out
 
 
 def market_items(store, mk, now=None):
-    import bisect
-    import pack
     db = store.db
     if now is None:
         now = max([r[0] or 0 for r in db.execute(
@@ -276,55 +286,27 @@ def market_items(store, mk, now=None):
             + [0])
     since = now - WINDOW
     days = defaultdict(set)
+    out = {}
 
-    # --- sweeps: which reached the end of the list, and each item's changes
-    sweeps = db.execute('SELECT t, full FROM sweeps WHERE market = ? AND t >= ? ORDER BY t', (mk, since)).fetchall()
-    whole = [t for t, f in sweeps if f != 2]
-    events = defaultdict(list)          # id -> [(t, source, low, listed)]
-    for t, i, low, listed in db.execute('SELECT t, id, low, listed FROM sweep_rows WHERE market = ? AND t >= ?',
-                                        (mk, since)):
-        events[i].append((t, 'w', low, listed))
+    # --- sweeps: prices only (each item's newest lowest, and its lowests for a typical price)
+    for t, i, low, listed in db.execute('SELECT t, id, low, listed FROM sweep_rows WHERE market = ? AND t >= ? '
+                                        'ORDER BY t', (mk, since)):
         days[i].add(t // DAY)
+        if low and listed:
+            e = out.setdefault(i, {'lows': []})
+            e['low'], e['low_t'] = low, t
+            e['lows'].append(low)
 
-    # --- scans (ours and guildmates'), item totals; an item a scan doesn't have is listed 0 at it
+    # --- full scans, ours and guildmates': each item's total at each (one a scan doesn't have is 0 at it)
     scans = db.execute("SELECT by, t FROM scans WHERE kind = 's' AND market = ? AND t >= ? ORDER BY t",
                        (mk, since)).fetchall()
-    scan_times = sorted({t for _, t in scans})
-    last_ids = {}
-    scan_vals = defaultdict(dict)       # id -> { t: listed } (to see whether sweep and scan agree)
+    looks = sorted({t for _, t in scans})
+    total = defaultdict(dict)           # id -> { t: listed }
     for by, t in scans:
-        ids = set()
         for i, low, listed in db.execute('SELECT id, low, listed FROM scan_items WHERE by = ? AND t = ?', (by, t)):
-            ids.add(i)
-            events[i].append((t, 's', low, listed))
-            scan_vals[i][t] = listed
+            total[i][t] = listed or 0
             days[i].add(t // DAY)
-        for i in last_ids.get(by, set()) - ids:
-            events[i].append((t, 's', None, 0))
-            scan_vals[i][t] = 0
-        last_ids[by] = ids
-
-    # --- does an item read the same in a sweep and a scan a moment apart? (gear doesn't)
-    def agrees(i):
-        evs = sorted((e for e in events[i] if e[1] == 'w'), key=lambda e: e[0])
-        if not evs or not scan_vals.get(i):
-            return None
-        times = [e[0] for e in evs]
-        yes = no = 0
-        for t, listed in scan_vals[i].items():
-            k = bisect.bisect_right(times, t) - 1
-            # the sweep's figure then: its last change at or before, if a whole sweep came within AGREE_WITHIN
-            w = bisect.bisect_right(whole, t) - 1
-            if k < 0 or w < 0 or t - whole[w] > AGREE_WITHIN:
-                continue
-            sl = evs[k][3] or 0
-            if abs(sl - listed) <= max(2, 0.05 * max(sl, listed)):
-                yes += 1
-            else:
-                no += 1
-        if yes + no == 0:
-            return None
-        return yes >= 4 * no
+    pairs = [(looks[k - 1], looks[k]) for k in range(1, len(looks)) if looks[k] - looks[k - 1] <= LONG_MAX]
 
     # --- the share of gone that was taken down, from the searches
     share_item, sold_all, down_all = {}, 0, 0
@@ -350,47 +332,21 @@ def market_items(store, mk, now=None):
     def down_share(i):
         return share_item.get(i, share_all)
 
-    # --- every look's time (whole sweeps and scans look at every item); stretches close and far
-    looks = sorted(set(whole) | set(scan_times))
-    close, far = [], []
-    for k in range(1, len(looks)):
-        a, b = looks[k - 1], looks[k]
-        if b - a <= SHORT_GAP:
-            close.append((a, b))
-        elif b - a <= LONG_MAX:
-            far.append((a, b))
-    sweep_close = [(whole[k - 1], whole[k]) for k in range(1, len(whole)) if whole[k] - whole[k - 1] <= SHORT_GAP]
-
-    # --- our own scans listing by listing, far apart: units that couldn't have run out, per item
+    # --- our own scans, listing by listing: units gone that couldn't have run out, per pair
     p_times = {}
     for t, enc, data in _p_scans(db, mk, since):
         p_times[t] = (enc, data)
-    far_listing = {}                    # (a, b) -> { id: units sold or taken down }
-    for a, b in far:
-        if a in p_times and b in p_times:
-            key = (store.path, mk, a, b)    # two scans read once: 300,000 rows each
-            if key not in _GAPS:
-                ta = pack.unpack(*p_times[a])
-                tb = pack.unpack(*p_times[b])
-                _GAPS[key] = listing_gap(scan_listings(ta), scan_listings(tb), b - a) if ta and tb else None
-            if _GAPS[key] is not None:
-                far_listing[(a, b)] = _GAPS[key]
+    own = _listing_gaps(store, mk, [(a, b) for a, b in pairs if a in p_times and b in p_times], p_times)
 
-    # --- the share of a far drop that was sales: from our own scans' far stretches (items' totals at both ends)
-    total_at = {}
-    for i, evs in events.items():
-        for t, src, low, listed in evs:
-            if src == 's' and t in p_times:
-                total_at[(i, t)] = listed
+    # --- the share of a drop in an item's total that was sales: learned between our own scans
     ratio_num, ratio_den = defaultdict(float), defaultdict(float)
-    for (a, b), units in far_listing.items():
-        for i in set(units) | {i for (i, t) in total_at if t == a}:
-            drop = (total_at.get((i, a)) or 0) - (total_at.get((i, b)) or 0)
-            sh = down_share(i)
-            if drop <= 0 or sh is None:
-                continue
-            ratio_num[i] += units.get(i, 0) * (1 - sh)
-            ratio_den[i] += drop
+    if share_all is not None:
+        for (a, b), units in own.items():
+            for i, at in total.items():
+                drop = at.get(a, 0) - at.get(b, 0)
+                if drop > 0:
+                    ratio_num[i] += units.get(i, 0) * (1 - down_share(i))
+                    ratio_den[i] += drop
     rn, rd = sum(ratio_num.values()), sum(ratio_den.values())
     ratio_all = min(1.0, rn / rd) if rd >= GLOBAL_MIN else None
 
@@ -399,65 +355,37 @@ def market_items(store, mk, now=None):
             return min(1.0, ratio_num[i] / ratio_den[i])
         return ratio_all
 
-    # far stretches that can be counted at all
-    usable_far = [(a, b) for a, b in far if ((a, b) in far_listing and share_all is not None)
-                  or ((a, b) not in far_listing and ratio_all is not None)]
-    far_set = set(usable_far)
+    # the pairs that can be counted: ours with a takedown share to take off, others with a ratio learned
+    usable = [(a, b) for a, b in pairs if ((a, b) in own and share_all is not None)
+              or ((a, b) not in own and ratio_all is not None)]
 
-    # --- each item along its own timeline
-    fulls = [t for t, f in sweeps if f == 1]
-    out = {}
+    # --- each item, pair by pair
     hour_sold = defaultdict(float)
-    order = lambda e: (e[0], e[1])
-    for i, evs in events.items():
-        ws = sorted((e for e in evs if e[1] == 'w'), key=order)
-        # the first sweep after loading has every item listed: one it doesn't have is gone (listed 0) at it
-        if ws and fulls:
-            at = {e[0] for e in ws}
-            wt = [e[0] for e in ws]
-            for ft in fulls:
-                k = bisect.bisect_left(wt, ft) - 1
-                if ft not in at and k >= 0 and (ws[k][3] or 0) > 0:
-                    evs.append((ft, 'w', None, 0))
-            ws = sorted((e for e in evs if e[1] == 'w'), key=order)
-        if not ws or agrees(i):
-            own, times = sorted(evs, key=order), looks          # scans only, or sweeps and scans read the same
-        else:
-            own, times = ws, whole                              # gear, or not yet seen to agree: sweeps alone
-        sold_close = sold_far = 0.0
-        cur = None                       # (t, low, listed)
-        for t, src, low, listed in own:
-            if cur is not None and cur[2] is not None and listed is not None:
-                k = bisect.bisect_left(times, t) - 1
-                p = max(times[k], cur[0]) if k >= 0 else cur[0]
-                gap = t - p
-                plow, plisted = cur[1], cur[2]
-                if gap <= SHORT_GAP:
-                    if 0 < listed < plisted and plow and low and low <= plow * JUMP:
-                        sold_close += plisted - listed
-                        hour_sold[_hour(t)] += plisted - listed
-                elif (p, t) in far_set and (p, t) not in far_listing and listed < plisted:
-                    r = ratio(i)
-                    if r is not None:
-                        sold_far += (plisted - listed) * r
-            cur = (t, low if low else (cur[1] if cur else None), listed)
-        # our own scans far apart: listing by listing
-        if times is looks:
-            for (a, b), units in far_listing.items():
-                if (a, b) in far_set and i in units:
-                    sh = down_share(i)
-                    if sh is not None:
-                        sold_far += units[i] * (1 - sh)
-        e = out.setdefault(i, {})
-        e['sold_close'], e['sold_far'], e['melded'] = sold_close, sold_far, times is looks
-        last = own[-1] if own else None
-        if last and last[2] and last[3]:
-            e['low'], e['low_t'] = last[2], last[0]
-        e['lows'] = [x[2] for x in own if x[2] and x[3]]
+    for i in set(total) | {i for u in own.values() for i in u}:
+        at = total.get(i, {})
+        measured = estimated = 0.0
+        for a, b in usable:
+            if (a, b) in own:
+                s = own[(a, b)].get(i, 0) * (1 - down_share(i))
+            else:
+                drop = at.get(a, 0) - at.get(b, 0)
+                s = drop * ratio(i) if drop > 0 else 0
+            if not s:
+                continue
+            if (a, b) in own and b - a <= SHORT_GAP:
+                measured += s
+            else:
+                estimated += s
+            if b - a <= SHORT_GAP:
+                hour_sold[_hour(a)] += s
+        e = out.setdefault(i, {'lows': []})
+        e['measured'], e['estimated'] = measured, estimated
 
-    # --- how busy each hour of the day is, from the close looks
+    # --- how busy each hour of the day is, from the pairs close together
     hour_cov = defaultdict(float)
-    for a, b in close:
+    for a, b in usable:
+        if b - a > SHORT_GAP:
+            continue
         t = a
         while t < b:
             nxt = min(b, (t // 3600 + 1) * 3600)
@@ -472,20 +400,19 @@ def market_items(store, mk, now=None):
                 for h, r in rates.items():
                     w[h] = max(0.2, r / mean)
 
-    cov = {
-        True: (sum(b - a for a, b in close), sum(b - a for a, b in usable_far),
-               sum(_spread(a, b, w) for a, b in close) + sum(_spread(a, b, w) for a, b in usable_far)),
-        False: (sum(b - a for a, b in sweep_close), 0, sum(_spread(a, b, w) for a, b in sweep_close)),
-    }
+    c_close = sum(b - a for a, b in usable if b - a <= SHORT_GAP)
+    c_all = sum(b - a for a, b in usable)
+    weighed = sum(_spread(a, b, w) for a, b in usable)
     for i, e in out.items():
-        c_close, c_far, weighed = cov[e['melded']]
         e['days'] = days[i]
-        if weighed > 0:
-            sold = e['sold_close'] + e['sold_far']
+        if weighed > 0 and 'measured' in e:
+            sold = e['measured'] + e['estimated']
             e['sold'] = round(sold * DAY / weighed, 1)
-            e['hrs'] = round((c_close + c_far) / 3600, 1)
+            e['hrs'] = round(c_all / 3600, 1)
             e['hrs_close'] = round(c_close / 3600, 1)
-            e['est'] = round(e['sold_far'] / sold, 2) if sold else 0
+            e['est'] = round(e['estimated'] / sold, 2) if sold else 0
+    for i in days:
+        out.setdefault(i, {'lows': []}).setdefault('days', days[i])
     return out
 
 
