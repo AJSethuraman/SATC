@@ -17,11 +17,13 @@ FireEvent("ADDON_LOADED", "Craftwright")
 CraftwrightDB.autoTravel = false
 CraftwrightDB.autoRefresh = false
 FireEvent("PLAYER_LOGIN")
-CraftwrightDB.flipMinGear = 100   -- gear at 1s each, as these were written for
+local FL = Marketwright.Flips
+FL.DB().on = true   -- vendor flips: off until turned on
+FL.DB().flipMinGear = 100   -- gear at 1s each, as these were written for
 Advance(0.1)
 local fails = 0
 local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) end end
-local DB = CraftwrightDB
+local DB = FL.DB()
 check(DB.flipMin == 100, "stacks on by default, at 1s")
 
 -- Marketwright's latest full scan, 10 minutes ago: every listing, and each item's lowest
@@ -47,7 +49,7 @@ MW.I.ResetItems()
 
 -- the list, from anywhere
 local got
-CW.FindFlips(function(fl) got = fl end)
+FL.FindFlips(function(fl) got = fl end)
 Advance(0.3)
 check(got and not got.missing, "worked out")
 local by = {}
@@ -65,7 +67,7 @@ check(got.count == 3 and got.total == 4500, "3 flips, +45s (got " .. tostring(go
 
 -- /cw flips
 PRINTS = {}
-SlashCmdList.CRAFTWRIGHT("flips")
+SlashCmdList.MARKETWRIGHT("flips")
 Advance(0.1)
 local said = table.concat(PRINTS, "\n")
 print(said)
@@ -77,22 +79,22 @@ check(said:find("3 items listed under what a vendor pays, %+45s in all") and sai
 CW.UI.Show() Advance(0.1)
 FireEvent("AUCTION_HOUSE_SHOW") Advance(1.5)
 ITEMS[105] = { name = "Late Item", icon = 7, stack = 20, sell = 300 }
-CW.WantSellPrice(105)   -- asked again (the first ask gave up after 5 seconds)
+FL.WantSellPrice(105)   -- asked again (the first ask gave up after 5 seconds)
 Advance(0.3)
 FireEvent("GET_ITEM_INFO_RECEIVED", 105, true)
-check(CraftwrightDB.sellPrices[105] == 300, "the vendor price kept as it comes in")
+check(FL.DB().sellPrices[105] == 300, "the vendor price kept as it comes in")
 Advance(11) Advance(0.1)
-local fl = CW.S.flips
+local fl = FL.S.flips
 by = {}
 for _, r in ipairs(fl and fl.rows or {}) do by[r.id] = r end
 check(fl and fl.unknown == 0 and by[105] and by[105].profit == 299, "the late vendor price: 105 is a flip now (+2s 99c)")
 
--- at the auction house: beside the window, after the route's rows, not on the big button
-CW.UI.Render()
-local sf = _G.CraftwrightShop
-check(sf and sf:IsShown(), "the list shows at the auction house with only flips on it")
+-- at the auction house: Marketwright's list beside it, not on Craftwright's big button
+FL.UI.Render()
+local sf = _G.MarketwrightFlips
+check(sf and sf:IsShown(), "the list shows at the auction house")
 local a = CW.Action()
-check(not (a.label or ""):find("^Buy"), "the big button doesn't buy flips by itself (got " .. tostring(a.label) .. ")")
+check(not (a.label or ""):find("^Buy"), "Craftwright's big button doesn't buy flips (got " .. tostring(a.label) .. ")")
 local heads, cut, shown = {}, {}, 0
 for _, fs in ipairs(FONTSTRINGS) do
   local o, inside = fs, false
@@ -100,39 +102,38 @@ for _, fs in ipairs(FONTSTRINGS) do
   if inside and fs:IsVisible() and fs.text and fs.text ~= "" then
     shown = shown + 1
     if fs.text:find("%.%.%.$") then cut[#cut + 1] = fs.text end
-    if fs.text:find("^Vendor flips  ") then heads[#heads + 1] = fs.text end
+    if fs.text:find(" flips  ") then heads[#heads + 1] = fs.text end
   end
 end
-check(#heads == 1 and heads[1] == "Vendor flips  ·  +47s 99c  ·  click to buy all", "the section's heading (got " .. tostring(heads[1]) .. ")")
+check(#heads == 1 and heads[1] == "4 flips  ·  +47s 99c  ·  click to buy all", "the summary (got " .. tostring(heads[1]) .. ")")
 check(#cut == 0, "everything fits (cut: " .. table.concat(cut, " | ") .. ")")
-check(sf.sum.text == "4 vendor flips  ·  +47s 99c", "the summary (got " .. tostring(sf.sum.text) .. ")")
 
 -- Linen Cloth: one click checks and asks the price; paid by itself below what a vendor pays
 local linen = by[101]
 AHCALLS = {}
-CW.AHDo(linen)
+FL.FlipDo(linen)
 check(AHCALLS[1] and AHCALLS[1][1] == "search" and AHCALLS[1][2] == 101, "the click: a check")
 MW.AH.Deliver("commodity", 101, { { price = 75, qty = 20 }, { price = 90, qty = 20 }, { price = 95, qty = 5, own = true }, { price = 110, qty = 20 } }, true)
 Advance(0.1)
 check(linen.live and linen.n == 40 and linen.cost == 3300, "the check: 40 under, not my own")
 local q = AHCALLS[#AHCALLS]
 check(q[1] == "start" and q[2] == 101 and q[3] == 40, "and straight after, the price of 40 asked for: no second click")
-a = CW.Action()
+a = FL.Action()
 print("  " .. tostring(a.label) .. " | " .. tostring(a.sub))
 check(a.label == "Getting a price", "the big button waits for it (got " .. tostring(a.label) .. ")")
 -- 100 checked, 80 left: the game fills the rest from dearer listings. Still under what a vendor pays in all, but
 -- dearer than the check: not bought
 FireEvent("COMMODITY_PRICE_UPDATED", 85, 3400)
 Advance(0.5)
-check(AHCALLS[#AHCALLS][1] == "cancel" and not CW.S.quote, "dearer than the check (33s), though under 40s: cancelled")
-check(CW.S.msg and CW.S.msg.text == "Some sold since the check. Click to check again.", "said why (got " .. tostring(CW.S.msg and CW.S.msg.text) .. ")")
+check(AHCALLS[#AHCALLS][1] == "cancel" and not FL.S.quote, "dearer than the check (33s), though under 40s: cancelled")
+check(FL.S.msg and FL.S.msg.text == "Some sold since the check. Click to check again.", "said why (got " .. tostring(FL.S.msg and FL.S.msg.text) .. ")")
 check(not linen.live and not linen.done, "a click checks again first")
 -- a click while it's waiting on the auction house: said, not lost without a word
-CW.S.checking = { id = 999, at = GetTime() }
-CW.AHDo(linen)
-check(CW.S.msg.text == "Waiting for the auction house on the last one.", "a click while waiting says so")
-CW.S.checking = nil
-CW.AHDo(linen)
+FL.S.checking = { id = 999, at = GetTime() }
+FL.FlipDo(linen)
+check(FL.S.msg.text == "Waiting for the auction house on the last one.", "a click while waiting says so")
+FL.S.checking = nil
+FL.FlipDo(linen)
 check(AHCALLS[#AHCALLS][1] == "search", "the click checks again")
 MW.AH.Deliver("commodity", 101, { { price = 75, qty = 20 }, { price = 90, qty = 20 }, { price = 95, qty = 5, own = true }, { price = 110, qty = 20 } }, true)
 Advance(0.1)
@@ -141,8 +142,8 @@ check(q[1] == "start" and q[3] == 40, "and asks again")
 -- fewer listed in all than asked for: the game gives no price; nothing bought, the next click checks again
 FireEvent("COMMODITY_PRICE_UNAVAILABLE")
 Advance(0.1)
-check(not CW.S.quote and not linen.live and CW.S.msg.text == "Fewer listed than the check found. Click to check again.", "no price: checked again next")
-CW.AHDo(linen)
+check(not FL.S.quote and not linen.live and FL.S.msg.text == "Fewer listed than the check found. Click to check again.", "no price: checked again next")
+FL.FlipDo(linen)
 check(AHCALLS[#AHCALLS][1] == "search", "the click checks again")
 MW.AH.Deliver("commodity", 101, { { price = 75, qty = 20 }, { price = 90, qty = 20 }, { price = 95, qty = 5, own = true }, { price = 110, qty = 20 } }, true)
 Advance(0.1)
@@ -157,27 +158,27 @@ Advance(0.1)
 check(linen.done and linen.got == 40 and linen.spent == 3300, "ticked off: 40 for 33s")
 check(CW.Paid()[101] == paidBefore and not (DB.transit and DB.transit[CW.Char()] and DB.transit[CW.Char()][101]),
   "not counted as the route's materials")
-check(CW.S.msg and CW.S.msg.text == "Bought 40 Linen Cloth: +7s at a vendor", "said (got " .. tostring(CW.S.msg and CW.S.msg.text) .. ")")
-CW.AHDo(linen)
+check(FL.S.msg and FL.S.msg.text == "Bought 40 Linen Cloth: +7s at a vendor", "said (got " .. tostring(FL.S.msg and FL.S.msg.text) .. ")")
+FL.FlipDo(linen)
 check(AHCALLS[#AHCALLS][1] == "confirm", "a done row does nothing")
 
 -- the price moved before buying: dearer than a vendor pays, so not bought
 local late = by[105]
-CW.AHDo(late)
+FL.FlipDo(late)
 MW.AH.Deliver("commodity", 105, { { price = 1, qty = 1 } }, true)
 Advance(0.1)
-CW.AHDo(late)
+FL.FlipDo(late)
 check(AHCALLS[#AHCALLS][1] == "start" and AHCALLS[#AHCALLS][3] == 1, "asks for one")
 FireEvent("COMMODITY_PRICE_UPDATED", 300, 300)
 Advance(0.5)
-check(AHCALLS[#AHCALLS][1] == "cancel" and not CW.S.quote, "a quote at what a vendor pays: cancelled, not bought")
-check(CW.S.msg and CW.S.msg.text == "Dearer now than a vendor pays. Not bought.", "said why")
+check(AHCALLS[#AHCALLS][1] == "cancel" and not FL.S.quote, "a quote at what a vendor pays: cancelled, not bought")
+check(FL.S.msg and FL.S.msg.text == "Dearer now than a vendor pays. Not bought.", "said why")
 check(not late.live and not late.done, "checked again before another try")
 
 -- the swords: one auction a click, the most profitable first, never my own
 local sword = by[102]
 AHCALLS = {}
-CW.AHDo(sword)
+FL.FlipDo(sword)
 check(AHCALLS[1][1] == "search" and AHCALLS[1][2] == 102, "a check first")
 MW.AH.Deliver("item", 102, {
   { price = 2500, qty = 1, buyout = 2500, auctionID = 13, own = true },
@@ -186,76 +187,76 @@ MW.AH.Deliver("item", 102, {
   { price = 6000, qty = 1, buyout = 6000, auctionID = 14 },
 }, true)
 Advance(0.1)
-a = CW.Action()
+a = FL.Action()
 check(a.label == "Buy 1 Green Sword of the Monkey for 30s" and a.sub:find("%+20s"), "the best one first (got " .. tostring(a.label) .. ")")
-CW.AHDo(sword)
+FL.FlipDo(sword)
 check(AHCALLS[#AHCALLS][1] == "bid" and AHCALLS[#AHCALLS][2] == 11 and AHCALLS[#AHCALLS][3] == 3000, "buys auction 11 at its buyout")
 -- gear goes fast: the next one is offered while the first is still out
-check(CW.Action().label == "Buy 1 more Green Sword of the Monkey for 40s", "the next offered at once (got " .. tostring(CW.Action().label) .. ")")
+check(FL.Action().label == "Buy 1 more Green Sword of the Monkey for 40s", "the next offered at once (got " .. tostring(FL.Action().label) .. ")")
 FireEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", 11)
 Advance(0.1)
 check(sword.got == 1 and not sword.done and sword.n == 1 and sword.profit == 1000, "one bought, one left (+10s)")
-CW.AHDo(sword)
+FL.FlipDo(sword)
 check(AHCALLS[#AHCALLS][2] == 12, "the next click buys the other")
 FireEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", 12)
 Advance(0.1)
 check(sword.done and sword.got == 2 and sword.spent == 7000, "both bought")
-CW.UI.Render()
+FL.UI.Render()
 local soldRow
-for _, r in ipairs(CW.S.flips.rows) do if r == sword then soldRow = r end end
+for _, r in ipairs(FL.S.flips.rows) do if r == sword then soldRow = r end end
 check(soldRow, "a bought row stays on the list, ticked")
 
 -- no answer to a purchase: let go, checked again next click
 local newly = by[107]
-CW.AHDo(newly)
+FL.FlipDo(newly)
 MW.AH.Deliver("item", 107, { { price = 200, qty = 1, buyout = 200, auctionID = 21 } }, true)
 Advance(0.1)
 check(newly.n == 1 and newly.src == "live", "the check tells how many: 1")
-CW.AHDo(newly)
+FL.FlipDo(newly)
 Advance(11)
-check(not CW.S.flipBuy and not newly.live and CW.S.msg.text:find("No answer"), "no answer in 10 seconds: let go")
+check(not FL.S.flipBuy and not newly.live and FL.S.msg.text:find("No answer"), "no answer in 10 seconds: let go")
 
 -- a new scan: worked out again, rows bought from keep their state
 m.prev.t = linen.doneAt - 1   -- a guildmate's scan from just before you bought
 m.scanAt = linen.doneAt - 1
 MW.I.ResetItems()
-CW.UI.Render() Advance(0.1)
+FL.UI.Render() Advance(0.1)
 local keep
-for _, r in ipairs(CW.S.flips.rows) do if r.id == 101 then keep = r end end
+for _, r in ipairs(FL.S.flips.rows) do if r.id == 101 then keep = r end end
 check(keep == linen and keep.done, "a rebuild with no newer scan: the bought row is still ticked")
 m.prev.t = GetServerTime() + 5
 m.scanAt = GetServerTime() + 5
 MW.I.ResetItems()
-CW.UI.Render() Advance(0.1)
+FL.UI.Render() Advance(0.1)
 keep = nil
-for _, r in ipairs(CW.S.flips.rows) do if r.id == 101 then keep = r end end
+for _, r in ipairs(FL.S.flips.rows) do if r.id == 101 then keep = r end end
 check(keep and keep ~= linen and not keep.done and keep.n == 40, "a full scan newer than buying, still showing them: a fresh row")
 
 -- the floor: 10s
 DB.flipMin, DB.flipMinGear = 1000, 1000
-CW.UI.Render() Advance(0.1)
+FL.UI.Render() Advance(0.1)
 by = {}
-for _, r in ipairs(CW.S.flips.rows) do by[r.id] = r end
+for _, r in ipairs(FL.S.flips.rows) do by[r.id] = r end
 check(not by[107] and not by[105], "at 10s, the small ones go (an untouched 8s one too)")
 -- off
 DB.flipMin, DB.flipMinGear = false, false
-CW.UI.Render() Advance(0.1)
-check(#CW.FlipRows() == 0, "off: none")
+FL.UI.Render() Advance(0.1)
+check(#FL.FlipRows() == 0, "off: none")
 PRINTS = {}
-SlashCmdList.CRAFTWRIGHT("flips")
-check(table.concat(PRINTS, "\n"):find("vendor flips are off"), "/cw flips says they are off")
+SlashCmdList.MARKETWRIGHT("flips")
+check(table.concat(PRINTS, "\n"):find("both minimums are off"), "/mw flips says they are off")
 DB.flipMin, DB.flipMinGear = 100, 100
 
 -- the settings: a typed-in minimum for each kind
-CW.UI.ShowOpts()
+MW.Settings.Show()
 local labels = {}
-for _, fs in ipairs(FONTSTRINGS) do if (fs.text == "Stack flips worth" or fs.text == "Gear flips worth, each") and fs:IsVisible() then labels[#labels + 1] = fs end end
+for _, fs in ipairs(FONTSTRINGS) do if (fs.text == "Stacks" or fs.text == "Gear, each") and fs:IsVisible() then labels[#labels + 1] = fs end end
 check(#labels == 2, "a settings row for each kind")
 
 -- leaving: gone
 FireEvent("AUCTION_HOUSE_CLOSED") Advance(0.1)
-CW.UI.Render()
-check(not sf:IsShown() and not CW.S.flips, "gone when the AH closes")
+FL.UI.Render()
+check(not sf:IsShown() and not FL.S.flips, "gone when the AH closes")
 
 -- listing a craft: "Check the price" works (it called a function defined further down the file)
 FireEvent("AUCTION_HOUSE_SHOW") Advance(0.1)

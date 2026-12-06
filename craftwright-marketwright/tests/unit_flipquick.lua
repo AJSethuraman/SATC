@@ -15,11 +15,13 @@ FireEvent("ADDON_LOADED", "Craftwright")
 CraftwrightDB.autoTravel = false
 CraftwrightDB.autoRefresh = false
 FireEvent("PLAYER_LOGIN")
-CraftwrightDB.flipMinGear = 100   -- gear at 1s each, as these were written for
+local FL = Marketwright.Flips
+FL.DB().on = true   -- vendor flips: off until turned on
+FL.DB().flipMinGear = 100   -- gear at 1s each, as these were written for
 Advance(0.1)
 local fails = 0
 local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) end end
-local MW, S = Marketwright, CW.S
+local MW, S = Marketwright, FL.S
 local m = MW.I.Market()
 local T0 = GetServerTime() - 600
 -- the last scan: nothing under a vendor's price
@@ -27,7 +29,7 @@ m.prev = { t = T0, enc = "csv", veryLong = 4, data = "key,count,buyout,minBid,ti
 m.items = "101,150,20,150\n103,400,20,400"
 m.scanAt, m.auctions, m.itemCount = T0, 2, 2
 MW.I.ResetItems()
-for id in pairs(ITEMS) do CW.SellPrice(id) end
+for id in pairs(ITEMS) do FL.SellPrice(id) end
 -- sweeps: counted, nothing sent (the house is stood in for)
 local SWEEPS, sweeping = 0, false
 MW.AH.Sweep = function() SWEEPS = SWEEPS + 1 sweeping = true return true end
@@ -35,7 +37,7 @@ MW.AH.Sweeping = function() return sweeping and GetTime() or nil end
 MW.AH.LastSweep = function() return nil end
 CW.UI.Show() Advance(0.1)
 FireEvent("AUCTION_HOUSE_SHOW") Advance(1.5)
-CW.UI.Render() Advance(0.1)
+FL.UI.Render() Advance(0.1)
 check(SWEEPS == 1, "a sweep starts at the auction house (got " .. SWEEPS .. ")")
 -- the sweep's page: a sword at 30s (a vendor pays 50s), boots at 1s 10c (10c under: not worth a click), bars at
 -- 1s 50c (a vendor pays 2s, 30 of them)
@@ -62,42 +64,35 @@ check(AHCALLS[2] and AHCALLS[2][2] ~= first and AHCALLS[2][1] == "search", "then
 if first == 102 then MW.AH.Deliver("commodity", 103, { { price = 150, qty = 30 }, { price = 400, qty = 20 } }, true)
 else MW.AH.Deliver("item", 102, { { price = 3000, qty = 3, buyout = 3000, each = true, auctionID = 11 } }, true) end
 Advance(0.1)
-local rows = CW.FlipRows()
+local rows = FL.FlipRows()
 local sw, bars
 for _, r in ipairs(rows) do if r.id == 102 then sw = r elseif r.id == 103 then bars = r end end
 check(sw and bars, "both on the list")
-check(CW.FlipIsReady(sw) and CW.FlipIsReady(bars), "both ready: a click buys")
-check(CW.FlipIsReady(rows[1]) and CW.FlipIsReady(rows[2]), "ready ones on top")
+check(FL.FlipIsReady(sw) and FL.FlipIsReady(bars), "both ready: a click buys")
+check(FL.FlipIsReady(rows[1]) and FL.FlipIsReady(rows[2]), "ready ones on top")
 check(sw and sw.profit == 3 * 2000 and bars and bars.profit == 30 * 50, "profits: 3 swords +20s each, 30 bars +50c each")
 check(#SOUNDS >= 1, "a sound")
--- the big button with no crafting step: every bit of it takes a click, nothing of the step's left over it
-CW.UI.Render() Advance(0.1)
-local big, nowF = _G.CraftwrightActionButton, CW.UI.nowF
-check(big:IsVisible() and big.action and big.action.run, "the big button: something to do")
-check(not nowF.iconBtn:IsShown() and not nowF.costBtn:IsShown(), "no step: its icon and cost spots are gone from over the button")
-check(big:GetFrameLevel() > nowF.iconBtn:GetFrameLevel() and big:GetFrameLevel() > nowF.costBtn:GetFrameLevel(),
-  "the button sits above the step's spots")
+FL.UI.Render() Advance(0.1)
 check(CHANNELS[1] == "Master", "on the Master channel, heard with sound effects down (got " .. tostring(CHANNELS[1]) .. ")")
 check(S.flipReady == sw, "the most profit is what the key buys")
 -- beside the auction house: ready ones marked green
-CW.UI.RenderShop()
+FL.UI.Render()
 local mk
-for _, f in ipairs(ALLFRAMES) do if rawget(f, "line") and f.line.row == bars and f:IsVisible() then mk = f.mark end end
+for _, f in ipairs(ALLFRAMES) do if rawget(f, "row") == bars and f:IsVisible() then mk = f.mark end end
 check(mk and mk:IsShown() and mk.rgba and mk.rgba[2] > mk.rgba[1], "the bars' row: a green mark (ready)")
 -- one already on the list ahead of them, not checked: the ready ones still go above it
-local sf = CraftwrightShop
-local q
-for _, f in ipairs(ALLFRAMES) do if f.parent == sf and f.text and rawget(f, "SetOn") then q = f end end
+local sf = MarketwrightFlips
+local q = sf.buy
 local function tick() sf:GetScript("OnUpdate")(sf, 0.1) end
 local function label() return q.text:GetText() or "" end
 check(q and q:IsShown(), "the quick buy button is there under the flips")
 check(label() == "Buy 1 Green Sword  +20s", "it says what it does next: the most profit, gear an auction a click (got '" .. label() .. "')")
 check(q:GetAlpha() == 1 and q.on, "lit: the house can take it")
 -- one not checked, ahead of them on the list and worth more: the ready one still goes first
-table.insert(CW.S.flips.rows, 1, { kind = "flip", id = 101, sell = 100, low = 90, n = 5, cost = 450, profit = 50000, ord = -1 })
+table.insert(FL.S.flips.rows, 1, { kind = "flip", id = 101, sell = 100, low = 90, n = 5, cost = 450, profit = 50000, ord = -1 })
 tick()
 check(label() == "Buy 1 Green Sword  +20s", "a ready one before one that needs a check (got '" .. label() .. "')")
-table.remove(CW.S.flips.rows, 1)
+table.remove(FL.S.flips.rows, 1)
 tick()
 -- the house busy: dim, and a click does nothing
 local ready = true
@@ -119,17 +114,17 @@ check(q:GetAlpha() == 1 and q.on, "ready again: lit at once")
 check(#SOUNDS == heard, "the same sword lit again: no sound (got " .. (#SOUNDS - heard) .. ")")
 tick()
 Advance(1.1)
-CW.UI.QuickSync(true)
+FL.UI.QuickSync(true)
 check(#SOUNDS == heard, "still lit: none")
-CW.FlipPing() CW.FlipPing()
+FL.FlipPing() FL.FlipPing()
 check(#SOUNDS == heard + 1 and CHANNELS[#CHANNELS] == "Master", "two at once: one sound")
--- a click: the sword bid on; gear goes again without waiting for the last
+-- a click: the sword bid on; gear goes again without waiting for the last. Craftwright's old key still does it.
 q:GetScript("OnClick")(q)
 Craftwright_QuickBuy()
 q:GetScript("OnClick")(q)
 local bids = 0
 for _, c in ipairs(AHCALLS) do if c[1] == "bid" and c[2] == 11 then bids = bids + 1 end end
-check(bids == 3, "two clicks and the key: three bids on the sword (got " .. bids .. ")")
+check(bids == 3, "two clicks and Craftwright's old key: three bids on the sword (got " .. bids .. ")")
 for _ = 1, 3 do FireEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", 11) Advance(0.05) end
 tick()
 check(label() == "Buy 30 Iron Bar  +15s", "then the bars (got '" .. label() .. "')")
@@ -147,32 +142,42 @@ check(AHCALLS[2] and AHCALLS[2][1] == "confirm", "the price came: paid by itself
 FireEvent("COMMODITY_PURCHASE_SUCCEEDED")
 Advance(0.1)
 -- one not checked lately: the button checks it
-check(not q:IsShown(), "both bought, nothing left: no button")
-table.insert(CW.S.flips.rows, { kind = "flip", id = 101, sell = 100, low = 90, n = 5, cost = 450, profit = 50, ord = 9 })
-CW.UI.RenderShop()
+check(label() == "Nothing to buy" and not q.on, "both bought, nothing left: says so, dim (got '" .. label() .. "')")
+table.insert(FL.S.flips.rows, { kind = "flip", id = 101, sell = 100, low = 90, n = 5, cost = 450, profit = 50, ord = 9 })
+FL.UI.Render()
 check(label() == "Check Linen Cloth" and q.on, "next, one not checked lately: a check (got '" .. label() .. "')")
 AHCALLS = {}
 q:GetScript("OnClick")(q)
 check(AHCALLS[1] and AHCALLS[1][1] == "search" and AHCALLS[1][2] == 101, "a click searches it")
 -- a long name: the name goes before anything is cut
 ITEMS[105] = { name = "Bracers of the Unbelievably Long and Winding Item Name of the Ages", icon = 7, stack = 20, sell = 300 }
-CW.SellPrice(105)
-CW.S.checking = nil
-CW.FlipFound(105, { { price = 100, qty = 20 } }, "commodity")
-CW.S.flipReady = nil
-CW.UI.RenderShop()
+FL.SellPrice(105)
+FL.S.checking = nil
+FL.FlipFound(105, { { price = 100, qty = 20 } }, "commodity")
+FL.S.flipReady = nil
+FL.UI.Render()
 check(label() == "Buy 20  +40s" and not label():find("%.%.%."), "too long with the name: the count and profit, no cut (got '" .. label() .. "')")
 -- nothing left: the button goes
-for _, r in ipairs(CW.S.flips.rows) do r.done = true end
-CW.UI.RenderShop()
-check(not q:IsShown(), "no flips left: no button")
--- the key: in Bindings.xml, named in Key Bindings, and there to call
-local f = io.open(TEST_ROOT .. "/../Craftwright/Bindings.xml")
-local xml = f and f:read("*a") or ""
-if f then f:close() end
-check(xml:find('name="CRAFTWRIGHT_QUICKBUY"', 1, true) and xml:find("Craftwright_QuickBuy()", 1, true), "the quick buy key is bound")
-for name, body in xml:gmatch('name="([%w_]+)".->%s*([%w_]+)%(%)') do
-  check(type(_G["BINDING_NAME_" .. name]) == "string", name .. ": named in Key Bindings")
-  check(type(_G[body]) == "function", name .. ": " .. body .. " is there")
+for _, r in ipairs(FL.S.flips.rows) do r.done = true end
+FL.UI.Render()
+check(label() == "Nothing to buy" and not q.on, "no flips left: nothing to buy")
+-- the key: in Marketwright's Bindings.xml, named in Key Bindings, and there to call. Craftwright's old one stays,
+-- so a key set on it before still buys.
+local function read(path)
+  local f = io.open(TEST_ROOT .. path)
+  local xml = f and f:read("*a") or ""
+  if f then f:close() end
+  return xml
+end
+local mxml, cxml = read("/../Marketwright/Bindings.xml"), read("/../Craftwright/Bindings.xml")
+check(mxml:find('name="MARKETWRIGHT_FLIPBUY"', 1, true) and mxml:find("Marketwright_FlipBuy()", 1, true), "the Buy key is bound")
+check(cxml:find('name="CRAFTWRIGHT_QUICKBUY"', 1, true) and cxml:find("Craftwright_QuickBuy()", 1, true), "Craftwright's old key is kept")
+local toc = read("/../Marketwright/Marketwright.toc")
+check(toc:find("Bindings.xml", 1, true), "Marketwright's toc loads its Bindings.xml")
+for _, xml in ipairs({ mxml, cxml }) do
+  for name, body in xml:gmatch('name="([%w_]+)".->%s*([%w_]+)%(%)') do
+    check(type(_G["BINDING_NAME_" .. name]) == "string", name .. ": named in Key Bindings")
+    check(type(_G[body]) == "function", name .. ": " .. body .. " is there")
+  end
 end
 print(fails == 0 and "FLIP QUICK OK" or ("FLIP QUICK FAILS " .. fails))

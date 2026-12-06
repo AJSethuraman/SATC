@@ -8,7 +8,9 @@ FireEvent("ADDON_LOADED", "Craftwright")
 CraftwrightDB.autoTravel = false
 CraftwrightDB.autoRefresh = false
 FireEvent("PLAYER_LOGIN")
-CraftwrightDB.flipMinGear = 100   -- gear at 1s each, as these were written for
+local FL = Marketwright.Flips
+FL.DB().on = true   -- vendor flips: off until turned on
+FL.DB().flipMinGear = 100   -- gear at 1s each, as these were written for
 Advance(0.1)
 local fails = 0
 local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) end end
@@ -22,32 +24,32 @@ m.scanAt, m.auctions, m.itemCount = T0, 4, 2
 MW.I.ResetItems()
 CW.UI.Show() Advance(0.1)
 FireEvent("AUCTION_HOUSE_SHOW") Advance(1.5)
-CW.UI.Render() Advance(0.1)
+FL.UI.Render() Advance(0.1)
 local by = {}
-for _, r in ipairs(CW.S.flips and CW.S.flips.rows or {}) do by[r.id] = r end
+for _, r in ipairs(FL.S.flips and FL.S.flips.rows or {}) do by[r.id] = r end
 local linen, sword = by[101], by[102]
 check(linen and linen.n == 40 and sword and sword.n == 2, "both on the list")
 
 -- 19s 50c of gold: 20 at 75c (15s), then 5 at 90c (4s 50c)
 MONEY = 1950
 AHCALLS = {}
-CraftwrightDB.startByClick = true   -- a game that wants a click for the price: the button offers it
-CW.AHDo(linen)
+FL.DB().startByClick = true   -- a game that wants a click for the price: the button offers it
+FL.FlipDo(linen)
 MW.AH.Deliver("commodity", 101, { { price = 75, qty = 20 }, { price = 90, qty = 20 }, { price = 110, qty = 20 } }, true)
 Advance(0.1)
-local n, pay, worth, _, part = CW.FlipOffer(linen)
+local n, pay, worth, _, part = FL.FlipOffer(linen)
 check(n == 25 and pay == 1950 and worth == 2500 and part, "what 19s 50c buys: 25 for 19s 50c (got " .. tostring(n) .. ", " .. tostring(pay) .. ")")
-local a = CW.Action()
+local a = FL.Action()
 print("  " .. tostring(a.label) .. " | " .. tostring(a.sub))
-check(a.label == "Buy 25 of 40 Linen Cloth for 19s 50c" and a.sub == "What your gold buys. A vendor pays 25s: +5s 50c", "the big button says so")
-local btn = _G.CraftwrightActionButton
-CW.UI.Render() Advance(0.1)
-check(btn and not tostring(btn.label.text):find("%.%.%.$") and not tostring(btn.sub.text):find("%.%.%.$"),
-  "it fits the button (got " .. tostring(btn and btn.label.text) .. " | " .. tostring(btn and btn.sub.text) .. ")")
-CW.AHDo(linen)
+check(a.label == "Buy 25 of 40 Linen Cloth for 19s 50c" and a.sub == "What your gold buys. A vendor pays 25s: +5s 50c", "the Buy button's next step says so")
+FL.UI.Render() Advance(0.1)
+local btn = _G.MarketwrightFlips and _G.MarketwrightFlips.buy
+check(btn and btn.text.text == "Buy 25 Linen Cloth  +5s 50c" and not tostring(btn.text.text):find("%.%.%.$"),
+  "it fits the button (got " .. tostring(btn and btn.text.text) .. ")")
+FL.FlipDo(linen)
 local q = AHCALLS[#AHCALLS]
 check(q[1] == "start" and q[3] == 25, "asks for 25")
-CraftwrightDB.startByClick = nil
+FL.DB().startByClick = nil
 FireEvent("COMMODITY_PRICE_UPDATED", 78, 1950)
 Advance(0.5)
 check(AHCALLS[#AHCALLS][1] == "confirm", "paid: the price the check found")
@@ -56,17 +58,17 @@ FireEvent("COMMODITY_PURCHASE_SUCCEEDED")
 Advance(0.1)
 check(not linen.done and linen.n == 15 and linen.cost == 1350 and linen.profit == 150 and linen.got == 25,
   "15 left for 13s 50c, +1s 50c (got " .. tostring(linen.n) .. ", " .. tostring(linen.cost) .. ", " .. tostring(linen.profit) .. ")")
-check(CW.S.msg.text == "Bought 25 Linen Cloth: +5s 50c. 15 left", "said so (got " .. CW.S.msg.text .. ")")
+check(FL.S.msg.text == "Bought 25 Linen Cloth: +5s 50c. 15 left", "said so (got " .. FL.S.msg.text .. ")")
 -- no gold at all: nothing asked for
-CW.AHDo(linen)
+FL.FlipDo(linen)
 MW.AH.Deliver("commodity", 101, { { price = 90, qty = 15 } }, true)
 Advance(0.1)
 local before = #AHCALLS
-CW.AHDo(linen)
-check(#AHCALLS == before and CW.S.msg.text == "Not enough gold for one.", "no gold: nothing bought")
+FL.FlipDo(linen)
+check(#AHCALLS == before and FL.S.msg.text == "Not enough gold for one.", "no gold: nothing bought")
 -- gold again: the rest
 MONEY = 500000
-CW.AHDo(linen)
+FL.FlipDo(linen)
 check(AHCALLS[#AHCALLS][1] == "start" and AHCALLS[#AHCALLS][3] == 15, "the rest: 15")
 FireEvent("COMMODITY_PRICE_UPDATED", 90, 1350)
 Advance(0.5)
@@ -76,26 +78,26 @@ check(linen.done and linen.got == 40, "all 40 bought in two goes")
 
 -- gear: 40s of gold, the best one (30s, +20s) can be paid for; with 35s... the 45s one can't
 MONEY = 4000
-CW.AHDo(sword)
+FL.FlipDo(sword)
 MW.AH.Deliver("item", 102, { { price = 3000, qty = 1, buyout = 3000, auctionID = 11 }, { price = 4500, qty = 1, buyout = 4500, auctionID = 12 } }, true)
 Advance(0.1)
-CW.AHDo(sword)
+FL.FlipDo(sword)
 check(AHCALLS[#AHCALLS][1] == "bid" and AHCALLS[#AHCALLS][2] == 11, "the 30s one")
 MONEY = 1000
 FireEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", 11)
 Advance(0.1)
 before = #AHCALLS
-CW.AHDo(sword)
-check(#AHCALLS == before and CW.S.msg.text == "Not enough gold for one.", "10s left: not the 45s one")
+FL.FlipDo(sword)
+check(#AHCALLS == before and FL.S.msg.text == "Not enough gold for one.", "10s left: not the 45s one")
 -- the best one too dear, a cheaper one not: that one
 sword.live.auctions = { { auctionID = 21, pay = 4800, units = 1, left = 1 }, { auctionID = 22, pay = 900, units = 1, left = 1 } }
 sword.live.at = GetTime()
-CW.AHDo(sword)
+FL.FlipDo(sword)
 check(AHCALLS[#AHCALLS][1] == "bid" and AHCALLS[#AHCALLS][2] == 22, "the one 10s pays for")
--- the list closed with its X: /cw flips brings it back
-local sf = _G.CraftwrightShop
-CW.S.shopClosed = true CW.UI.Render() Advance(0.1)
+-- the list closed with its X: /mw flips brings it back
+local sf = _G.MarketwrightFlips
+FL.S.panelClosed = true FL.UI.Render() Advance(0.1)
 check(not sf:IsShown(), "closed")
-SlashCmdList.CRAFTWRIGHT("flips") Advance(0.1) CW.UI.Render()
-check(sf:IsShown(), "/cw flips at the auction house opens it again")
+SlashCmdList.MARKETWRIGHT("flips") Advance(0.1) FL.UI.Render()
+check(sf:IsShown(), "/mw flips at the auction house opens it again")
 print(fails == 0 and "FLIPS PARTIAL OK" or ("FLIPS PARTIAL FAILS " .. fails))

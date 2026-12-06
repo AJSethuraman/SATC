@@ -8,6 +8,9 @@
 --   Marketwright.AH.StartCommodityPurchase(itemID, n) / ConfirmCommodityPurchase(itemID, n) / CancelCommodityPurchase()
 --   Marketwright.AH.BuyAuction(auctionID, buyout)
 --   Marketwright.AH.OnBought(fn)               fn(auctionID) when an item auction is bought
+--   Marketwright.AH.Busy()                     a search of ours is waiting for its answer
+--   Marketwright.AH.UserQuiet()                seconds before background searches may go again after you searched or
+--                                              browsed yourself in the auction house window (nil: they may now)
 -- A stack bought here (a commodity, by anyone: you in the auction house window, Craftwright) comes straight to your
 -- bags and sends no mail to say what it cost, so it's noted as it goes through (Marketwright.Inventory.NoteBuy): the
 -- game is asked for a price for n (StartCommoditiesPurchase), says the total (COMMODITY_PRICE_UPDATED), and says when
@@ -19,7 +22,7 @@
 -- and to anyone listening there (MW.OnLook). It shares the list with the auction house window, so it waits while
 -- you're browsing there yourself (AH.SWEEP_QUIET after your last browse).
 --   Marketwright.AH.Sweep()                    starts one: true, or false and why ("busy", "browsing", "closed")
---   Marketwright.AH.Sweeping()                 one is under way: when it started, pages so far
+--   Marketwright.AH.Sweeping()                 one is under way: when it started, pages so far, and whether a page is out
 --   Marketwright.AH.LastSweep()                when the last one finished, how long it took, things seen
 --   Marketwright.AH.OnSwept(fn)                fn(seconds, things seen) when one finishes
 --
@@ -79,7 +82,9 @@ local function Items(key)
   local single = C_Item and C_Item.GetItemMaxStackSizeByID and C_Item.GetItemMaxStackSizeByID(key.itemID) == 1
   for i = 1, C_AuctionHouse.GetNumItemSearchResults(key) or 0 do
     local r = C_AuctionHouse.GetItemSearchResultInfo(key, i)
-    if r and (r.buyoutAmount or 0) > 0 then
+    if r and (r.buyoutAmount or 0) == 0 then
+      out.bidOnly = (out.bidOnly or 0) + 1   -- a bid and no buyout: can't be bought outright (for the log)
+    elseif r then
       local qty = (r.quantity or 0) > 0 and r.quantity or 1
       local each = single and qty > 1
       out[#out + 1] = { price = each and r.buyoutAmount or r.buyoutAmount / qty, qty = qty, buyout = r.buyoutAmount,
@@ -99,13 +104,26 @@ local function Deliver(kind, itemID, listings, full)
   end
 end
 
+local ours = false   -- a search query going out is one of ours (AH.Search), not the auction house window's
+local userSearch     -- when you last searched an item yourself in the auction house window (GetTime())
+
 function AH.Search(itemID)
   if not (MW.S.ahOpen and C_AuctionHouse and C_AuctionHouse.SendSearchQuery) then return false end
   -- gear: the version the auction house's list last showed cheapest (a plain item number finds none "of the Monkey")
   local key = MW.S.keys and MW.S.keys[itemID] or C_AuctionHouse.MakeItemKey(itemID)
   cur = { id = itemID, key = key, count = 0, more = 0, at = GetTime() }
-  C_AuctionHouse.SendSearchQuery(key, SORTS, true)
+  ours = true
+  local ok, err = pcall(C_AuctionHouse.SendSearchQuery, key, SORTS, true)
+  ours = false
+  if not ok then error(err, 0) end
   return true
+end
+
+function AH.Busy() return cur ~= nil end
+
+-- a search that isn't ours: you, opening an item in the auction house window
+if hooksecurefunc and C_AuctionHouse and C_AuctionHouse.SendSearchQuery then
+  pcall(hooksecurefunc, C_AuctionHouse, "SendSearchQuery", function() if not ours then userSearch = GetTime() end end)
 end
 
 local function AskMore()
@@ -194,16 +212,25 @@ end)
 AH.Deliver = Deliver   -- for tests
 
 AH.SWEEP_QUIET = 120     -- seconds after you last browsed yourself before a sweep may use the list again
+AH.SWEEP_YIELD = 15     -- seconds the next page waits at most for flips' checks
 AH.SWEEP_PAGE_WAIT = 10  -- seconds a page may take before the sweep counts as done with what came
 local sweep, lastSweep, userBrowse, sending = nil, nil, nil, false
 local swept = {}
 function AH.OnSwept(fn) swept[#swept + 1] = fn end
-function AH.Sweeping() if sweep then return sweep.at, sweep.pages end end
+function AH.Sweeping() if sweep then return sweep.at, sweep.pages, not sweep.more end end   -- 3rd: a page asked for, not in yet
 function AH.LastSweep() if lastSweep then return lastSweep.at, lastSweep.took, lastSweep.seen, lastSweep.pages end end
 -- seconds before a sweep may use the list again after you browsed yourself, or nil
 function AH.BrowseQuiet()
   if not userBrowse then return nil end
   local left = AH.SWEEP_QUIET - (GetTime() - userBrowse)
+  return left > 0 and left or nil
+end
+
+-- the same after you browsed or searched yourself: what background searches wait for (MW.Demand)
+function AH.UserQuiet()
+  local last = math.max(userBrowse or -math.huge, userSearch or -math.huge)
+  if last == -math.huge then return nil end
+  local left = AH.SWEEP_QUIET - (GetTime() - last)
   return left > 0 and left or nil
 end
 
@@ -234,6 +261,7 @@ function AH.Sweep()
   if sweep then return false, "busy" end
   if userBrowse and GetTime() - userBrowse < AH.SWEEP_QUIET then return false, "browsing" end
   if not AH.Ready() then return false, "busy" end
+  if MW.ScanFirst and MW.ScanFirst() then return false, "scan" end
   if MW.SweepWork then MW.SweepWork() end   -- the count starts with the sweep, not with your own browsing before it
   sweep = { at = GetTime(), pages = 1, asked = GetTime(), seen = 0 }
   sending = true
@@ -257,6 +285,16 @@ end
 function AH.SweepMore()
   local s = sweep
   if not (s and s.more) or not AH.Ready() then return end
+  if MW.ScanFirst and MW.ScanFirst() then return AH.SweepEnd(false) end   -- a full scan is due: it goes first
+  -- a flip waiting for its check goes before the next page, for AH.SWEEP_YIELD at most (so a check that can't go
+  -- for another reason doesn't hold the sweep for good)
+  if MW.Flips and MW.Flips.CheckDue and MW.Flips.CheckDue() then
+    -- waited its most: on with the sweep, and not again until nothing's waiting
+    s.yieldAt = s.yieldAt or GetTime()
+    if GetTime() - s.yieldAt < AH.SWEEP_YIELD then return end
+  else
+    s.yieldAt = nil
+  end
   s.more, s.pages, s.asked = false, s.pages + 1, GetTime()
   sending = true
   local ok = pcall(C_AuctionHouse.RequestMoreBrowseResults)

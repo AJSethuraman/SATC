@@ -20,6 +20,12 @@ Marketwright = MW
 local DAY = 86400
 local KEEP_DAYS = 30
 local COOLDOWN = 15 * 60
+-- An ask for a full scan the server never answers: the game counts its 15 minutes only from a scan it answered
+-- (warcraft.wiki.gg, C_AuctionHouse.ReplicateItems: "a 15 min account-wide throttle between each successful
+-- call"), so after this long with no list it's asked for again, up to this many times. On 6 Dec 2026 one ask in
+-- three got no answer, and each cost 15 minutes without a scan.
+MW.SCAN_ANSWER = 90
+MW.SCAN_RETRIES = 2
 local MIN_GAP = 15 * 60          -- scans closer than this add little
 local MAX_GAP = 11 * 3600        -- a listing with 12+ hours left can't run out between two scans this close
 local LONG_GAP = 2 * 3600        -- from this far apart, a listing with 2-12 hours left could have run out too
@@ -1366,6 +1372,25 @@ function MW.CanScan()
   return wait <= 0, math.max(0, wait)
 end
 
+-- The full scan goes first. The owner, 6 Dec 2026: "i would prefer a scan to go through than sweeps". While one is
+-- due (auto scan on, the game allows it) or asked for and its list not in yet, sweeps and background searches wait.
+function MW.ScanFirst()
+  if not (S.ahOpen and MW.On()) or S.reading or S.listWaiting then return false end
+  if S.asked and GetTime() - S.asked < MW.SCAN_ANSWER then return true end
+  if not (DB and DB.autoScan) or (S.listAt and GetTime() - S.listAt < 120) then return false end
+  return (MW.CanScan())
+end
+
+-- nothing else of ours with the server: a sweep page or a search still out could take the scan's turn
+local function ScanClear()
+  local A = MW.AH
+  if not A then return true end
+  local _, _, pageOut = A.Sweeping()
+  local T = C_AuctionHouse
+  local ready = not (T and T.IsThrottledMessageSystemReady) or T.IsThrottledMessageSystemReady()
+  return ready and not A.Busy() and not pageOut
+end
+
 function MW.Scan(byHand)
   if not MW.On() then if byHand then Say("Marketwright is off. /mw on to turn it on.") end return end
   if S.reading then if byHand then Say("already reading a scan.") end return end
@@ -1377,9 +1402,16 @@ function MW.Scan(byHand)
     end
     return
   end
+  if not byHand and not ScanClear() then return end   -- asked again in a moment (MW.ScanBarUpdate)
+  S.askedBefore = DB.lastRequest or 0
   DB.lastRequest = Now()
   S.asked = GetTime()
-  Log("asked for a full scan")
+  -- what else was going on, to learn why the server sometimes never answers
+  local A = MW.AH
+  local sweeping, _, pageOut = A and A.Sweeping and A.Sweeping()
+  Log("asked for a full scan (server ready: %s, sweep: %s, search out: %s)",
+    A and A.Ready and (A.Ready() and "yes" or "no") or "?",
+    sweeping and (pageOut and "page out" or "between pages") or "no", A and A.Busy and (A.Busy() and "yes" or "no") or "?")
   if byHand then Say("scanning. Stay at the auction house until it's read.") end
   C_AuctionHouse.ReplicateItems()
 end
@@ -1894,7 +1926,7 @@ end)
 On("REPLICATE_ITEM_LIST_UPDATE", function()
   -- the same list can be announced more than once
   if S.reading or (S.listAt and GetTime() - S.listAt < 60) then return end
-  S.listAt, S.asked = GetTime(), nil
+  S.listAt, S.asked, S.unanswered = GetTime(), nil, nil
   S.listWaiting = true
   C_Timer.After(0.5, function() if S.listWaiting then ReadScan() end end)
 end)
@@ -1957,6 +1989,18 @@ end
 function MW.ScanBarUpdate()
   if not bar then return end
   if not (S.ahOpen or S.reading) or not MW.On() then bar:Hide() return end
+  -- asked, and no list came: the game didn't count it, so it may be asked for again
+  if S.asked and GetTime() - S.asked >= MW.SCAN_ANSWER and not S.listWaiting and not S.reading then
+    S.asked = nil
+    S.unanswered = (S.unanswered or 0) + 1
+    if S.unanswered <= MW.SCAN_RETRIES then
+      if DB then DB.lastRequest = S.askedBefore or 0 end
+      Log("full scan: no answer in %d s, asking again", MW.SCAN_ANSWER)
+    else
+      Log("full scan: no answer %d times, the next try in 15 minutes", S.unanswered)
+      S.unanswered = nil
+    end
+  end
   -- the wait ran out while you're at the auction house (or the last ask got no answer): auto scan asks now, rather
   -- than only when the house opens
   if S.ahOpen and DB and DB.autoScan and GetTime() - (S.ahOpenAt or 0) > 3.5 and not S.reading and not S.listWaiting
@@ -2022,6 +2066,11 @@ SlashCmdList.MARKETWRIGHT = function(msg)
   elseif msg == "sync" then
     DB.sync = DB.sync == false
     Say("sharing with guildmates: " .. (DB.sync ~= false and "on" or "off"))
+  elseif msg == "measure" then
+    DB.measure = DB.measure == false
+    Say("measuring sales at the auction house: " .. (DB.measure ~= false and "on" or "off"))
+  elseif (msg == "flip" or msg:match("^flips?%s") or msg == "flips") and MW.Flips then
+    MW.Flips.Slash(msg)   -- vendor flips (Flips.lua): the list in chat, or on, off
   elseif msg == "log" then
     for _, l in ipairs(LOG) do Out(l) end
   elseif msg == "debug" then DB.debug = not DB.debug Say("debug " .. (DB.debug and "on" or "off"))
@@ -2060,9 +2109,12 @@ function MW.StatusLines()
   if DB.sync == false then out[#out + 1] = "sharing with guildmates: off (/mw sync)"
   elseif #peers > 0 then out[#out + 1] = "sharing with " .. table.concat(peers, ", ") .. "."
   else out[#out + 1] = "sharing with guildmates: on, none with Marketwright heard from yet." end
+  if MW.Flips and MW.Flips.DB() then
+    out[#out + 1] = "vendor flips: " .. (MW.Flips.On() and ("on (" .. MW.Flips.FlipFloorText() .. ")") or "off") .. ". /mw flips"
+  end
   out[#out + 1] = "/mw (this window)  ·  /mw status  ·  /mw price <item> (or right-click it at the AH, Ctrl+right-click anywhere)  ·  /mw sales  ·  /mw scan  ·  /mw chat <tab>  ·  /mw auto (scan when the AH opens: " .. (DB.autoScan and "on" or "off") .. ")  ·  /mw tip (tooltip: "
     .. (DB.tooltip and "on" or "off") .. ")  ·  /mw hp (Hammerprice's tooltip too: " .. (DB.keepHammerprice and "yes" or "no")
-    .. ")  ·  /mw log  ·  /mw on, off  ·  /mw minimap"
+    .. ")  ·  /mw flips (on, off)  ·  /mw log  ·  /mw on, off  ·  /mw minimap"
   return out
 end
 
@@ -2072,6 +2124,7 @@ function MW.SetOn(on)
   DB.off = (not on) or nil
   QuietHammerprice()
   if not on and bar then bar:Hide() end
+  if not on and MW.Flips and MW.Flips.Stop then pcall(MW.Flips.Stop) end
   if on and S.ahOpen and MW.ScanBar then MW.ScanBar() end
   Say(on and "on." or "off: no scans, tooltips or sharing until /mw on. Saved prices stay, and Craftwright still plans from them.")
   Changed()

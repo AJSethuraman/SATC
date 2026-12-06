@@ -7,7 +7,7 @@ local T = Kit.T
 local Set = {}
 MW.Settings = Set
 
-local W, H, P = 340, 612, 12
+local W, H, P = 340, 712, 12
 local CW_ = W - 2 * P   -- a row's width
 local win, mini
 
@@ -105,6 +105,11 @@ local function Build()
   win.auto = check("Scan when the auction house opens", function() return DB().autoScan end,
     function(v) Run(v and "auto on" or "auto off") end, "Scan when the auction house opens",
     { "A full scan when you open it, and again each time the game allows one (every 15 minutes) while you're there. /mw auto" })
+  win.measure = check("Measure sales at the auction house", function() return DB().measure ~= false end,
+    function(v) if (DB().measure ~= false) ~= v then Run("measure") end end, "Measure sales at the auction house",
+    { "While it's open and you're not using it, one item every 12 seconds is searched: cloth, what you've sold lately,",
+      "and with Craftwright its best crafts. It's how sales a day are counted. Never within 2 minutes of your own",
+      "search, nor while you sell. /mw measure" })
   win.next = Kit.Text(win, "GameFontHighlightSmall", 200, "LEFT", T.dim)
   win.next:SetPoint("TOPLEFT", P, y - 4)
   win.scan = Kit.Button(win, 78, 20, "Scan now")
@@ -129,6 +134,47 @@ local function Build()
   win.peers = Kit.Text(win, "GameFontHighlightSmall", CW_, "LEFT", T.dim)
   win.peers:SetPoint("TOPLEFT", P, y - 3)
   y = y - 26
+
+  -- vendor flips (Flips.lua): off until you turn them on
+  if MW.Flips then
+    local F = MW.Flips
+    section("Vendor flips")
+    win.flips = Kit.Check(win, 180, "Buy vendor flips", function() return F.On() end,
+      function(v) Run(v and "flips on" or "flips off") Set.Sync() end)
+    win.flips:SetPoint("TOPLEFT", P, y)
+    Kit.Tip(win.flips, "Vendor flips", { "Auctions listed under what a vendor pays.", "A list beside the auction house buys them.",
+      "/mw flips" })
+    win.sound = Kit.Button(win, 130, 20, "")
+    win.sound:SetPoint("TOPRIGHT", -P, y)
+    win.sound:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    win.sound:SetScript("OnClick", function(_, button) F.NextFlipSound(button == "RightButton") Set.Sync() end)
+    Kit.Tip(win.sound, "Flip sound", { "Plays when a flip is ready to buy.", "Click: the next one. Right-click: back." })
+    y = y - 26
+    -- what a flip must make, typed: 50c, 2s, 1g, or off
+    local function money(label, key, x, tip)
+      local t = Kit.Text(win, "GameFontHighlightSmall", 74, "LEFT", T.text)
+      t:SetPoint("TOPLEFT", x, y - 3)
+      Kit.Fit(t, label)
+      local eb = Box(win, 70)
+      eb:SetPoint("TOPLEFT", x + 78, y)
+      eb:SetJustifyH("CENTER")
+      eb:SetMaxLetters(12)
+      eb.key = key
+      eb:SetScript("OnEnterPressed", function(self)
+        local v = F.ParseMoney(self:GetText())
+        self:ClearFocus()
+        if v ~= nil and F.DB() then F.DB()[key] = v F.SetOn(F.DB().on) end
+        Set.Sync()
+      end)
+      eb:SetScript("OnEditFocusLost", function() Set.Sync() end)
+      Kit.Tip(eb, label, tip)
+      return eb
+    end
+    win.flipMin = money("Stacks", "flipMin", P, { "A whole buy must make this: one click.", "Type 50c, 2s or 1g, or off." })
+    win.flipMinGear = money("Gear, each", "flipMinGear", P + 160,
+      { "Each one must make this: a click and a bag slot each.", "Type 10s or 1g, or off." })
+    y = y - 32
+  end
 
   section("Chat")
   Row(win, y, "Chat lines go to the tab")
@@ -237,7 +283,17 @@ function Set.Sync()
       .. ((days or 0) == 1 and " day" or " days") .. " (last 14 days)") or "Open the auction house: it scans on its own.")
   end
   Kit.Ink(win.status, win.status.color)
-  for _, c in ipairs({ win.auto, win.tip, win.hp, win.sync, win.debug, win.mini }) do c:Sync() end
+  for _, c in ipairs({ win.auto, win.measure, win.tip, win.hp, win.sync, win.debug, win.mini }) do c:Sync() end
+  local F = MW.Flips
+  if win.flips and F.DB() then
+    win.flips:Sync()
+    local _, sname = F.FlipSound()
+    win.sound:SetLabel("Sound: " .. (sname or "off"))
+    for _, eb in ipairs({ win.flipMin, win.flipMinGear }) do
+      local v = F.DB()[eb.key]
+      if not eb:HasFocus() then eb:SetText(v and F.Money(v) or "Off") end
+    end
+  end
   -- the scan line, as the scan bar says it
   local text = MW.ScanState and select(1, MW.ScanState()) or ""
   text = tostring(text or ""):gsub("^Marketwright: ", "")

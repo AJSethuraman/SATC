@@ -12,10 +12,12 @@ FireEvent("ADDON_LOADED", "Craftwright")
 CraftwrightDB.autoTravel = false
 CraftwrightDB.autoRefresh = false
 FireEvent("PLAYER_LOGIN")
+local FL = Marketwright.Flips
+FL.DB().on = true   -- vendor flips: off until turned on
 -- all under a vendor's price today: what's tested is which of those are watched (only cloth and those are, 0.8.24)
-CraftwrightDB.flipSeen = {}
-for id in pairs(ITEMS) do CraftwrightDB.flipSeen[id] = CW.Now() end
-CraftwrightDB.flipMin, CraftwrightDB.flipMinGear = 100, 1000
+FL.DB().flipSeen = {}
+for id in pairs(ITEMS) do FL.DB().flipSeen[id] = CW.Now() end
+FL.DB().flipMin, FL.DB().flipMinGear = 100, 1000
 Advance(0.1)
 local fails = 0
 local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) end end
@@ -35,29 +37,29 @@ local T0 = GetServerTime() - 600
 -- salt: 105 each, but not in the scan's listings
 scan(T0, "201,5,525,0,4,\n201,3,315,0,4,\n202,40,4200,0,4,\n203,20,1800,0,4," .. string.rep("\n204,1,40,0,4,", 20),
   "201,105,8,105\n202,105,40,105\n203,90,20,90\n204,40,20,40\n205,105,10,105")
-for _, id in ipairs({ 201, 202, 203, 204, 205 }) do CW.SellPrice(id) end
-local w = CW.FlipWatchList()
+for _, id in ipairs({ 201, 202, 203, 204, 205 }) do FL.SellPrice(id) end
+local w = FL.FlipWatchList()
 check(has(w, 201) and has(w, 202) and has(w, 203) and has(w, 205), "before the scan's been read: every near one watched")
 CW.UI.Show() Advance(0.1)
 FireEvent("AUCTION_HOUSE_SHOW") Advance(1.5)
-CW.UI.Render() Advance(0.5)
-check(CW.S.reach and CW.S.reach.big[201] == 5 and CW.S.reach.big[202] == 40, "the scan's biggest listings, read with the flips")
-check(CW.S.reach and CW.S.reach.under[203] == 200, "and what was under a vendor's price (got " .. tostring(CW.S.reach and CW.S.reach.under[203]) .. ")")
-w = CW.FlipWatchList()
+FL.UI.Render() Advance(0.5)
+check(FL.S.reach and FL.S.reach.big[201] == 5 and FL.S.reach.big[202] == 40, "the scan's biggest listings, read with the flips")
+check(FL.S.reach and FL.S.reach.under[203] == 200, "and what was under a vendor's price (got " .. tostring(FL.S.reach and FL.S.reach.under[203]) .. ")")
+w = FL.FlipWatchList()
 check(not has(w, 201), "thin hide can't make 1s: not watched")
 check(has(w, 202), "thick hide could: watched")
 check(has(w, 203), "iron ore is worth it now: watched")
 check(has(w, 204), "tin ore, by what was under: watched")
 check(has(w, 205), "salt, not in the scan: still watched")
 -- a higher minimum: thick hide's 3s 48c best case no longer makes it
-CraftwrightDB.flipMin = 400
-w = CW.FlipWatchList()
+FL.DB().flipMin = 400
+w = FL.FlipWatchList()
 check(not has(w, 202) and not has(w, 201), "at 4s: neither hide")
-CraftwrightDB.flipMin = 100
+FL.DB().flipMin = 100
 -- a newer scan with a big batch of thin hide: back on the list
 scan(T0 + 300, "201,40,4200,0,4,\n202,40,4200,0,4,\n203,20,1800,0,4,",
   "201,105,40,105\n202,105,40,105\n203,90,20,90\n205,105,10,105")
-CW.UI.Render() Advance(0.5)
-check(CW.S.reach and CW.S.reach.t == T0 + 300, "the newer scan read")
-check(has(CW.FlipWatchList(), 201), "thin hide watched again")
+FL.UI.Render() Advance(0.5)
+check(FL.S.reach and FL.S.reach.t == T0 + 300, "the newer scan read")
+check(has(FL.FlipWatchList(), 201), "thin hide watched again")
 print(fails == 0 and "FLIP REACH OK" or ("FLIP REACH FAILS " .. fails))

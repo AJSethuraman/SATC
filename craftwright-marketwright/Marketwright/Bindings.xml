@@ -1,0 +1,5 @@
+<Bindings>
+  <Binding name="MARKETWRIGHT_FLIPBUY" header="MARKETWRIGHT" category="ADDONS">
+    Marketwright_FlipBuy()
+  </Binding>
+</Bindings>

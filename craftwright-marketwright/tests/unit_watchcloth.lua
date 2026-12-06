@@ -1,7 +1,7 @@
 -- The watch between full scans: cloth every other search ("cloth needs a more frequent check than the rest"), the
 -- list carried on from where it was when it's worked out again each minute (from the top each time, a long list's end
--- was never reached), and a status line that plainly moves: "starting", then a count that goes up, and "after
--- prices" while a price check holds it up. Its tooltip says when sweeps wait for your own browsing.
+-- was never reached), and a status line that plainly moves: "starting", then a count that goes up, and
+-- "waiting for Craftwright" while its price check holds it up. Its tooltip says when sweeps wait for your own browsing.
 dofile(TEST_ROOT .. "/stubs.lua")
 local CLOTH = { [201] = true, [202] = true }
 for id = 201, 212 do ITEMS[id] = { name = (CLOTH[id] and "Cloth " or "Thing ") .. id, icon = 1, stack = 20, sell = 100 } end
@@ -14,22 +14,24 @@ FireEvent("ADDON_LOADED", "Craftwright")
 CraftwrightDB.autoTravel = false
 CraftwrightDB.autoRefresh = false
 FireEvent("PLAYER_LOGIN")
+local FL = Marketwright.Flips
+FL.DB().on = true   -- vendor flips: off until turned on
 Advance(0.1)
 local fails = 0
 local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) end end
-local MW, S = Marketwright, CW.S
-for id = 201, 212 do CW.SellPrice(id) end
-check(CW.IsCloth(201) and not CW.IsCloth(203), "cloth: class 7, subclass 5")
+local MW, S = Marketwright, FL.S
+for id = 201, 212 do FL.SellPrice(id) end
+check(FL.IsCloth(201) and not FL.IsCloth(203), "cloth: class 7, subclass 5")
 MW.AH.Sweep = function() return false end
 MW.AH.Sweeping = function() return nil end
 MW.AH.LastSweep = function() return GetTime() end
 local LIST = { 203, 204, 201, 205, 206, 207, 202, 208, 209, 210, 211, 212 }
-CW.FlipWatchList = function() return LIST end
+FL.FlipWatchList = function() return LIST end
 CW.UI.Show() Advance(0.1)
 AHCALLS = {}
 FireEvent("AUCTION_HOUSE_SHOW") Advance(0.5)
-CW.UI.RenderShop()
-local st = CW.UI.WatchStatus()
+FL.UI.Render()
+local st = FL.UI.WatchStatus()
 check(st.text == "Watching 12, starting", "before any answer: starting (got " .. st.text .. ")")
 -- the search out: answered, and noted as the first
 local first = AHCALLS[#AHCALLS]
@@ -63,11 +65,11 @@ local twice = false
 for i = 2, #order do if order[i] == order[i - 1] then twice = true end end
 check(not twice, "never the same one twice running (got " .. table.concat(order, ",") .. ")")
 check(cloth == 4 and other == 4, "every other one cloth (got " .. table.concat(order, ",", 1, math.min(8, #order)) .. ")")
-st = CW.UI.WatchStatus()
+st = FL.UI.WatchStatus()
 check(st.text:find("^Watching 12, %d+ checked, %d+s ago$"), "counting up (got " .. st.text .. ")")
 local n1 = tonumber(st.text:match(", (%d+) checked"))
 run(3)
-local n2 = tonumber(CW.UI.WatchStatus().text:match(", (%d+) checked"))
+local n2 = tonumber(FL.UI.WatchStatus().text:match(", (%d+) checked"))
 check(n1 and n2 and n2 > n1, "the count goes up (" .. tostring(n1) .. " then " .. tostring(n2) .. ")")
 
 -- past the minute it's worked out again: it carries on, it doesn't go back to the top
@@ -93,16 +95,24 @@ local nextOther
 for _, id in ipairs(order) do if not CLOTH[id] then nextOther = id break end end
 check(nextOther and pos(nextOther) ~= nil and pos(nextOther) > 1 or i0 == #LIST or i0 == 0, "rebuilt: carries on from where it was (got " .. tostring(nextOther) .. " after place " .. tostring(i0) .. ")")
 
--- a price check holds it up: it says so
-S.refresh = { queue = { 1, 2, 3 }, total = 3, done = 1, money = true }
-check(CW.UI.WatchStatus().text == "Watching 12, after prices 2 of 3", "after prices (got " .. CW.UI.WatchStatus().text .. ")")
-S.refresh = nil
+-- Craftwright's price check holds it up (it tells Marketwright, F.Hold): it says so, and nothing's searched meanwhile
+CW.S.refresh = { queue = { 1, 2, 3 }, total = 3, done = 1, money = true, cur = 1, deadline = GetTime() + 60 }
+Advance(0.3)
+check(FL.UI.WatchStatus().text == "Watching 12, waiting for Craftwright", "waiting for Craftwright (got " .. FL.UI.WatchStatus().text .. ")")
+local held = #AHCALLS
+Advance(2)
+local flipSearch = false
+for i = held + 1, #AHCALLS do if AHCALLS[i][1] == "search" and AHCALLS[i][2] >= 201 then flipSearch = true end end
+check(not flipSearch, "no flip search while Craftwright's prices go")
+CW.S.refresh = nil
+Advance(6)
+check(not FL.Held(true), "its hold lapses once it's done")
 
 -- you browsed: the tooltip says how long sweeps wait
 MW.AH.BrowseQuiet = function() return 85 end
-st = CW.UI.WatchStatus()
+st = FL.UI.WatchStatus()
 check(st.quiet == 85, "the wait after your browsing is known")
 MW.AH.BrowseQuiet = function() return nil end
-check(CW.UI.WatchStatus().quiet == nil, "none: nothing said")
+check(FL.UI.WatchStatus().quiet == nil, "none: nothing said")
 
 print(fails == 0 and "WATCH CLOTH OK" or ("WATCH CLOTH FAILS " .. fails))

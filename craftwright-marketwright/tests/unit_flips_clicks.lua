@@ -9,7 +9,9 @@ FireEvent("ADDON_LOADED", "Craftwright")
 CraftwrightDB.autoTravel = false
 CraftwrightDB.autoRefresh = false
 FireEvent("PLAYER_LOGIN")
-CraftwrightDB.flipMinGear = 100   -- gear at 1s each, as these were written for
+local FL = Marketwright.Flips
+FL.DB().on = true   -- vendor flips: off until turned on
+FL.DB().flipMinGear = 100   -- gear at 1s each, as these were written for
 Advance(0.1)
 local fails = 0
 local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) end end
@@ -25,7 +27,7 @@ m.items = "201,992,141,992\n202,500,3,950\n203,99,140,99"
 m.scanAt, m.auctions, m.itemCount = T0, #rows, 3
 MW.I.ResetItems()
 local fl
-CW.FindFlips(function(x) fl = x end)
+FL.FindFlips(function(x) fl = x end)
 Advance(0.1)
 local by = {}
 for _, r in ipairs(fl.rows) do by[r.id] = r end
@@ -35,53 +37,53 @@ check(by[203] and by[203].n == 140 and by[203].profit == 140, "dust: one buy of 
 -- at the auction house: the check buys only the bracers worth a click
 CW.UI.Show() Advance(0.1)
 FireEvent("AUCTION_HOUSE_SHOW") Advance(1.5)
-CW.UI.Render() Advance(0.1)
+FL.UI.Render() Advance(0.1)
 local br
-for _, r in ipairs(CW.S.flips.rows) do if r.id == 202 then br = r end end
-CW.AHDo(br)
+for _, r in ipairs(FL.S.flips.rows) do if r.id == 202 then br = r end end
+FL.FlipDo(br)
 MW.AH.Deliver("item", 202, { { price = 500, qty = 1, buyout = 500, auctionID = 1 }, { price = 950, qty = 1, buyout = 950, auctionID = 2 },
   { price = 980, qty = 1, buyout = 980, auctionID = 3 } }, true)
 Advance(0.1)
 check(br.live and #br.live.auctions == 1 and br.live.auctions[1].auctionID == 1 and br.n == 1, "the check keeps the one worth a click")
 -- only small ones left: says why
 br.live = nil
-CW.AHDo(br)
+FL.FlipDo(br)
 MW.AH.Deliver("item", 202, { { price = 950, qty = 1, buyout = 950, auctionID = 2 } }, true)
 Advance(0.1)
-check(br.gone and CW.S.msg.text == "None worth 1s a click now: Bracers", "said why (got " .. tostring(CW.S.msg.text) .. ")")
+check(br.gone and FL.S.msg.text == "None worth 1s a click now: Bracers", "said why (got " .. tostring(FL.S.msg.text) .. ")")
 -- a game that wants a click to ask a price: the click after the check asks it, from then on
 local dust
-for _, r in ipairs(CW.S.flips.rows) do if r.id == 203 then dust = r end end
+for _, r in ipairs(FL.S.flips.rows) do if r.id == 203 then dust = r end end
 AHCALLS = {}
-CW.AHDo(dust)
+FL.FlipDo(dust)
 MW.AH.Deliver("commodity", 203, { { price = 99, qty = 140 } }, true)
 Advance(0.1)
 check(AHCALLS[#AHCALLS][1] == "start" and AHCALLS[#AHCALLS][3] == 140, "after the check, the price asked for at once")
 FireEvent("ADDON_ACTION_BLOCKED", "Craftwright", "C_AuctionHouse.StartCommoditiesPurchase()")
 Advance(0.1)
-check(CraftwrightDB.startByClick and not CW.S.quote and CW.S.flipReady == dust, "blocked: the next click asks it")
-local a = CW.Action()
-check(a.label == "Buy 140 Dust for 1g 38s", "the big button offers it (got " .. tostring(a.label) .. ")")
-a.run()
+check(FL.DB().startByClick and not FL.S.quote and FL.S.flipReady == dust, "blocked: the next click asks it")
+local a = FL.Action()
+check(a.label == "Buy 140 Dust for 1g 38s", "the Buy button offers it (got " .. tostring(a.label) .. ")")
+Marketwright_FlipBuy()
 check(AHCALLS[#AHCALLS][1] == "start", "the click asks the price")
-CW.CancelPurchase()
-CraftwrightDB.startByClick = nil
+FL.CancelPurchase()
+FL.DB().startByClick = nil
 -- a stack checked at less than the stack minimum (1s): not bought, and it says why
 dust.gone, dust.live, dust.noDirect = nil, nil, true   -- a check, as a sweep's row gets
 AHCALLS = {}
-CW.AHDo(dust)
+FL.FlipDo(dust)
 MW.AH.Deliver("commodity", 203, { { price = 99, qty = 22 } }, true)
 Advance(0.1)
 check(dust.gone and not dust.live, "22 dust at +22c in all: under the 1s minimum")
-check(CW.S.msg.text == "None worth 1s a click now: Dust", "said why (got " .. tostring(CW.S.msg.text) .. ")")
+check(FL.S.msg.text == "None worth 1s a click now: Dust", "said why (got " .. tostring(FL.S.msg.text) .. ")")
 local asked = false
 for _, c in ipairs(AHCALLS) do if c[1] == "start" then asked = true end end
-check(not asked and not CW.S.quote, "no price asked for, nothing bought")
+check(not asked and not FL.S.quote, "no price asked for, nothing bought")
 -- the floor at 10s: the 5s bracers go
 FireEvent("AUCTION_HOUSE_CLOSED") Advance(0.1)
-CraftwrightDB.flipMin, CraftwrightDB.flipMinGear = 1000, 1000
+FL.DB().flipMin, FL.DB().flipMinGear = 1000, 1000
 fl = nil
-CW.FindFlips(function(x) fl = x end)
+FL.FindFlips(function(x) fl = x end)
 Advance(0.1)
 by = {}
 for _, r in ipairs(fl.rows) do by[r.id] = r end

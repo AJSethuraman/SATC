@@ -4,7 +4,8 @@
 --
 --   The collector (the copy with the Forge's MarketwrightBrain add-on loaded) writes into MarketwrightDB.outbox:
 --     each scan's prices, yours and guildmates' (s), your scans listing by listing (p), what changed between sweeps
---     of the auction house's list (w), and single searches whose listings changed, with who sells them (q).
+--     of the auction house's list (w), and single searches with who sells them (q): its listings when they
+--     changed, "=" when they didn't (once a minute at most), so the Forge knows the item was watched.
 --     The Forge's answer says which it has (MarketwrightBrain.acked): those are dropped at login.
 --   Everyone else holds their own last 10 scans (MarketwrightDB.held) and sends them to a collector over guild sync
 --     when one is online, oldest first. Each is dropped once the collector says it has it ("As it shares with me it
@@ -23,6 +24,7 @@ Record.HELD_MAX = 10                   -- a guildmate's scans held for a collect
 Record.ROWS_MAX = 60                   -- listings kept from one search, cheapest first
 Record.Q_EVERY = 300                   -- seconds: searches go into the outbox as one batch this often
 Record.Q_MAX = 400                     -- or once this many have changed
+Record.SAME_EVERY = 60                 -- seconds: a search that found nothing changed is noted no more often
 Record.ANNOUNCE = 600                  -- seconds between a collector's "I collect"
 local K_COLLECT, K_HELD, K_GOT = "K", "X", "x"
 local K_FORGE_ASK, K_FORGE = "f", "F"   -- "what I have of the Forge's figures", and the figures
@@ -183,7 +185,7 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- Searches: an item's listings, with who sells them, when they've changed since its last search.
 
-local lastRows, qlines, qfirst, qlast = {}, {}, nil, nil
+local lastRows, lastLine, qlines, qfirst, qlast = {}, {}, {}, nil, nil
 
 local function RowsText(ls)
   local out = {}
@@ -205,9 +207,15 @@ end
 function Record.Searched(kind, id, ls, full)
   if not (full and id and Record.Collector()) then return end
   local text = RowsText(ls or {})
-  if lastRows[id] == text then return end
-  lastRows[id] = text
   local now = I.Now()
+  if lastRows[id] == text then
+    -- nothing changed: "=", so the Forge counts the time as watched with nothing sold
+    if now - (lastLine[id] or 0) < Record.SAME_EVERY then return end
+    text = "="
+  else
+    lastRows[id] = text
+  end
+  lastLine[id] = now
   qlines[#qlines + 1] = now .. "," .. id .. "," .. (kind == "commodity" and "c" or "i") .. "," .. text
   qfirst, qlast = qfirst or now, now
   if #qlines >= Record.Q_MAX or now - qfirst >= Record.Q_EVERY then Record.FlushSearches() end
@@ -443,4 +451,4 @@ ev:SetScript("OnEvent", function(_, e)
 end)
 
 -- for tests
-function Record.Reset() wholeN = nil cur, base, lastRows, qlines, qfirst, qlast, recorded, collector, collectorAt, sending = nil, nil, {}, {}, nil, nil, {}, nil, nil, nil end
+function Record.Reset() wholeN = nil cur, base, lastRows, lastLine, qlines, qfirst, qlast, recorded, collector, collectorAt, sending = nil, nil, {}, {}, {}, nil, nil, {}, nil, nil, nil end

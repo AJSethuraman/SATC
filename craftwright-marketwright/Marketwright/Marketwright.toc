@@ -6,6 +6,7 @@
 ## OptionalDeps: MarketwrightBrain
 ## SavedVariables: MarketwrightDB
 
+Bindings.xml
 Marketwright.lua
 Restore.lua
 Kit.lua
@@ -13,9 +14,12 @@ AH.lua
 Inventory.lua
 Sync.lua
 Record.lua
+Demand.lua
+Flips.lua
 Recipes.lua
 Crafters.lua
 History.lua
 Repair.lua
 Charts.lua
+FlipsPanel.lua
 Settings.lua

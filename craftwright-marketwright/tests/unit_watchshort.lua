@@ -16,10 +16,12 @@ FireEvent("ADDON_LOADED", "Craftwright")
 CraftwrightDB.autoTravel = false
 CraftwrightDB.autoRefresh = false
 FireEvent("PLAYER_LOGIN")
+local FL = Marketwright.Flips
+FL.DB().on = true   -- vendor flips: off until turned on
 Advance(0.1)
 local fails = 0
 local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) end end
-local MW, S = Marketwright, CW.S
+local MW, S = Marketwright, FL.S
 local m = MW.I.Market()
 local T0 = GetServerTime() - 600
 m.prev = { t = T0, enc = "csv", veryLong = 4, data = "key,count,buyout,minBid,timeLeft,owner\n"
@@ -28,25 +30,25 @@ m.prev = { t = T0, enc = "csv", veryLong = 4, data = "key,count,buyout,minBid,ti
 m.items = "201,100,20,100\n202,105,20,105\n203,90,20,90\n204,130,20,130"
 m.scanAt, m.auctions, m.itemCount = T0, 4, 4
 MW.I.ResetItems()
-for id = 201, 204 do CW.SellPrice(id) end
+for id = 201, 204 do FL.SellPrice(id) end
 local function has(list, id) for _, x in ipairs(list) do if x == id then return true end end return false end
-local w = CW.FlipWatchList()
+local w = FL.FlipWatchList()
 check(#w == 1 and w[1] == 201, "nothing under lately: only cloth near a vendor's price (got " .. table.concat(w, ",") .. ")")
 check(not has(w, 204), "cloth well over a vendor's price: not watched")
 -- a sweep's page with powder under a vendor's price: watched for a day
-S.ctx.ah = true
-CW.FlipLooked({ [203] = { b = 90, q = 20 } })
-check(CraftwrightDB.flipSeen and CraftwrightDB.flipSeen[203], "the sweep's find: noted")
-w = CW.FlipWatchList()
+MW.S.ahOpen = true
+FL.FlipLooked({ [203] = { b = 90, q = 20 } })
+check(FL.DB().flipSeen and FL.DB().flipSeen[203], "the sweep's find: noted")
+w = FL.FlipWatchList()
 check(has(w, 203) and has(w, 201) and not has(w, 202), "powder watched now, dust still not (got " .. table.concat(w, ",") .. ")")
 -- a check that finds dust under: noted too
 local row = { kind = "flip", id = 202, sell = 100, low = 95, ord = 1 }
-CW.FlipLive(row, "commodity", { { price = 95, qty = 20 } }, false, true)
-check(has(CW.FlipWatchList(), 202), "a check found it under: watched")
+FL.FlipLive(row, "commodity", { { price = 95, qty = 20 } }, false, true)
+check(has(FL.FlipWatchList(), 202), "a check found it under: watched")
 -- a day later: not any more, and forgotten
-CraftwrightDB.flipSeen[203] = CW.Now() - CW.WATCH_RECENT - 1
-w = CW.FlipWatchList()
-check(not has(w, 203) and CraftwrightDB.flipSeen[203] == nil, "a day on: dropped (got " .. table.concat(w, ",") .. ")")
+FL.DB().flipSeen[203] = CW.Now() - FL.WATCH_RECENT - 1
+w = FL.FlipWatchList()
+check(not has(w, 203) and FL.DB().flipSeen[203] == nil, "a day on: dropped (got " .. table.concat(w, ",") .. ")")
 check(has(w, 202), "the newer one stays")
 
 -- the status line
@@ -55,19 +57,19 @@ local sweeping, page, lastAt, lastPages = nil, nil, nil, nil
 A.Sweeping = function() if sweeping then return sweeping, page end end
 A.LastSweep = function() if lastAt then return lastAt, 44, 32500, lastPages end end
 A.Sweep = function() return false end
-CW.FlipWatchList = function() return {} end
+FL.FlipWatchList = function() return {} end
 CW.UI.Show() Advance(0.1)
 FireEvent("AUCTION_HOUSE_SHOW") Advance(0.5)
-CW.UI.RenderShop()
+FL.UI.Render()
 sweeping, page = GetTime(), 5
-check(CW.UI.WatchStatus().text == "Sweeping, page 5", "the first sweep: its page (got " .. CW.UI.WatchStatus().text .. ")")
+check(FL.UI.WatchStatus().text == "Sweeping, page 5", "the first sweep: its page (got " .. FL.UI.WatchStatus().text .. ")")
 lastAt, lastPages = GetTime() - 60, 66
-check(CW.UI.WatchStatus().text == "Sweeping, page 5 of 66", "of how many last time (got " .. CW.UI.WatchStatus().text .. ")")
+check(FL.UI.WatchStatus().text == "Sweeping, page 5 of 66", "of how many last time (got " .. FL.UI.WatchStatus().text .. ")")
 page = 70
-check(CW.UI.WatchStatus().text == "Sweeping, page 70", "past last time's count: no 'of' (got " .. CW.UI.WatchStatus().text .. ")")
+check(FL.UI.WatchStatus().text == "Sweeping, page 70", "past last time's count: no 'of' (got " .. FL.UI.WatchStatus().text .. ")")
 sweeping, lastAt = nil, GetTime() - 3
 S.watch = nil
-CW.UI.RenderShop()
-local st = CW.UI.WatchStatus().text
-check(st == "Next sweep in " .. (CW.SWEEP_EVERY - 3) .. "s", "between sweeps, nothing watched: when the next starts (got " .. st .. ")")
+FL.UI.Render()
+local st = FL.UI.WatchStatus().text
+check(st == "Next sweep in " .. (FL.SWEEP_EVERY - 3) .. "s", "between sweeps, nothing watched: when the next starts (got " .. st .. ")")
 print(fails == 0 and "WATCH SHORT OK" or ("WATCH SHORT FAILS " .. fails))

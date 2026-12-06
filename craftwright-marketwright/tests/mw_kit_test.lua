@@ -20,7 +20,7 @@ function Minimap:GetEffectiveScale() return 1 end
 function GetCursorPosition() return 1800, 1000 end
 function GetMinimapShape() return "ROUND" end
 
-for _, f in ipairs({ "Marketwright.lua", "Restore.lua", "Kit.lua", "AH.lua", "Inventory.lua", "Sync.lua", "Recipes.lua", "Crafters.lua", "History.lua", "Charts.lua", "Settings.lua" }) do
+for _, f in ipairs({ "Marketwright.lua", "Restore.lua", "Kit.lua", "AH.lua", "Inventory.lua", "Sync.lua", "Recipes.lua", "Crafters.lua", "History.lua", "Charts.lua", "Flips.lua", "FlipsPanel.lua", "Settings.lua" }) do
   assert(loadfile(MW_ROOT .. "/" .. f))("Marketwright", {})
 end
 local MW = Marketwright
@@ -86,11 +86,17 @@ for _, t in ipairs(visible()) do seen[t] = true end
 for _, want in ipairs({ "Marketwright", "SCANNING", "Scan when the auction house opens", "Scan now", "TOOLTIPS",
   "Show my prices in item tooltips", "Keep Hammerprice's tooltip too", "GUILD", "Share scans with guildmates", "CHAT",
   "Chat lines go to the tab", "LOOK IT UP", "Item link or name", "Price", "Your sales", "Log", "Print debug lines to chat",
-  "LOOK", "Theme", "Forge", "Show the minimap button", "/mw opens this window", "ON", "AUCTIONS", "ITEMS KNOWN", "GUILDMATES" }) do
+  "LOOK", "Theme", "Forge", "Show the minimap button", "/mw opens this window", "ON", "AUCTIONS", "ITEMS KNOWN", "GUILDMATES",
+  "VENDOR FLIPS", "Buy vendor flips", "Sound: Alarm clock", "Stacks", "Gear, each" }) do
   check(seen[want], "the window shows " .. want)
 end
 -- a painted part of the window takes the next theme at once
 local win = _G.MarketwrightSettings
+-- the last row (the minimap box) above the foot: nothing runs off the window
+check(win.mini.points[1] and -win.mini.points[1][3] + 20 <= win.h - 28, "every row inside the window (minimap box at "
+  .. tostring(win.mini.points[1] and win.mini.points[1][3]) .. ", window " .. tostring(win.h) .. ")")
+check(win.flipMin:GetText() == "1s" and win.flipMinGear:GetText() == "10s", "the flip minimums: 1s and 10s to start (got "
+  .. tostring(win.flipMin:GetText()) .. ", " .. tostring(win.flipMinGear:GetText()) .. ")")
 Kit.SetTheme("Jade")
 check(hex(T.bg) == "#0F1413", "jade in the table")
 Kit.SetTheme("Forge")
@@ -123,6 +129,12 @@ clickCheck("Print debug lines to chat")
 check(db.debug, "debug: /mw debug")
 clickCheck("Print debug lines to chat")
 check(not db.debug, "and off")
+-- vendor flips: off to start, the box turns them on, as /mw flips on does
+check(not MW.Flips.On() and db.flips.on == false, "vendor flips: off to start")
+clickCheck("Buy vendor flips")
+check(MW.Flips.On() and db.flips.on == true, "the box: on")
+clickCheck("Buy vendor flips")
+check(not MW.Flips.On(), "and off")
 
 -- /mw status: the lines /mw used to print
 CHAT = {}

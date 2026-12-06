@@ -2,6 +2,7 @@ cw_adv_review_test.lua
 mw_adv_review_test.lua
 mw_adv_sales_test.lua
 mw_ah_test.lua
+mw_demand_test.lua
 mw_bar_test.lua
 mw_browse_test.lua
 mw_sweep_test.lua
@@ -13,6 +14,7 @@ mw_kit_test.lua
 mw_lots_test.lua
 mw_pause_test.lua
 mw_rescan_test.lua
+mw_scanfirst_test.lua
 mw_restore_test.lua
 mw_said_test.lua
 mw_salesv_test.lua
@@ -80,3 +82,6 @@ mw_record_test.lua
 mw_record_scan_test.lua
 unit_browsequiet.lua
 unit_forgedemand.lua
+mw_flips_test.lua
+mw_flipcarry_test.lua
+unit_flipshare.lua

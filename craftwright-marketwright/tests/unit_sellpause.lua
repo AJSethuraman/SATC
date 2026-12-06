@@ -15,14 +15,16 @@ FireEvent("ADDON_LOADED", "Craftwright")
 CraftwrightDB.autoTravel = false
 CraftwrightDB.autoRefresh = false
 FireEvent("PLAYER_LOGIN")
-CraftwrightDB.flipMinGear = 100   -- gear at 1s each, as these were written for
+local FL = Marketwright.Flips
+FL.DB().on = true   -- vendor flips: off until turned on
+FL.DB().flipMinGear = 100   -- gear at 1s each, as these were written for
 Advance(0.1)
 local fails = 0
 local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) end end
-local MW, S = Marketwright, CW.S
-check(CW.StackSize(106) == 1 and CW.StackSize(107) == 1, "gear not loaded yet: one to a bag slot")
-check(CW.StackSize(108) == nil, "ammo stacks: not known, not one")
-check(CW.StackSize(103) == 20, "loaded: the game's own figure")
+local MW, S = Marketwright, FL.S
+check(FL.StackSize(106) == 1 and FL.StackSize(107) == 1, "gear not loaded yet: one to a bag slot")
+check(FL.StackSize(108) == nil, "ammo stacks: not known, not one")
+check(FL.StackSize(103) == 20, "loaded: the game's own figure")
 local m = MW.I.Market()
 local T0 = GetServerTime() - 600
 -- the last scan: 103 pants, each 3c under what a vendor pays; 4 hammers, each 3s under
@@ -33,7 +35,7 @@ m.prev = { t = T0, enc = "csv", veryLong = 4, data = table.concat(lines, "\n") }
 m.items = "101,150,20,150\n103,400,20,400\n106,497,103,497\n107,600,4,600"
 m.scanAt, m.auctions, m.itemCount = T0, 4, 4
 MW.I.ResetItems()
-for id in pairs(ITEMS) do CW.SellPrice(id) end
+for id in pairs(ITEMS) do FL.SellPrice(id) end
 local SWEEPS, ENDS, sweeping = 0, 0, false
 MW.AH.Sweep = function() SWEEPS = SWEEPS + 1 sweeping = true return true end
 MW.AH.Sweeping = function() return sweeping and GetTime() or nil end
@@ -47,28 +49,28 @@ AuctionHouseFrame.CommoditiesSellFrame:Hide()
 AuctionHouseFrame.ItemSellFrame:Hide()
 CW.UI.Show() Advance(0.1)
 FireEvent("AUCTION_HOUSE_SHOW") Advance(1.5)
-CW.UI.Render() Advance(0.1)
+FL.UI.Render() Advance(0.1)
 for _ = 1, 30 do Advance(0.1) end
 -- the flip list: the hammers, not the pants
 local pants, hammers
-for _, r in ipairs(CW.FlipRows()) do if r.id == 106 then pants = r elseif r.id == 107 then hammers = r end end
+for _, r in ipairs(FL.FlipRows()) do if r.id == 106 then pants = r elseif r.id == 107 then hammers = r end end
 check(hammers and hammers.n == 4 and hammers.profit == 4 * 300, "4 hammers, 3s each: a flip (got " .. tostring(hammers and hammers.profit) .. ")")
 check(not pants, "103 pants at 3c each: not a flip, a key press each (got " .. tostring(pants and pants.profit) .. ")")
 check(SWEEPS == 1 and sweeping, "a sweep is going")
-check(not CW.Selling() and CW.UI.WatchStatus().text ~= "Paused while you list", "buying: not paused")
+check(not FL.Selling() and FL.UI.WatchStatus().text ~= "Paused while you list", "buying: not paused")
 -- the Sell tab: the sweep stops, nothing more is asked
 AuctionHouseFrame.ItemSellFrame:Show()
-check(CW.Selling(), "the Sell tab is open")
+check(FL.Selling(), "the Sell tab is open")
 AHCALLS = {}
 S.flipHot = { [103] = GetTime() }
-for _ = 1, 30 do Advance(0.5) CW.PumpFlipWatch() end
+for _ = 1, 30 do Advance(0.5) FL.PumpFlipWatch() end
 check(ENDS == 1 and not sweeping, "the sweep under way stops (got " .. ENDS .. ")")
 check(SWEEPS == 1, "no new sweep while listing (got " .. SWEEPS .. ")")
 check(#AHCALLS == 0, "no searches while listing (got " .. #AHCALLS .. ")")
-check(CW.UI.WatchStatus().text == "Paused while you list", "it says so (got '" .. CW.UI.WatchStatus().text .. "')")
+check(FL.UI.WatchStatus().text == "Paused while you list", "it says so (got '" .. FL.UI.WatchStatus().text .. "')")
 -- back to buying: going again
 AuctionHouseFrame.ItemSellFrame:Hide()
-for _ = 1, 4 do Advance(0.5) CW.PumpFlipWatch() end
+for _ = 1, 4 do Advance(0.5) FL.PumpFlipWatch() end
 check(AHCALLS[1] and AHCALLS[1][1] == "search", "back to buying: searches go again")
 -- "You're doing that too fast": 10 seconds of quiet
 sweeping = true
@@ -76,9 +78,9 @@ AHCALLS = {}
 S.flipHot = { [103] = GetTime() }
 FireEvent("UI_ERROR_MESSAGE", 1, "You're doing that too fast")
 check(not sweeping, "too fast: the sweep stops")
-for _ = 1, 16 do Advance(0.5) CW.PumpFlipWatch() end
+for _ = 1, 16 do Advance(0.5) FL.PumpFlipWatch() end
 check(#AHCALLS == 0, "too fast: no searches for a while (got " .. #AHCALLS .. ")")
-for _ = 1, 6 do Advance(0.5) CW.PumpFlipWatch() end
+for _ = 1, 6 do Advance(0.5) FL.PumpFlipWatch() end
 check(#AHCALLS > 0, "then they go again")
 -- away from the auction house, the same words do nothing
 FireEvent("AUCTION_HOUSE_CLOSED") Advance(0.1)
