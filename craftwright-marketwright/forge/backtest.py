@@ -39,19 +39,24 @@ def _searched(db, mk):
     return {i: sorted(r) for i, r in per.items() if len(r) >= 2}
 
 
-def against_searches(store, mk):
+def against_searches(store, mk, buys=None):
     """For each pair of our full scans and each item whose searches cover most of it (COVER): the units the searches
     saw sold and taken down inside the pair, beside the units the Forge saw leave early and its sales from them.
+    buys: your own buys ({ id: [(t, n)] }, own_buys): a search sees them leave as sold, so they're counted apart
+    ('own') and taken off the market's. 'banded' is the Forge's count under listing_gap's banded rule.
     Returns (rows, totals); a row per item, its pairs summed."""
     db = store.db
     looks = sorted({t for (t,) in db.execute("SELECT t FROM scans WHERE kind = 'p' AND market = ?", (mk,))})
     p_times = {t: (e, d) for t, e, d in analyze._p_scans(db, mk, 0)}
     pairs = [(looks[k - 1], looks[k]) for k in range(1, len(looks)) if looks[k] - looks[k - 1] <= analyze.LONG_MAX]
     gaps = analyze._listing_gaps(store, mk, pairs, p_times)
+    banded = analyze._listing_gaps(store, mk, pairs, p_times, banded=True)
     share = _shares(db, mk)
+    buys = buys or {}
     rows = []
     for i, srch in _searched(db, mk).items():
-        r = {'id': i, 'pairs': 0, 'minutes': 0, 'search_sold': 0, 'search_down': 0, 'forge_gone': 0, 'forge_sold': 0.0}
+        r = {'id': i, 'pairs': 0, 'minutes': 0, 'search_sold': 0, 'search_down': 0, 'own': 0, 'forge_gone': 0,
+             'forge_sold': 0.0, 'banded': 0}
         sh = share.get(i, share.get(None))
         for a, b in sorted(gaps):
             inside = [x for x in srch if a - EDGE <= x[0] <= b + EDGE]
@@ -62,6 +67,8 @@ def against_searches(store, mk):
                 r['search_sold'] += s_
                 r['search_down'] += d_
             gone = gaps[(a, b)].get(i, 0)
+            r['banded'] += banded.get((a, b), {}).get(i, 0)
+            r['own'] += sum(n for t, n in buys.get(i, ()) if inside[0][0] <= t <= inside[-1][0])
             r['pairs'] += 1
             r['minutes'] += round((b - a) / 60)
             r['forge_gone'] += gone
@@ -69,7 +76,8 @@ def against_searches(store, mk):
         if r['pairs']:
             r['forge_sold'] = round(r['forge_sold'], 1)
             rows.append(r)
-    tot = {k: round(sum(r[k] for r in rows), 1) for k in ('search_sold', 'search_down', 'forge_gone', 'forge_sold')}
+    tot = {k: round(sum(r[k] for r in rows), 1)
+           for k in ('search_sold', 'search_down', 'own', 'forge_gone', 'forge_sold', 'banded')}
     return rows, tot
 
 
@@ -91,6 +99,26 @@ def _shares(db, mk):
     if S + D >= analyze.GLOBAL_MIN:
         out[None] = D / (S + D)
     return out
+
+
+def _newest(raw_dir):
+    files = sorted(glob.glob(os.path.join(raw_dir, 'Marketwright-*.lua.gz')), key=os.path.getmtime)
+    if not files:
+        return {}
+    with gzip.open(files[-1], 'rb') as f:
+        return luasv.loads(f.read().decode('latin-1')).get('MarketwrightDB') or {}
+
+
+def own_buys(raw_dir, mk):
+    """Your own auction house buys in this market from the newest saved file (Marketwright keeps them 30 days, for
+    what things cost you): { id: [(t, n)] }."""
+    lots = ((_newest(raw_dir).get('lots') or {}).get(mk)) or {}
+    out = defaultdict(list)
+    for i, rows in lots.items():
+        for r in (rows.values() if isinstance(rows, dict) else rows):
+            if isinstance(r, dict) and r.get('how') == 'bought' and r.get('t') and r.get('n'):
+                out[int(i)].append((int(r['t']), int(r['n'])))
+    return dict(out)
 
 
 def own_sales(raw_dir):
@@ -155,15 +183,18 @@ def main(argv=None):
     a = ap.parse_args(argv)
     st = Store(os.path.join(a.data, 'archive.sqlite'))
     try:
-        rows, tot = against_searches(st, a.market)
+        rows, tot = against_searches(st, a.market, own_buys(os.path.join(a.data, 'raw'), a.market))
         print('1. Against the searches: %d items searched through most of a pair of our scans' % len(rows))
-        print('   %7s %8s %6s | %12s %12s | %11s %11s' % ('item', 'minutes', 'pairs', 'search sold', 'search down',
-                                                         'forge gone', 'forge sold'))
+        print('   "your buys" are in "search sold"; "banded" is the Forge\'s gone under the banded rule')
+        print('   %7s %8s %6s | %11s %9s %11s | %10s %10s %10s' % (
+            'item', 'minutes', 'pairs', 'search sold', 'your buys', 'search down', 'forge gone', 'forge sold', 'banded'))
         for r in sorted(rows, key=lambda r: -(r['search_sold'] + r['search_down'] + r['forge_gone'])):
-            print('   %7d %8d %6d | %12d %12d | %11d %11s' % (r['id'], r['minutes'], r['pairs'], r['search_sold'],
-                                                             r['search_down'], r['forge_gone'], r['forge_sold']))
-        print('   all: searches saw %d leave (%d sold); the Forge saw %d leave (%.0f sold)' % (
-            tot['search_sold'] + tot['search_down'], tot['search_sold'], tot['forge_gone'], tot['forge_sold']))
+            print('   %7d %8d %6d | %11d %9d %11d | %10d %10s %10d' % (
+                r['id'], r['minutes'], r['pairs'], r['search_sold'], r['own'], r['search_down'], r['forge_gone'],
+                r['forge_sold'], r['banded']))
+        print('   all: searches saw %d leave (%d sold, %d of them your own buys); the Forge saw %d leave (%.0f sold), '
+              '%d under the banded rule' % (tot['search_sold'] + tot['search_down'], tot['search_sold'], tot['own'],
+                                           tot['forge_gone'], tot['forge_sold'], tot['banded']))
         names = {n for n in a.names.split(',') if n}
         sales = own_sales(os.path.join(a.data, 'raw'))
         print()

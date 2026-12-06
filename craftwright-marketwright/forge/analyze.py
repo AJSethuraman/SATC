@@ -188,19 +188,40 @@ def scan_listings(text, very_long=4):
     return out
 
 
-def listing_gap(a, b, gap):
+def _unmatched(before, after):
+    """The bands of the listings in `before` that no listing in `after` can be: a listing's time left only falls, so
+    one in `after` can be the same as one in `before` only if its band is no longer. As many matched as can be,
+    each later listing to the longest-lived earlier one, so those left over are the shortest-lived."""
+    a, b = sorted(before, reverse=True), sorted(after, reverse=True)
+    left, i, j = [], 0, 0
+    while i < len(a):
+        if j < len(b) and a[i] >= b[j]:
+            i, j = i + 1, j + 1
+        elif j < len(b):
+            j += 1               # longer than any left before it: posted since
+        else:
+            left.append(a[i])
+            i += 1
+    return left
+
+
+def listing_gap(a, b, gap, banded=False):
     """Two of our full scans `gap` seconds apart (scan_listings): per item, units gone that couldn't have run out
     (sold or taken down). Of a group of the same count and price, the ones gone are taken to be the shortest-lived:
-    never more counted than could be."""
+    never more counted than could be. banded: a listing in the later scan with more time left than one in the
+    earlier is a new one, not that one still there (_unmatched); without it, one sold and one of the same count and
+    price posted since cancel out."""
     out = {}
     for i, groups in a.items():
         units = 0
         later = b.get(i, {})
         for key, bands in groups.items():
-            gone = len(bands) - len(later.get(key, ()))
-            if gone <= 0:
-                continue
-            for band in sorted(bands)[:gone]:
+            if banded:
+                gone = _unmatched(bands, later.get(key, ()))
+            else:
+                n = len(bands) - len(later.get(key, ()))
+                gone = sorted(bands)[:n] if n > 0 else []
+            for band in gone:
                 if BAND_LEAST[band] >= gap:
                     units += key[0]
         if units:
@@ -235,17 +256,18 @@ def _p_scans(db, mk, since):
 GAP_RULES = 1   # the version of listing_gap's rules: a pair worked out under another is worked out again
 
 
-def _listing_gaps(store, mk, pairs, p_times):
+def _listing_gaps(store, mk, pairs, p_times, banded=False):
     """{ (a, b): { id: units } } for pairs of our own full scans. Kept in the archive once worked out: reading two
     scans of 260,000 listings takes a second or two, and a pair of scans never changes. A pair whose scans can't be
-    read is left out."""
+    read is left out. banded: listing_gap's banded rule, kept apart (gaps_banded)."""
     import pack
     db = store.db
-    db.execute('CREATE TABLE IF NOT EXISTS gaps (market TEXT, a INTEGER, b INTEGER, id INTEGER, units INTEGER, '
-               'PRIMARY KEY (market, a, b, id))')
-    db.execute('CREATE TABLE IF NOT EXISTS gaps_done (market TEXT, a INTEGER, b INTEGER, v INTEGER, '
-               'PRIMARY KEY (market, a, b))')
-    done = {(a, b) for a, b, v in db.execute('SELECT a, b, v FROM gaps_done WHERE market = ?', (mk,))
+    g = 'gaps_banded' if banded else 'gaps'
+    db.execute('CREATE TABLE IF NOT EXISTS %s (market TEXT, a INTEGER, b INTEGER, id INTEGER, units INTEGER, '
+               'PRIMARY KEY (market, a, b, id))' % g)
+    db.execute('CREATE TABLE IF NOT EXISTS %s_done (market TEXT, a INTEGER, b INTEGER, v INTEGER, '
+               'PRIMARY KEY (market, a, b))' % g)
+    done = {(a, b) for a, b, v in db.execute('SELECT a, b, v FROM %s_done WHERE market = ?' % g, (mk,))
             if v == GAP_RULES}
     parsed = {}
 
@@ -264,15 +286,15 @@ def _listing_gaps(store, mk, pairs, p_times):
             la, lb = read(a), read(b)
             if la is None or lb is None:
                 continue
-            db.execute('DELETE FROM gaps WHERE market = ? AND a = ? AND b = ?', (mk, a, b))
-            db.executemany('INSERT INTO gaps VALUES (?,?,?,?,?)',
-                           [(mk, a, b, i, u) for i, u in listing_gap(la, lb, b - a).items()])
-            db.execute('INSERT OR REPLACE INTO gaps_done VALUES (?,?,?,?)', (mk, a, b, GAP_RULES))
+            db.execute('DELETE FROM %s WHERE market = ? AND a = ? AND b = ?' % g, (mk, a, b))
+            db.executemany('INSERT INTO %s VALUES (?,?,?,?,?)' % g,
+                           [(mk, a, b, i, u) for i, u in listing_gap(la, lb, b - a, banded).items()])
+            db.execute('INSERT OR REPLACE INTO %s_done VALUES (?,?,?,?)' % g, (mk, a, b, GAP_RULES))
             done.add((a, b))
     out = {p: {} for p in pairs if p in done}
     if out:
         lo = min(a for a, _ in out)
-        for a, b, i, u in db.execute('SELECT a, b, id, units FROM gaps WHERE market = ? AND a >= ?', (mk, lo)):
+        for a, b, i, u in db.execute('SELECT a, b, id, units FROM %s WHERE market = ? AND a >= ?' % g, (mk, lo)):
             if (a, b) in out:
                 out[(a, b)][i] = u
     return out
