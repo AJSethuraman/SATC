@@ -66,7 +66,36 @@ function CW.Say(msg) Out("|cffff8c26Craftwright:|r " .. msg) end
 function CW.DB() return DB end
 
 function CW.Now() return GetServerTime and GetServerTime() or time() end
-function CW.Char() return (UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "") end
+-- This character: its full name (Marketwright learns it: WoW Forever's UnitName is the first name only) and realm.
+function CW.Char()
+  local mw = rawget(_G, "Marketwright")
+  local name = mw and mw.FullName and mw.FullName() or UnitName("player") or "?"
+  return name .. "-" .. (GetRealmName and GetRealmName() or "")
+end
+
+-- What Craftwright keeps by character, under a first name, folded into the full name once it's known (MW.OnRenamed).
+-- Under both: the full name's kept, with what only the other had.
+CW.BY_CHAR = { "paid", "paidFor", "transit", "skillBy", "commit", "job", "jobItems", "idle", "learned", "made" }
+function CW.FoldNames(olds, new)
+  if not (DB and new) then return end
+  local realm = GetRealmName and GetRealmName() or ""
+  local to = new .. "-" .. realm
+  for _, t in ipairs(CW.BY_CHAR) do
+    local tab = DB[t]
+    if type(tab) == "table" then
+      for _, o in ipairs(olds or {}) do
+        local k = o .. "-" .. realm
+        if o ~= "" and k ~= to and tab[k] ~= nil then
+          if tab[to] == nil then tab[to] = tab[k]
+          elseif type(tab[to]) == "table" and type(tab[k]) == "table" then
+            for f, v in pairs(tab[k]) do if tab[to][f] == nil then tab[to][f] = v end end
+          end
+          tab[k] = nil
+        end
+      end
+    end
+  end
+end
 
 function CW.Money(c)
   if not c then return "?" end
@@ -4061,6 +4090,12 @@ end
 
 On("PLAYER_LOGIN", function()
   if not DB then Init() end
+  -- this character's full name: what was kept under its first name folded in, now and when Marketwright learns it
+  local mwN = rawget(_G, "Marketwright")
+  if mwN and mwN.OnRenamed then
+    mwN.OnRenamed(CW.FoldNames)
+    if mwN.FullName and mwN.FullName() then CW.FoldNames({ UnitName("player") or "" }, mwN.FullName()) end
+  end
   -- another auction house in use (a neutral one, or back): this one's searches don't price that one
   local mwM = rawget(_G, "Marketwright")
   if mwM and mwM.OnMarket then mwM.OnMarket(function() S.books = {} CW.Changed() end) end

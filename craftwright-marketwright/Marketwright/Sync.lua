@@ -442,6 +442,7 @@ ev:SetScript("OnEvent", function(_, e, prefix, msg, channel, sender)
     local db = I.DB and I.DB()
     if db then db.selfNames = db.selfNames or {} db.selfNames[SelfKey()] = sender end
     I.Log("sync: this character is %s on the guild channel", sender)
+    if MW.LearnFullName then MW.LearnFullName(sender, "the guild channel") end
     return
   end
   if IsMe(sender) or not On() then return end

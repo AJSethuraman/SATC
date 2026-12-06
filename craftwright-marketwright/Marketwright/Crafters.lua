@@ -235,6 +235,13 @@ local function Got(sender, text)
   local store, n = GuildStore(), 0
   for line in (rest or ""):gmatch("[^\n]+") do
     local name, profText, spellText = line:match("^([^\t]+)\t([^\t]*)\t?(.*)$")
+    -- the sender's own line, in first name (a copy from before 6 Dec 2026): named in full, as the channel names them,
+    -- and the entry kept under the first name dropped
+    local full = Short(sender)
+    if name and name ~= full and full:sub(1, #name + 1) == name .. " " then
+      if store[name] and store[name].by == sender then store[name] = nil end
+      name = full
+    end
     if name and not mine[name] then
       local profs, known = {}, {}
       for skill, rank in profText:gmatch("([^;=]+)=(%d+)") do profs[skill] = tonumber(rank) end

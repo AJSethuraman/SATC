@@ -86,3 +86,4 @@ mw_flips_test.lua
 mw_flipcarry_test.lua
 unit_flipshare.lua
 unit_feeddemand.lua
+mw_fullname_test.lua

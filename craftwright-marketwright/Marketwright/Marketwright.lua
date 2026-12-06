@@ -717,12 +717,105 @@ local function Changed()
 end
 MW.Changed = Changed
 
--- This character, as the guild channel names it ("Name-Realm"; just the name where the realm has none).
+-- This character, as the guild channel names it ("Name-Realm"; just the name where the realm has none, as on Forever).
+-- WoW Forever names a character in full on the guild channel and roster ("Jesus Macy"), while the game's UnitName
+-- gives only the first name ("Jesus"), and first names repeat across players. The owner, 6 Dec 2026: "wow forever
+-- always uses full names so we might as well too". The full name is learned from the guild roster (matched by the
+-- character's GUID) or from our own guild messages coming back (Sync), and kept by GUID (MarketwrightDB.fullNames).
+-- Until it's known: the first name.
+local function StripRealm(n) return (tostring(n or ""):gsub("%-.*$", "")) end
+MW.StripRealm = StripRealm
+function MW.FullName()
+  local guid = UnitGUID and UnitGUID("player")
+  return DB and DB.fullNames and guid and DB.fullNames[guid] or nil
+end
 function MW.Me()
-  local name = UnitName and UnitName("player") or "?"
+  local name = MW.FullName() or (UnitName and UnitName("player")) or "?"
   local realm = (GetNormalizedRealmName and GetNormalizedRealmName()) or ""
   if realm == "" then return name end
   return name .. "-" .. realm
+end
+-- Whether a name (a seller, a sender) is this character: its full name, or the first name the game uses for it.
+function MW.IsMe(name)
+  local n = StripRealm(name)
+  if n == "" then return false end
+  return n == StripRealm(MW.Me()) or n == (UnitName and UnitName("player") or "")
+end
+
+-- Learned: kept, and what was kept under the first name folded into the full one (MW.Fold), here and in anything
+-- listening (MW.OnRenamed: Craftwright). A name that doesn't start with the game's first name for this character is
+-- someone else's and isn't taken.
+local renamed = {}
+function MW.OnRenamed(fn) renamed[#renamed + 1] = fn end
+function MW.LearnFullName(name, how)
+  name = StripRealm(name)
+  local guid = UnitGUID and UnitGUID("player")
+  local first = UnitName and UnitName("player") or ""
+  if not (DB and guid and name ~= "") then return false end
+  if first ~= "" and name ~= first and name:sub(1, #first + 1) ~= first .. " " then return false end
+  DB.fullNames = DB.fullNames or {}
+  if DB.fullNames[guid] == name then return false end
+  DB.fullNames[guid] = name
+  Log("this character is %s in full (%s)", name, how or "?")
+  MW.Fold({ first }, name)
+  return true
+end
+
+-- What's kept by character under any of olds (first names), folded into new (the full name): your characters' record
+-- (MarketwrightDB.chars) and the flips you hold (flipBook.held). A record under both: the full name's kept, with what
+-- only the other had. Flips held under both: added up, then no more than you have (bags, bank, mail): until 6 Dec
+-- 2026 a second copy of the name ("The-", carried over from Craftwright) kept 112 Shadow Silk sold long since.
+function MW.Fold(olds, new)
+  if not (DB and new and new ~= "") then return end
+  local function each(t, fn)
+    if type(t) ~= "table" then return end
+    for _, o in ipairs(olds) do
+      for _, k in ipairs({ o, o .. "-" }) do
+        if k ~= new and o ~= "" and t[k] ~= nil then fn(t, k) t[k] = nil end
+      end
+    end
+  end
+  each(DB.chars, function(t, k)
+    if t[new] == nil then t[new] = t[k]
+    elseif type(t[new]) == "table" and type(t[k]) == "table" then
+      for f, v in pairs(t[k]) do if t[new][f] == nil then t[new][f] = v end end
+    end
+  end)
+  local book = DB.flips and DB.flips.flipBook or DB.flipBook
+  local held = book and book.held
+  local moved = false
+  each(held, function(t, k)
+    t[new] = t[new] or {}
+    for id, h in pairs(t[k]) do
+      local to = t[new][id] or { n = 0, paid = 0 }
+      to.n, to.paid = to.n + (h.n or 0), to.paid + (h.paid or 0)
+      t[new][id] = to
+    end
+    moved = true
+  end)
+  if moved and new == StripRealm(MW.Me()) and MW.Inventory and MW.Inventory.Has then   -- what you have: this character only
+    for id, h in pairs(held[new]) do
+      local bags, bank, mail = MW.Inventory.Has(id)
+      local have = (bags or 0) + (bank or 0) + (mail or 0)
+      if h.n > have then
+        Log("flip book: %d of %d held, the rest gone", have, id)
+        if have <= 0 then held[new][id] = nil
+        else h.paid, h.n = h.paid * have / h.n, have end
+      end
+    end
+  end
+  for _, fn in ipairs(renamed) do pcall(fn, olds, new) end
+end
+
+-- The guild roster: this character's line, found by its GUID, names it in full.
+function MW.FullNameFromRoster()
+  local guid = UnitGUID and UnitGUID("player")
+  if not (guid and GetNumGuildMembers and GetGuildRosterInfo) then return false end
+  for i = 1, GetNumGuildMembers() or 0 do
+    local info = { GetGuildRosterInfo(i) }
+    if info[17] == guid and info[1] then return MW.LearnFullName(info[1], "the guild roster") end
+  end
+  return false
 end
 
 -- Rows of a scan in text form: { [id] = { count, buyout, timeLeft, owner, ... } } (4 a listing). owners: whether the
@@ -1295,7 +1388,6 @@ end
 local NEAR_LOW = 1.05
 local function Snapshot(rows, yield)
   local lines, n = {}, 0
-  local me = (MW.Me and MW.Me() or ""):gsub("%-.*$", "")
   for id, r in pairs(rows) do
     local units = {}
     local listed = 0
@@ -1310,7 +1402,7 @@ local function Snapshot(rows, yield)
       local owner = r[i + 3]
       if type(owner) == "string" and owner ~= "" then
         named = true
-        if r[i + 1] / r[i] <= low * NEAR_LOW and owner:gsub("%-.*$", "") ~= me then sellers[owner] = true end
+        if r[i + 1] / r[i] <= low * NEAR_LOW and not MW.IsMe(owner) then sellers[owner] = true end
       end
     end
     local near = 0
@@ -1662,7 +1754,7 @@ local function TooltipLines(tt, id)
   local browsed = m.browsed and m.browsed[id]
   local mine = (searched and searched.t == at and (not m.scanAt or searched.t > m.scanAt))
     or (browsed and browsed.t == at and (not m.scanAt or browsed.t > m.scanAt))
-  local by = (not mine and from and from:gsub("%-.*$", "") ~= MW.Me():gsub("%-.*$", "")) and (" by " .. from:gsub("%-.*$", "")) or ""
+  local by = (not mine and from and not MW.IsMe(from)) and (" by " .. from:gsub("%-.*$", "")) or ""
   tt:AddDoubleLine("Marketwright", (mine and "searched " or "scanned ") .. Ago(at) .. by, LABEL[1], LABEL[2], LABEL[3], MUTED[1], MUTED[2], MUTED[3])
   -- one price: the typical one; the lowest too only when it's well under (more than a tenth)
   if low then
@@ -1790,11 +1882,37 @@ On("ADDON_LOADED", function(name)
   local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
   local okV, v = pcall(get or function() end, "Marketwright", "Version")
   Log("=== session: %s, Marketwright %s ===", MW.Me(), okV and tostring(v) or "?")
+  -- known already: anything kept under the first name since (an older copy, Craftwright's carry-over) folded in
+  if MW.FullName() then MW.Fold({ UnitName and UnitName("player") or "" }, MW.FullName()) end
   HookTooltips()
   if MW.Kit then MW.Kit.Load() end
 end)
 
+-- Your other characters kept under a first name: folded into the full name Hammerprice's record has for them (by
+-- GUID), once. Each folds its own the next time you play it (MW.LearnFullName).
+function MW.FoldAlts()
+  if not DB or DB.altsFolded then return end
+  local hp = rawget(_G, "Hammerprice")
+  local ok, list = pcall(function() return hp.Inventory.Characters(true) end)
+  if not (ok and type(list) == "table") then return end
+  local myGUID = UnitGUID and UnitGUID("player")
+  for _, ch in ipairs(list) do
+    local full = StripRealm(ch.name)
+    local first = full:match("^(%S+) ")
+    if first and ch.guid ~= myGUID then MW.Fold({ first }, full) end
+  end
+  DB.altsFolded = Now()
+end
+
+On("GUILD_ROSTER_UPDATE", function() if not MW.FullName() then MW.FullNameFromRoster() end end)
+
 On("PLAYER_LOGIN", function()
+  -- the guild roster, for this character's full name
+  if not MW.FullName() then
+    if C_GuildInfo and C_GuildInfo.GuildRoster then pcall(C_GuildInfo.GuildRoster) elseif GuildRoster then pcall(GuildRoster) end
+    MW.FullNameFromRoster()
+  end
+  pcall(MW.FoldAlts)
   if S.repaired then
     C_Timer.After(9, function()
       local r = S.repaired
@@ -2100,9 +2218,8 @@ function MW.StatusLines()
     out[#out + 1] = "no scan yet. Open the auction house and it scans on its own (about every 15 minutes)."
   else
     local from = Market().from and Market().from:gsub("%-.*$", "")
-    local me = MW.Me():gsub("%-.*$", "")
     out[#out + 1] = ("last scan %s%s: %s auctions, %s items. Sales from %d hours of scans over %d %s (last 14 days).")
-      :format(Ago(at), (from and from ~= me) and (" (" .. from .. "'s)") or " (yours)", Commas(auctions), Commas(items),
+      :format(Ago(at), (from and not MW.IsMe(from)) and (" (" .. from .. "'s)") or " (yours)", Commas(auctions), Commas(items),
         math.floor(hours + 0.5), days, days == 1 and "day" or "days")
   end
   local peers = MW.Sync and MW.Sync.Peers() or {}

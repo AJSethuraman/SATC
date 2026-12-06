@@ -676,13 +676,12 @@ local function ScanLots(id)
   local out = { t = pv.t, named = false, lots = {} }
   local text = I.Unpack(pv.enc, pv.data)
   if text then
-    local me = (MW.Me():gsub("%-.*$", ""))
     for _, pat in ipairs({ "\n" .. id .. ",(%d+),(%d+),%d*,%d,([^\n]*)", "\n" .. id .. "[:%-][%d:%-]*,(%d+),(%d+),%d*,%d,([^\n]*)" }) do
       for ns, bs, os in text:gmatch(pat) do
         local n, buyout = tonumber(ns), tonumber(bs)
         local owner = os:gsub("[%s\r]+$", ""):gsub("%-.*$", "")
         if owner ~= "" then out.named = true end
-        if n > 0 and buyout > 0 then out.lots[#out.lots + 1] = { n = n, each = buyout / n, mine = owner ~= "" and owner == me } end
+        if n > 0 and buyout > 0 then out.lots[#out.lots + 1] = { n = n, each = buyout / n, mine = owner ~= "" and MW.IsMe(owner) } end
       end
     end
   end
