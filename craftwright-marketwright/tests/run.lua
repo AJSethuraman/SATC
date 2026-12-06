@@ -73,7 +73,7 @@ for i = 1, 10 do
     searched[last[2]] = true
     local id = last[2]
     local price = ({ [2840] = 610, [2835] = 250, [2589] = 80, [3470] = 1000, [2853] = 30, [9999] = 9000 })[id] or 100
-    Hammerprice:Fire("HP_COMMODITY_RESULTS", id, { { price = price, qty = 30 }, { price = price + 50, qty = 200 } })
+    AHFire("HP_COMMODITY_RESULTS", id, { { price = price, qty = 30 }, { price = price + 50, qty = 200 } })
   end
 end
 Advance(0.5)
@@ -250,7 +250,7 @@ a = show("learned")
 print("   known now:", CraftwrightDB.learned["Jesus Macy-Forever"][2663], CraftwrightDB.learned["Jesus Macy-Forever"][3326])
 FireEvent("TRAINER_CLOSED")
 LEARN_SRC[2667] = { kind = "item", item = 7777, price = 25000, from = "auction" }
-PRICEDB[7777] = { b = 25000, q = 1, t = SERVER - 1800, v = 25000 }   -- a scan saw one listed half an hour ago
+Seen(7777, { b = 25000, q = 1, t = SERVER - 1800, v = 25000 })   -- a scan saw one listed half an hour ago
 PROF.rank = 60
 KNOWN[2663] = true KNOWN[3326] = true
 CW.S.books = {}
@@ -264,11 +264,11 @@ Advance(0.1)
 a = show("recipe at AH")
 if btn.label.text:find("^Find") then
   btn:Click()
-  Hammerprice:Fire("HP_ITEM_RESULTS", { itemID = 7777 }, { { price = 24000, qty = 1, buyout = 24000, auctionID = 55 } })
+  AHFire("HP_ITEM_RESULTS", { itemID = 7777 }, { { price = 24000, qty = 1, buyout = 24000, auctionID = 55 } })
   a = show("recipe found")
   check(a.kind == "confirm" and a.key == false, "recipe buy needs a click")
   btn:Click()
-  Hammerprice:Fire("HP_AH_BOUGHT", 55)
+  AHFire("HP_AH_BOUGHT", 55)
 end
 FireEvent("AUCTION_HOUSE_CLOSED")
 a = show("recipe bought, AH closed")
@@ -280,15 +280,15 @@ do
   CraftwrightDB.transit = {}
   MAIL[7777] = nil
   LEARN_SRC[2667] = { kind = "item", item = 7777, dynamic = true }
-  MARKET[7777] = 25000            -- Hammerprice's average from days ago
-  PRICEDB[7777] = nil
+  MARKET[7777] = 25000            -- an average from days ago
+  Seen(7777, nil)
   Marketwright.I.Market().searched = {}   -- the plans bought above: no search remembers them
   CraftwrightDB.skip.Blacksmithing = { [2663] = true, [3326] = true }
   CW.Replan() Advance(0.1)
   local before = CraftwrightDB.lastRoute.steps[1] or ""
   check(not before:find("learn:Runed"), "only an average says they exist: the route doesn't count on them (got " .. before .. ")")
   -- a scan two hours ago saw one listed: in the route, at that price
-  PRICEDB[7777] = { b = 26000, q = 1, t = SERVER - 7200, v = 25000 }
+  Seen(7777, { b = 26000, q = 1, t = SERVER - 7200, v = 25000 })
   CW.Replan() Advance(0.1)
   before = CraftwrightDB.lastRoute.steps[1] or ""
   check(before:find("learn:Runed"), "listed lately: in the route (got " .. before .. ")")
@@ -303,7 +303,7 @@ do
   a = show("plans at AH")
   check(btn.label.text:find("^Find"), "looks for the plans (got " .. btn.label.text .. ")")
   btn:Click()
-  Hammerprice:Fire("HP_ITEM_RESULTS", { itemID = 7777 }, {})
+  AHFire("HP_ITEM_RESULTS", { itemID = 7777 }, {})
   Advance(60)   -- the price refresh that started when the AH opened times out item by item, then re-plans
   a = show("plans: none listed")
   local after = CraftwrightDB.lastRoute.steps[1] or ""
@@ -311,7 +311,7 @@ do
   check(not btn.label.text:find("^Find"), "stops asking you to find them (got " .. btn.label.text .. ")")
   check(select(2, CW.UnitPrice(7777)) == "gone", "price says none listed")
   FireEvent("AUCTION_HOUSE_CLOSED") Advance(0.1)
-  -- an hour later, after a reload: our search still counts (Hammerprice keeps no record of an empty search)
+  -- an hour later, after a reload: our search still counts
   CW.S.books = {}
   SERVER = SERVER + 3600
   CW.Replan() Advance(0.1)
@@ -326,17 +326,17 @@ do
   after = CraftwrightDB.lastRoute.steps[1] or ""
   check(not after:find("learn:Runed"), "12 hours on: the newest look found none, so still out (got " .. after .. ")")
   -- seen listed after our empty search: that wins
-  -- our search found none, then Hammerprice saw some listed: they count again
-  Hammerprice:Fire("HP_ITEM_RESULTS", { itemID = 7777 }, {})
+  -- our search found none, then Marketwright saw some listed: they count again
+  AHFire("HP_ITEM_RESULTS", { itemID = 7777 }, {})
   CW.S.books = {}
   SERVER = SERVER + 60
-  PRICEDB[7777] = { b = 24000, q = 1, t = CW.Now(), s = CW.Now(), v = 25000 }
+  Seen(7777, { b = 24000, q = 1, t = CW.Now(), v = 25000 })
   CW.Replan() Advance(0.1)
   after = CraftwrightDB.lastRoute.steps[1] or ""
   check(after:find("learn:Runed"), "seen listed after the empty search: back in (got " .. after .. ")")
-  -- the same from a Hammerprice full scan an hour ago: not seen, so not listed
+  -- the same from a Marketwright look an hour ago: none listed
   CW.S.books = {}
-  PRICEDB[7777] = { b = 24000, q = 0, t = CW.Now() - 86400 * 3, s = CW.Now() - 3600, v = 25000 }
+  Seen(7777, { b = 24000, q = 0, t = CW.Now() - 3600, v = 25000 })
   CW.Replan() Advance(0.1)
   after = CraftwrightDB.lastRoute.steps[1] or ""
   check(not after:find("learn:Runed"), "full scan didn't see it: dropped (got " .. after .. ")")
@@ -348,8 +348,7 @@ do
   a = show("plans in bags")
   RemoveItem(7777, 1)
   -- a vendor on this continent sells them: in the route, and the button goes there
-  PRICEDB[7777] = nil
-  LAST_FULL_SCAN = CW.Now() - 600
+  Seen(7777, nil)
   QNPCS[8101] = { name = "Kaal Soulreaper", subName = "Blacksmithing Supplies", spawns = { [1638] = { { 50.0, 52.0 } } }, friendlyToFaction = "H" }
   QVENDORS[7777] = { 8101 }
   CW.Replan() Advance(0.1)
@@ -357,7 +356,7 @@ do
   check(after:find("learn:Runed"), "a vendor near you sells them: in the route (got " .. after .. ")")
   a = show("plans from a vendor")
   check(btn.label.text == "Go to Kaal Soulreaper", "goes to the vendor (got " .. btn.label.text .. ")")
-  QVENDORS[7777] = nil LAST_FULL_SCAN = nil MARKET[7777] = nil
+  QVENDORS[7777] = nil MARKET[7777] = nil
   LEARN_SRC[2667] = { kind = "item", item = 7777, price = 25000, from = "auction" }
 end
 
@@ -389,19 +388,19 @@ check(PLAN_OUTPUT_VALUE[9999] == 100, "AH mode, listings only: still the vendor 
 -- AH mode: lowest listing, commodities only, only as many as are listed
 CraftwrightDB.resale = "ah"
 -- 10 listed at 5g, under the default minimum of 20: vendor price
-Hammerprice:Fire("HP_ITEM_RESULTS", { itemID = 9999 }, { { price = 50000, qty = 10, buyout = 500000 } })
+AHFire("HP_ITEM_RESULTS", { itemID = 9999 }, { { price = 50000, qty = 10, buyout = 500000 } })
 local v, how = CW.Resale(9999, 100)
 check(v == 100 and how == "thin", "10 listed, minimum 20: vendor (got " .. tostring(v) .. " " .. tostring(how) .. ")")
 -- minimum 5: 10 at 5g less cut, 90 at vendor
 CraftwrightDB.minListed = 5
 v, how = CW.Resale(9999, 100)
 check(math.abs(v - (10 * 47500 + 90 * 100) / 100) < 0.01 and how == "partial", "10 listed, 100 made: 10 at the lowest, 90 at vendor (got " .. tostring(v) .. " " .. tostring(how) .. ")")
-Hammerprice:Fire("HP_COMMODITY_RESULTS", 3470, { { price = 1000, qty = 30 } })
+AHFire("HP_COMMODITY_RESULTS", 3470, { { price = 1000, qty = 30 } })
 v, how = CW.Resale(3470, 20)
 check(math.abs(v - 950) < 0.01 and how == "market", "commodity, 20 made, 30 listed: lowest less cut = 950 (got " .. tostring(v) .. ")")
 v, how = CW.Resale(3470, 40)
 check(math.abs(v - (30 * 950 + 10 * 2) / 40) < 0.01 and how == "partial", "40 made, 30 listed: 30 at 950, 10 at vendor 2 (got " .. tostring(v) .. ")")
-Hammerprice:Fire("HP_COMMODITY_RESULTS", 3470, { { price = 2, qty = 500 } })
+AHFire("HP_COMMODITY_RESULTS", 3470, { { price = 2, qty = 500 } })
 v, how = CW.Resale(3470, 20)
 check(v == 2 and how == "vendorbetter", "AH under vendor: vendor (got " .. tostring(v) .. " " .. tostring(how) .. ")")
 CraftwrightDB.minListed = 20
@@ -423,17 +422,14 @@ CW.UI.SyncOpts()
 local before = CraftwrightDB.lastRoute.at
 Advance(3)
 local n0 = 0 for _, l in ipairs(CW.LogLines()) do if l:find("re%-planning") then n0 = n0 + 1 end end
-Hammerprice:Fire("HP_COMMODITY_RESULTS", 424242, { { price = 5, qty = 1 } }) Advance(3)
+AHFire("HP_COMMODITY_RESULTS", 424242, { { price = 5, qty = 1 } }) Advance(3)
 local n1 = 0 for _, l in ipairs(CW.LogLines()) do if l:find("re%-planning") then n1 = n1 + 1 end end
 check(n1 == n0, "unrelated item: no re-plan")
-Hammerprice:Fire("HP_COMMODITY_RESULTS", 2840, { { price = 50, qty = 500 } })
-Hammerprice:Fire("HP_COMMODITY_RESULTS", 2835, { { price = 40, qty = 500 } }) Advance(3)
+AHFire("HP_COMMODITY_RESULTS", 2840, { { price = 50, qty = 500 } })
+AHFire("HP_COMMODITY_RESULTS", 2835, { { price = 40, qty = 500 } }) Advance(3)
 local n2 = 0 for _, l in ipairs(CW.LogLines()) do if l:find("re%-planning") then n2 = n2 + 1 end end
 check(n2 == n1 + 1, "route items: one re-plan (got " .. (n2 - n1) .. ")")
 check(PLAN_VALUES_SEEN[2840] == 50, "plan used the new Copper Bar price (got " .. tostring(PLAN_VALUES_SEEN[2840]) .. ")")
-Hammerprice:Fire("HP_SCAN_DONE") Advance(2)
-local n3 = 0 for _, l in ipairs(CW.LogLines()) do if l:find("re%-planning") then n3 = n3 + 1 end end
-check(n3 == n2 + 1, "full scan re-plans")
 -- going to a vendor: only Weak Flux is missing, and Questie knows who sells it
 QVENDORS[2880] = { 3365, 9999999 }
 QNPCS[3365] = { name = "Karolek", subName = "Trade Goods", spawns = { [1638] = { { 40.0, 60.0 } } }, friendlyToFaction = "H" }
@@ -894,10 +890,10 @@ do
   local used = {}
   for _, st in ipairs(CW.preview.plan.steps) do used[st.spell] = true end
   local cdSpell = next(used)
-  Hammerprice.Cooldowns = { c1 = { name = "Transmute", spells = { [cdSpell] = 82800 } } }
+  BOOK.Cooldowns = { c1 = { name = "Transmute", spells = { [cdSpell] = 82800 } } }
   CW.PlanAny("Blacksmithing", 55, 75) Advance(1)
   for _, st in ipairs(CW.preview.plan.steps) do check(st.spell ~= cdSpell, "cooldown recipe left out of the route") end
-  Hammerprice.Cooldowns = nil
+  BOOK.Cooldowns = {}
   CW.preview = nil
 end
 
@@ -921,7 +917,6 @@ end
 -- with Marketwright: its newest scan wins for prices, and its sales per day
 do
   local now = CW.Now()
-  PRICEDB[2840] = { b = 900, q = 50, t = now - 3600, s = now - 3600, v = 950 }
   local MW = Marketwright
   local saved = { Item = MW.Item, SoldPerDay = MW.SoldPerDay, Status = MW.Status }
   MW.Item = function(id)
@@ -935,15 +930,12 @@ do
   check(u == 700 and kind == "recent" and t == now - 600, "Marketwright's newer scan wins (got " .. tostring(u) .. " " .. tostring(kind) .. ")")
   local m = CW.Market(2840)
   check(m and m.lowest == 700 and m.listed == 30, "market from Marketwright")
-  PRICEDB[2840].s, PRICEDB[2840].t = now - 60, now - 60
-  check(CW.LiveUnit(2840) == 900, "Hammerprice's newer search wins over an older scan")
   local _, k2 = CW.LiveUnit(3470)
   check(k2 == "gone", "not in Marketwright's latest scan: none listed (got " .. tostring(k2) .. ")")
   local pd, from = CW.Demand(9999)
   check(pd == 12 and from == "scans", "sales per day from Marketwright")
   check(CW.DemandInfo() == 2, "Marketwright's days of scans")
   for k, f in pairs(saved) do MW[k] = f end
-  PRICEDB[2840] = nil
 end
 
 -- 8. no learner record -> open to read

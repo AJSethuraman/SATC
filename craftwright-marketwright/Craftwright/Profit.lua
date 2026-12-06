@@ -21,17 +21,6 @@ function P.Mine()
   if mw and mw.Crafters then
     local ok, list = pcall(mw.Crafters.Mine)
     out = ok and list or {}
-  else
-    local ok, list = pcall(function() return CW.HP.Inventory.Characters(true) end)
-    local me = UnitGUID and UnitGUID("player")
-    for _, c in ipairs(ok and list or {}) do
-      local cr = c.rec and c.rec.crafting
-      if cr and cr.professions then
-        local profs, any = {}, false
-        for skill, p in pairs(cr.professions) do if p.rank then profs[skill], any = p.rank, true end end
-        if any then out[#out + 1] = { name = Short(c.name), me = c.guid == me, mine = true, profs = profs, known = cr.known or {} } end
-      end
-    end
   end
   local learned = CW.DB().learned and CW.DB().learned[CW.Char()]
   if learned and next(learned) then
@@ -61,21 +50,11 @@ P.TIERS = { { cap = 75, name = "Apprentice", level = 5, skill = 1 }, { cap = 150
             { cap = 225, name = "Expert", level = 20, skill = 125 }, { cap = 300, name = "Artisan", level = 35, skill = 200 },
             { cap = 375, name = "Master", level = 50, skill = 300 } }
 
--- Your characters' levels and skill caps, as Hammerprice last read them (this one's level as it is now):
+-- Your characters' levels and skill caps, as each was when last played (this one's as it is now):
 -- { [name] = { level, max = { [skill] = cap } } }
 function P.Levels()
-  local out = {}
-  local ok, list = pcall(function() return CW.HP.Inventory.Characters(true) end)
-  local me = UnitGUID and UnitGUID("player")
-  for _, c in ipairs(ok and list or {}) do
-    local rec = c.rec or {}
-    local e = { level = rec.level, max = {} }
-    local cr = rec.crafting
-    for skill, pr in pairs(cr and cr.professions or {}) do if type(pr) == "table" then e.max[skill] = pr.max end end
-    if c.guid == me and UnitLevel then e.level = UnitLevel("player") end
-    out[Short(c.name)] = e
-  end
-  return out
+  local ok, out = pcall(CW.Book.Characters)
+  return ok and out or {}
 end
 
 -- Why a character can't learn a recipe now, or nil when it can: { skill = needed, have = their skill, rank = the rank
@@ -187,7 +166,7 @@ end
 -- Recipes on a cooldown (transmutes, Mooncloth): once a day or so each.
 local function Cooldowns()
   local out = {}
-  for _, c in pairs(CW.HP.Cooldowns or {}) do
+  for _, c in pairs(CW.Book.Cooldowns) do
     -- a day or so (transmutes, Mooncloth); a few minutes or hours isn't a daily limit
     for sp, secs in pairs(c.spells or {}) do
       if secs == true or type(secs) ~= "number" or secs >= 20 * 3600 then out[sp] = true end

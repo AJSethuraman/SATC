@@ -47,6 +47,8 @@ FireEvent("MAIL_SHOW") FireEvent("MAIL_INBOX_UPDATE") FireEvent("MAIL_INBOX_UPDA
 local sales = MW.Inventory.Sales(today - 6, today)
 check(#sales == 3, "three sales, each once (got " .. #sales .. ")")
 -- the week of a row
+-- your other characters as Hammerprice last read them: Marketwright still reads that record while it's installed
+Hammerprice = Hammerprice or { Inventory = {} }
 Hammerprice.Inventory.Characters = function() return { { guid = "Player-1", name = "Jesus Macy-Forever", rec = { crafting = { professions = { Blacksmithing = { rank = 60 } }, known = { [2663] = true } } } } } end
 MW.Item = function(id) if id == 2853 then return 5000, 30, 5200, CW.Now() - 60, 2 elseif id == 2840 then return 90, 500, 100, CW.Now() - 60 end end
 MW.SoldPerDay = function(id) if id == 2853 then return 6, 72 end end

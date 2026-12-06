@@ -20,7 +20,7 @@ local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) 
 -- linen bought for a route that's gone: to sell back
 AddItem(2589, 40)
 CW.Paid()[2589] = 40
-PRICEDB[2589] = { b = 60, q = 300, t = SERVER - 600, v = 60 }
+Seen(2589, { b = 60, q = 300, t = SERVER - 600, v = 60 })
 CraftwrightDB.resale = "vendor"
 CW.StartJob({ spell = 2663, item = 2853, mats = { { id = 2840, n = 2, from = "ah" } } }, 5)
 Advance(0.1)

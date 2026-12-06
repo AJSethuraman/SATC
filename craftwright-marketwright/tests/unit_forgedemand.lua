@@ -1,5 +1,5 @@
 -- Once the Forge has figures for this auction house, they are the only sales a day anywhere: the tooltip's "Sells",
--- Marketwright.SoldPerDay, Craftwright's money math (CW.Demand), ahead of Hammerprice's network. An item without
+-- Marketwright.SoldPerDay, Craftwright's money math (CW.Demand), everywhere. An item without
 -- MW.FORGE_HRS hours of watching has none, not Marketwright's count from scans 15 minutes or more apart, which on
 -- 6 Dec said Blinding Powder sold 9,214 a day. The owner: "I don't want to keep making these huge sales assumptions
 -- when they're clearly not true".
@@ -31,19 +31,14 @@ check(MW.SoldPerDay(5555) == nil, "under 2 hours watched: none")
 check(MW.SoldPerDay(777) == nil, "no Forge figure: none, not the scans' 9,214")
 check(MW.SalesEvidence(2589) == nil, "the scans' warnings aren't about the Forge's figure")
 
--- Craftwright: the Forge first, ahead of Hammerprice's network, and nothing else once it has figures
-local HP = Hammerprice
-HP.Sources = HP.Sources or {}
-local current = HP.Sources.Current
-HP.Sources.Current = function(id) return { sold = 50 } end
+-- Craftwright: the Forge first, and nothing else once it has figures
 local n, from, hrs = CW.Demand(2589)
 check(n == 412.4 and from == "forge" and hrs == 31.5, "Craftwright: the Forge's (got " .. tostring(n) .. ", " .. tostring(from) .. ")")
 n = CW.Demand(777)
-check(n == nil, "Craftwright: none without a Forge figure, not the network's or the scans' (got " .. tostring(n) .. ")")
+check(n == nil, "Craftwright: none without a Forge figure, not the scans' (got " .. tostring(n) .. ")")
 MW.Brain = nil
 n, from = CW.Demand(777)
-check(n == 50 and from == "network", "no Forge figures at all: as before (got " .. tostring(n) .. ", " .. tostring(from) .. ")")
-HP.Sources.Current = current
+check(from ~= "forge", "no Forge figures at all: from the scans, as before (got " .. tostring(n) .. ", " .. tostring(from) .. ")")
 MW.ScanSoldPerDay = scanFigure
 
 print(fails == 0 and "FORGE DEMAND OK" or ("FORGE DEMAND FAILS " .. fails))

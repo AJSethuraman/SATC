@@ -88,3 +88,4 @@ unit_flipshare.lua
 unit_feeddemand.lua
 mw_fullname_test.lua
 mw_feedback_test.lua
+unit_book.lua

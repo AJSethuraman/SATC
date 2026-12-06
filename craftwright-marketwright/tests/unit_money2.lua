@@ -31,6 +31,8 @@ local MW = Marketwright
 MW.CanScan = function() return false, 600 end
 MW.SoldPerDay = function(id) if id == 2853 then return 6, 20 end end
 MW.Item = function(id) if id == 2853 then return 5000, 30, 5000, CW.Now() - 60 elseif id == 2840 then return 90, 500, 100, CW.Now() - 60 end return nil, 0 end
+-- your other characters as Hammerprice last read them: Marketwright still reads that record while it's installed
+Hammerprice = Hammerprice or { Inventory = {} }
 Hammerprice.Inventory.Characters = function() return { { guid = "Player-1", name = "Jesus Macy-Forever", rec = { crafting = { professions = { Blacksmithing = { rank = 60 } }, known = { [2663] = true } } } } } end
 CraftwrightDB.target = { Blacksmithing = 20 }
 PROF.rank, PROF.max = 60, 75

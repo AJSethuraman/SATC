@@ -1,0 +1,8 @@
+DisplayName_lang,ID,CategoryID,SpellIconFileID,ParentSkillLineID
+Frost,6,7,135846,0
+First Aid,129,9,135966,0
+First Aid,2942,9,0,129
+Tailoring,197,11,136249,0
+Tailoring,2948,11,0,197
+Enchanting,333,11,136244,0
+Poisons,40,7,136242,0

@@ -1,0 +1,8 @@
+ID,EffectIndex,Effect,EffectItemType,EffectTriggerSpell,EffectBasePointsF,SpellID
+1,0,24,1251,0,1,3275
+2,0,24,2580,0,1,2385
+3,0,24,4239,0,3,1244431
+4,0,53,0,0,0,7421
+5,0,36,0,2385,0,483
+6,0,36,0,1244431,0,9001
+7,0,24,2892,0,1,2835

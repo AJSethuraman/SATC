@@ -36,6 +36,8 @@ local CW = LoadAddon()
 CW.DEFAULT_SHARE = 1
 local MW = Marketwright
 MW.Sync.On = function() return false end
+-- your other characters as Hammerprice last read them: Marketwright still reads that record while it's installed
+Hammerprice = Hammerprice or { Inventory = {} }
 Hammerprice.Inventory.Characters = function()
   return {
     { guid = "Player-1", name = "Hammer-Forever", rec = { crafting = { professions = { Blacksmithing = { rank = 60 } }, known = { [2663] = true } } } },
@@ -43,13 +45,8 @@ Hammerprice.Inventory.Characters = function()
   }
 end
 -- trainers seen: these recipes, at these fees, up to 75
-Hammerprice.db.trainers = { [2667] = { rank = 55, cost = 500 }, [9203] = { rank = 40, cost = 100 }, [3914] = { rank = 30, cost = 200 },
+TRAINERS = { [2667] = { rank = 55, cost = 500 }, [9203] = { rank = 40, cost = 100 }, [3914] = { rank = 30, cost = 200 },
                             [9202] = { rank = 70, cost = 900 } }
-Hammerprice.Craft.Trainer = {
-  Get = function(sp) return Hammerprice.db.trainers[sp] end,
-  Cost = function(sp) local t = Hammerprice.db.trainers[sp] return t and t.cost end,
-  Rank = function(sp) local t = Hammerprice.db.trainers[sp] return t and t.rank end,
-}
 -- the market
 local PRICES = { [2853] = { 5000, 30, 5200 }, [2996] = { 300, 200, 310 }, [2840] = { 90, 500, 100 }, [2589] = { 35, 900, 40 },
                  [9999] = { 30000, 4, 31000 }, [4343] = { 600, 10, 640 }, [9261] = { 4000, 8, 4100 }, [9262] = { 9000, 3, 9100 },

@@ -31,6 +31,8 @@ CraftwrightDB.made[CW.Char()] = { [2853] = 20 }
 AddItem(2853, 20)
 check(CW.KeepForAH(2853) == 5, "keeps your 5 for the AH (got " .. tostring(CW.KeepForAH(2853)) .. ")")
 -- the money list: your slice for a day's worth and for how many a click makes
+-- your other characters as Hammerprice last read them: Marketwright still reads that record while it's installed
+Hammerprice = Hammerprice or { Inventory = {} }
 Hammerprice.Inventory.Characters = function() return { { guid = "Player-1", name = "Jesus Macy-Forever", rec = { crafting = { professions = { Blacksmithing = { rank = 60 } }, known = { [2663] = true } } } } } end
 RemoveItem(2853, 20)
 local rows = CW.Profit.Find("me")

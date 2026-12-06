@@ -74,13 +74,15 @@ local function profitWorld()
   MW.Sync.Register = function(kind, fn) if kind == "C" then guildSays = fn end end
   MW.Sync.Send = function(kind, key, make) make() end
   MW.Sync.OnHello = function() end
+  -- your other characters as Hammerprice last read them: Marketwright still reads that record while it's installed
+  Hammerprice = Hammerprice or { Inventory = {} }
   Hammerprice.Inventory.Characters = function()
     return {
       { guid = "Player-1", name = "Stickler-Forever", rec = { crafting = { professions = { Tailoring = { rank = 150 } }, known = { [2963] = true, [3914] = true } } } },
       { guid = "Player-2", name = "Hammerhand", rec = { crafting = { professions = { Blacksmithing = { rank = 60 } }, known = { [2663] = true } } } },
     }
   end
-  Hammerprice.Craft.Level.Learners = function() return { { me = true, rank = 150, max = 300, known = { [2963] = true, [3914] = true, [6001] = true } } } end
+  BOOK.Level.Learners = function() return { { me = true, rank = 150, max = 300, known = { [2963] = true, [3914] = true, [6001] = true } } } end
   -- lowest, listed, typical
   PRICES = { [2853] = { 5000, 30, 5200 }, [2996] = { 300, 200, 310 }, [2840] = { 90, 500, 100 }, [2589] = { 35, 900, 40 },
              [9999] = { 30000, 4, 31000 }, [4343] = { 600, 10, 640 } }
@@ -163,7 +165,7 @@ finding("grey-material-button-says-counts-for-skill", function()
   PROF.open = true FireEvent("TRADE_SKILL_SHOW") Advance(1)
   local a = CW.Action()
   need(a and a.label == "Craft 6 Bolt of Linen Cloth", "the bolts' button")
-  need(Hammerprice.Craft.Level.Chance(2963, 150) == 0, "bolts give no skill at 150")
+  need(BOOK.Level.Chance(2963, 150) == 0, "bolts give no skill at 150")
   return not (a.sub or ""):find("Counts for skill", 1, true)
 end)
 
@@ -359,7 +361,7 @@ finding("ten-minute-cooldown-counted-as-one-a-day", function()
   profitWorld()
   local plain = rowOf(P.Find("me"), 2996)
   need(plain and plain.makeN == 20, "no cooldown: a stack of 20")
-  Hammerprice.Cooldowns = { c310 = { name = "Transmute", skill = "Tailoring", item = 2996, spells = { [2963] = 600 } } }
+  BOOK.Cooldowns = { c310 = { name = "Transmute", skill = "Tailoring", item = 2996, spells = { [2963] = 600 } } }
   local cd = rowOf(P.Find("me"), 2996)
   need(cd, "still listed")
   return cd.makeN > 1 and cd.day > cd.profit * cd.makes * 1.5

@@ -13,6 +13,8 @@ C_Spell.GetSpellInfo = function(spell) if spell == 2963 then return { castTime =
 local CW = LoadAddon()
 CW.DEFAULT_SHARE = 1
 local MW = Marketwright
+-- your other characters as Hammerprice last read them: Marketwright still reads that record while it's installed
+Hammerprice = Hammerprice or { Inventory = {} }
 Hammerprice.Inventory.Characters = function()
   return { { guid = "Player-1", name = "Stickler-Forever", rec = { crafting = { professions = { Tailoring = { rank = 150 } }, known = { [2963] = true, [3914] = true } } } } }
 end
@@ -66,15 +68,5 @@ check(tip:find("  63 of 66 came from one 18-minute gap (one buyer or a reseller?
 check(tip:find("  Listings went from 18 to 101 while only 3 sold", 1, true), "the pile, a line, capitalised")
 rp.scripts.OnEnter(rp)
 check(table.concat(TIP, " | "):find("Only 8.6 hours of scans so far.", 1, true), "the pants' tooltip still says it")
-
--- a figure from Hammerprice's network: Marketwright's evidence isn't about it
-Hammerprice.Sources = Hammerprice.Sources or {}
-Hammerprice.Sources.Current = function(id) if id == "2996" then return { sold = 40 } end end
-asked = {}
-CraftwrightMoney:Hide()
-CW.UI.ShowMoney()
-rb = rowOf(2996)
-check(rb and rb.row.evidence == nil and not asked[2996], "a figure from the network: not Marketwright's to judge")
-check(rb and not rb.sellsMark:IsShown() and rb.sells.boxW == 36, "no mark, SELLS back to its width")
 
 print(fails == 0 and "SELLS MARK OK" or ("SELLS MARK FAILS " .. fails))

@@ -1,10 +1,10 @@
 -- Craftwright core: the leveling plan, live prices, what the next step needs, and the one action that gets you
 -- there (learn, buy, craft or sell). The window (UI.lua) shows it; the big button and the keybind run it.
--- Recipes, the plan math and the auction house calls come from Hammerprice and Hammerprice Crafting.
+-- Recipes come from its own book (Book.lua, from the game's data); prices, sales and who crafts what from Marketwright.
 local _, CW = ...
 _G.Craftwright = CW
 
-local HP, K
+local K
 local S = { books = {}, ctx = {} }
 CW.S = S
 
@@ -19,7 +19,7 @@ local COIN, BAG, BOOK = 133784, 133633, 133741   -- INV_Misc_Coin_01, INV_Misc_B
 CW.ICON = { coin = COIN, bag = BAG, book = BOOK, unknown = 134400 }
 
 local BOOK_FRESH = 30 * 60    -- our own search of an item counts as live this long
-local RECENT = 3 * 3600       -- Hammerprice's lowest buyout counts as recent this long
+local RECENT = 3 * 3600       -- Marketwright's latest lowest counts as recent this long
 local GONE = 12 * 3600        -- a look that found none listed (a search, or a full scan) counts this long
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -75,7 +75,7 @@ end
 
 -- What Craftwright keeps by character, under a first name, folded into the full name once it's known (MW.OnRenamed).
 -- Under both: the full name's kept, with what only the other had.
-CW.BY_CHAR = { "paid", "paidFor", "transit", "skillBy", "commit", "job", "jobItems", "idle", "learned", "made" }
+CW.BY_CHAR = { "paid", "paidFor", "transit", "skillBy", "commit", "job", "jobItems", "idle", "learned", "made", "charInfo" }
 function CW.FoldNames(olds, new)
   if not (DB and new) then return end
   local realm = GetRealmName and GetRealmName() or ""
@@ -392,10 +392,10 @@ function CW.Professions()
   local byLine, byName = {}, {}
   for _, s in ipairs(K.Known.Skills()) do
     byName[s] = s
-    local line = HP.Who and HP.Who.SkillLine and HP.Who.SkillLine(s)
+    local line = CW.Book.SkillLine(s)
     if line then byLine[line] = s end
   end
-  local icons = HP.Who and HP.Who.PROFESSION_ICONS or {}
+  local icons = CW.Book.ICONS
   local function add(skill, rank, max, icon)
     if not skill or seen[skill] then return end
     seen[skill] = true
@@ -558,7 +558,7 @@ end
 -- TRADE_SKILL_SHOW stop hearing it for this one open (CW.Quiet, below), so the profession is open for crafting with
 -- nothing on screen but Craftwright.
 function CW.OpenProfession(skill, quiet)
-  local line = HP.Who and HP.Who.SkillLine and HP.Who.SkillLine(skill)
+  local line = CW.Book.SkillLine(skill)
   if not line then CW.Msg("Couldn't find " .. skill .. ".", "bad") return end
   if quiet then quiet = CW.Quiet() end
   S.opening = { skill = skill, quiet = quiet, at = GetTime() }
@@ -580,10 +580,9 @@ function CW.CloseQuiet()
 end
 
 ---------------------------------------------------------------------------------------------------------------------
--- Prices: our own fresh searches first, then Hammerprice's latest lowest buyout, then its 14-day market value.
+-- Prices: our own fresh searches first, then Marketwright's latest look, then its typical price.
 
--- Items our searches found none of, by auction house: { [id] = when }. Kept across reloads, since Hammerprice's
--- database only changes when a search sees listings.
+-- Items our searches found none of, by auction house: { [id] = when }. Kept across reloads.
 local function GoneList()
   if not DB then return {} end
   local mw = rawget(_G, "Marketwright")
@@ -592,16 +591,6 @@ local function GoneList()
   DB.gone = DB.gone or {}
   DB.gone[key] = DB.gone[key] or {}
   return DB.gone[key]
-end
-
--- Hammerprice's record of an item (its last lowest, when, how many). It keeps one market for your faction with
--- neutral auction houses' looks mixed in: none of it while at a neutral house, and nothing it noted at one.
-function CW.HPRecord(id)
-  local ok, rec = pcall(function() return HP.PriceDB.Get(HP:MarketDB(), tostring(id)) end)
-  rec = ok and rec or nil
-  local mw = rawget(_G, "Marketwright")
-  if rec and mw and mw.Neutral and (mw.Neutral() or mw.NeutralVisit(math.max(rec.s or 0, rec.t or 0))) then return nil end
-  return rec
 end
 
 local function SetBook(id, listings, commodity)
@@ -635,7 +624,7 @@ function CW.MarketwrightItem(id)
 end
 
 -- What one costs on the auction house now: price, freshness ("live", "recent", "old", "none"), when seen.
--- "gone": the latest look found none listed, in the last 12 hours: our own search, or Hammerprice's search or full
+-- "gone": the latest look found none listed, in the last 12 hours: our own search, or Marketwright's search or full
 -- scan (a full scan sees what's missing too). Then there's no price: an average from days ago doesn't buy anything.
 -- Anything seen listed since wins.
 function CW.LiveUnit(id)
@@ -645,29 +634,19 @@ function CW.LiveUnit(id)
     if b.unit then return b.unit, "live", b.t end
     return nil, "gone", b.t
   end
-  local rec = CW.HPRecord(id)
-  -- Marketwright's latest full scan, when it's newer than anything Hammerprice saw
+  -- Marketwright's latest look (a full scan sees what's missing too), when it's newer than our own "none found"
+  local g = GoneList()[id]
   local mwLow, mwListed, mwAt = CW.MarketwrightItem(id)
-  if mwAt and mwAt >= math.max(rec and rec.s or 0, rec and rec.t or 0, GoneList()[id] or 0) then
+  if mwAt and mwAt >= (g or 0) then
     if mwLow and (mwListed or 0) > 0 then
       if now - mwAt < RECENT then return mwLow, "recent", mwAt end
     elseif now - mwAt < GONE then
       return nil, "gone", mwAt
     end
   end
-  if rec and rec.s and (rec.q or 0) == 0 and now - rec.s < GONE then return nil, "gone", rec.s end
-  local g = GoneList()[id]
-  if g and now - g < GONE and not (rec and rec.t and rec.t > g) then return nil, "gone", g end
-  if rec and rec.b and rec.t and (rec.q or 0) > 0 and now - rec.t < RECENT then return rec.b, "recent", rec.t end
-  if not rec then
-    -- never seen at all, and a full scan lately: it isn't listed
-    local okM, m = pcall(function() return HP:MarketDB() end)
-    local at = okM and type(m) == "table" and m.lastFullScan
-    local mwN = rawget(_G, "Marketwright")
-    if at and mwN and mwN.Neutral and (mwN.Neutral() or mwN.NeutralVisit(at)) then at = nil end   -- not this house's
-    if at and at > 0 and now - at < GONE then return nil, "gone", at end
-  end
-  return nil, (rec and rec.t) and "old" or "none", rec and rec.t
+  if g and now - g < GONE then return nil, "gone", g end
+  if mwLow and (mwListed or 0) > 0 then return nil, "old", mwAt end
+  return nil, "none"
 end
 
 function CW.Vendor(id)
@@ -702,7 +681,7 @@ function CW.BuyCost(id, n)
   return unit and unit * n or nil, nil, kind
 end
 
--- The market for an item, from our search in the last 30 minutes, else Hammerprice's latest scan or search in the
+-- The market for an item, from our search in the last 30 minutes, else Marketwright's latest scan or search in the
 -- last 3 hours: { lowest, listed, t, kind }, or nil when no listing was seen lately.
 function CW.Market(id)
   local now = CW.Now()
@@ -710,16 +689,9 @@ function CW.Market(id)
   if b and now - b.t < BOOK_FRESH and b.list[1] then
     return { lowest = b.list[1].price, listed = b.total, t = b.t, kind = "live" }
   end
-  local rec = CW.HPRecord(id)
   local mwLow, mwListed, mwAt = CW.MarketwrightItem(id)
-  if mwAt and mwAt >= math.max(rec and rec.s or 0, rec and rec.t or 0) then
-    if mwLow and (mwListed or 0) > 0 and now - mwAt < RECENT then
-      return { lowest = mwLow, listed = mwListed, t = mwAt, kind = "recent" }
-    end
-    return nil
-  end
-  if rec and rec.b and (rec.q or 0) > 0 and rec.t and now - rec.t < RECENT then
-    return { lowest = rec.b, listed = rec.q, t = rec.t, kind = "recent" }
+  if mwLow and (mwListed or 0) > 0 and mwAt and now - mwAt < RECENT then
+    return { lowest = mwLow, listed = mwListed, t = mwAt, kind = "recent" }
   end
 end
 
@@ -768,45 +740,6 @@ function CW.Resale(id, n)
   return (onAH * low + (n - onAH) * vendor) / n, onAH < n and "partial" or "market", m, onAH, n, perDay, from
 end
 
----------------------------------------------------------------------------------------------------------------------
--- Demand: how many of a craft sell in a day. From the Hammerprice network's sale rate when its desktop app has written
--- one; else worked out from your own full scans, which Hammerprice keeps (its last few, for that app): a listing with
--- more than 12 hours left that's gone a few hours later was bought, or cancelled. Only the things recipes make are
--- counted, and only between two scans 15 minutes to 11 hours apart (longer, and a listing could have run out).
-
-local DEMAND_KEEP = 14 * 86400   -- scan pairs older than this stop counting
-local DEMAND_PAIRS = 24          -- and at most this many are kept
-
-local function MarketKey()
-  local ok, key = pcall(function() return HP.Market and HP.Market.Current and HP.Market.Current() end)
-  return ok and key or nil
-end
-
-local function DemandStore()
-  local key = MarketKey()
-  if not (DB and key) then return nil end
-  DB.demand = DB.demand or {}
-  local d = DB.demand[key]
-  if not d then d = { pairs = {} } DB.demand[key] = d end
-  return d
-end
-
--- Sold per day of an item by your scans, and how many hours of scans that's from. nil without any.
-function CW.ScanDemand(id)
-  local d = DemandStore()
-  if not d or #d.pairs == 0 then return nil end
-  local sold, hours = 0, 0
-  local now = CW.Now()
-  for _, pr in ipairs(d.pairs) do
-    if now - pr.t < DEMAND_KEEP then
-      hours = hours + pr.hours
-      sold = sold + (pr.sold[id] or 0)
-    end
-  end
-  if hours < 1 then return nil end
-  return sold / hours * 24, hours
-end
-
 -- How many of an item sell in a day: number, where from ("forge", "network" or "scans"), hours watched. nil when
 -- unknown. The Forge's figure comes first and, once it has figures for this house, is the only one: an item without
 -- enough watching yet has none, not a guess (MW.SoldPerDay). The owner, 6 Dec 2026: "I don't want to keep making
@@ -821,16 +754,11 @@ function CW.Demand(id)
       return nil
     end
   end
-  local ok, cur = pcall(function() return HP.Sources and HP.Sources.Current and HP.Sources.Current(tostring(id)) end)
-  if ok and type(cur) == "table" and cur.sold then return cur.sold, "network" end
   local MW = rawget(_G, "Marketwright")
   if MW and MW.SoldPerDay then
     local okM, pd, hours = pcall(MW.SoldPerDay, id)
     if okM and pd then return pd, "scans", hours end
-    if okM then return nil end
   end
-  local perDay, hours = CW.ScanDemand(id)
-  if perDay then return perDay, "scans", hours end
   return nil
 end
 
@@ -893,136 +821,10 @@ function CW.DemandInfo()
     local ok, _, _, _, hours, days = pcall(MW.Status)
     if ok then return (hours or 0) > 0 and (days or 0) or 0, hours or 0 end
   end
-  local d = DemandStore()
-  if not d then return 0, 0 end
-  local n, hours, last = 0, 0, nil
-  for _, pr in ipairs(d.pairs) do
-    if CW.Now() - pr.t < DEMAND_KEEP then n, hours = n + 1, hours + pr.hours last = math.max(last or 0, pr.t) end
-  end
-  return n, hours, last
+  return 0, 0
 end
 
--- A scan's rows for the items recipes make: { [id] = { count, buyout, timeLeft, ... } }. Yields as it goes.
-local function ReadScan(scan, wanted, yield)
-  local csv = scan.data
-  if scan.encoding == "deflate+base64" then
-    local enc = C_EncodingUtil
-    if not (enc and enc.DecodeBase64 and enc.DecompressString) then return nil end
-    local ok, out = pcall(function() return enc.DecompressString(enc.DecodeBase64(scan.data)) end)
-    if not ok or type(out) ~= "string" then return nil end
-    csv = out
-  elseif scan.encoding ~= "csv" then
-    return nil
-  end
-  if type(csv) ~= "string" then return nil end
-  local rows, n = {}, 0
-  for key, count, buyout, tl in csv:gmatch("\n(%d+)[%d:%-]*,(%d+),(%d+),%d*,(%d)") do
-    local id = tonumber(key)
-    if wanted[id] then
-      local r = rows[id]
-      if not r then r = {} rows[id] = r end
-      r[#r + 1], r[#r + 2], r[#r + 3] = tonumber(count), tonumber(buyout), tonumber(tl)
-    end
-    n = n + 1
-    if yield and n % 4000 == 0 then yield() end
-  end
-  return rows
-end
-
--- One pair of scans: of each item's listings with more than 12 hours left at the first, how many are gone at the
--- second (matched by quantity and buyout).
-local function GoneBetween(a, b, hours)
-  local sold = {}
-  local minTl = hours <= 10 and 3 or 1
-  for id, ra in pairs(a) do
-    local pool = {}
-    local rb = b[id]
-    if rb then
-      for i = 1, #rb, 3 do
-        if rb[i + 2] >= minTl then local k = rb[i] .. ":" .. rb[i + 1] pool[k] = (pool[k] or 0) + 1 end
-      end
-    end
-    local gone = 0
-    for i = 1, #ra, 3 do
-      if ra[i + 2] == 4 then
-        local k = ra[i] .. ":" .. ra[i + 1]
-        if (pool[k] or 0) > 0 then pool[k] = pool[k] - 1 else gone = gone + ra[i] end
-      end
-    end
-    if gone > 0 then sold[id] = gone end
-  end
-  return sold
-end
-
-local demandRunning = false
--- Reads the scans not counted yet, a little a frame, then plans again.
-function CW.UpdateDemand()
-  if demandRunning or not DB or rawget(_G, "Marketwright") then return end   -- Marketwright does it, from its own scans
-  local d = DemandStore()
-  local exp = HP.export or rawget(_G, "HammerpriceExport")
-  if not (d and type(exp) == "table" and type(exp.scans) == "table") then return end
-  local key = MarketKey()
-  local scans = {}
-  for _, sc in ipairs(exp.scans) do
-    if sc.market == key and sc.kind == "full" and sc.time and sc.data then scans[#scans + 1] = sc end
-  end
-  table.sort(scans, function(x, y) return x.time < y.time end)
-  local done = {}
-  for _, pr in ipairs(d.pairs) do done[pr.id] = true end
-  local todo = {}
-  for i = 2, #scans do
-    local a, b = scans[i - 1], scans[i]
-    local hours = (b.time - a.time) / 3600
-    local id = tostring(a.id) .. ">" .. tostring(b.id)
-    if not done[id] and hours >= 0.25 and hours <= 11 then todo[#todo + 1] = { a = a, b = b, hours = hours, id = id } end
-  end
-  if #todo == 0 then return end
-  local wanted = {}
-  for id in pairs(HP.Recipes or {}) do wanted[id] = true end
-  demandRunning = true
-  CW.Log("demand: reading %d pair(s) of scans", #todo)
-  local co = coroutine.create(function()
-    local cache = {}
-    local function read(sc)
-      if cache[sc.id] == nil then cache[sc.id] = ReadScan(sc, wanted, coroutine.yield) or false end
-      return cache[sc.id] or nil
-    end
-    for _, t in ipairs(todo) do
-      local a, b = read(t.a), read(t.b)
-      if a and b then
-        coroutine.yield()
-        local sold = GoneBetween(a, b, t.hours)
-        table.insert(d.pairs, { id = t.id, t = t.b.time, hours = t.hours, sold = sold })
-        CW.Log("demand: %s, %.1f hours", t.id, t.hours)
-      end
-      cache[t.a.id] = nil   -- each scan is read once more at most
-    end
-  end)
-  local spent, frames = 0, 0   -- for the log: how much of the game's time this took (the lag the owner saw)
-  local function step()
-    local t0 = debugprofilestop and debugprofilestop() or 0
-    repeat
-      local ok, err = coroutine.resume(co)
-      if not ok then CW.Log("demand error: %s", tostring(err)) break end
-    until coroutine.status(co) == "dead" or not debugprofilestop or debugprofilestop() - t0 > 8
-    spent, frames = spent + ((debugprofilestop and debugprofilestop() or 0) - t0), frames + 1
-    if coroutine.status(co) ~= "dead" then C_Timer.After(0, step) return end
-    CW.Log("work: sales from scans took %d ms over %d frames", math.floor(spent + 0.5), frames)
-    demandRunning = false
-    -- the newest pairs, and none too old
-    local keep = {}
-    for _, pr in ipairs(d.pairs) do if CW.Now() - pr.t < DEMAND_KEEP then keep[#keep + 1] = pr end end
-    table.sort(keep, function(x, y) return x.t < y.t end)
-    while #keep > DEMAND_PAIRS do table.remove(keep, 1) end
-    d.pairs = keep
-    CW.ReplanSoon(0.5)
-    local pv = CW.preview
-    if pv and not pv.running and CW.UI.PlannerShown and CW.UI.PlannerShown() then CW.PlanAny(pv.skill, pv.from, pv.to) end
-  end
-  step()
-end
-
--- The price of one, as shown: vendor, else our search or Hammerprice's latest lowest buyout, else its average.
+-- The price of one, as shown: vendor, else our search or Marketwright's latest lowest, else its typical price.
 -- Returns price, where it's from ("vendor", "live", "recent", "old", "none"), when it was seen.
 function CW.UnitPrice(id)
   local v = CW.Vendor(id)
@@ -1218,7 +1020,7 @@ function CW.Replan()
                      spend = 0, back = 0, learnCost = 0 }
       -- a recipe from the money list's ones to learn: learning it is the first stop
       local li
-      local knows = not job.learn or known[job.spell] or (HP.RecipeAuto or {})[job.spell]
+      local knows = not job.learn or known[job.spell] or CW.Book.Auto[job.spell]
       if not knows then li = CW.LearnInfo(job.spell) end
       if li then step.learn, step.learnCost = li.src, li.cost end
       if knows or li then
@@ -1302,7 +1104,7 @@ end
 function CW.PlanSkills()
   local have = {}
   for _, p in ipairs(S.profs or CW.Professions()) do have[p.skill] = p end
-  local icons = HP.Who and HP.Who.PROFESSION_ICONS or {}
+  local icons = CW.Book.ICONS
   local out = {}
   for _, skill in ipairs(K.Known.Skills()) do
     local p = have[skill]
@@ -3401,7 +3203,7 @@ CW.RANKS = { [75] = "Journeyman", [150] = "Expert", [225] = "Artisan", [300] = "
 -- `spell`, whose list you've seen without it).
 function CW.Trainer(skill, tier, spell)
   local t = Townsfolk()
-  local line = HP.Who and HP.Who.SkillLine and HP.Who.SkillLine(skill)
+  local line = CW.Book.SkillLine(skill)
   local ids = t and t.professionTrainers and line and t.professionTrainers[line]
   S.tried = S.tried or {}
   local triedKey = {}
@@ -3556,7 +3358,7 @@ function CW.IsOurTrainer(npc)
     for _, id in ipairs(CW.SpecialTrainers(spell) or {}) do if id == npc then return true end end
   end
   local t = Townsfolk()
-  local line = HP.Who and HP.Who.SkillLine and HP.Who.SkillLine(S.prof.skill)
+  local line = CW.Book.SkillLine(S.prof.skill)
   local ids = t and t.professionTrainers and line and t.professionTrainers[line]
   for _, id in ipairs(type(ids) == "table" and ids or {}) do
     if id == npc then return true end
@@ -4104,14 +3906,11 @@ On("PLAYER_LOGIN", function()
     local g = DB.gone[mwM.HomeKey()] or {}
     for id, t in pairs(g) do if mwM.NeutralVisit(t) then g[id] = nil end end
   end
-  HP = _G.Hammerprice
-  K = HP and HP.Craft
-  if not (K and K.OnReady) then
-    CW.Say("needs Hammerprice and Hammerprice Crafting enabled.")
-    return
-  end
-  K = CW.GameKit(K)
-  CW.HP, CW.K = HP, K
+  -- Craftwright's own book of recipes (Book.lua). What Hammerprice had kept of yours (trainers' fees, your other
+  -- characters' levels) is carried over once while it's still installed.
+  pcall(CW.Book.CarryOver)
+  K = CW.GameKit(CW.Book)
+  CW.K = K
   if CW.Profit then CW.Profit.Init() end
   K.OnReady(function()
     local ok, err = pcall(CW.UI.Build)
@@ -4183,10 +3982,6 @@ On("PLAYER_LOGIN", function()
         end
       end)
     end
-    HP:On("HP_SCAN_DONE", function() CW.Log("full scan done") CW.ReplanSoon(1) end)
-    -- a full scan saved for the desktop app: count what sold since the one before
-    HP:On("HP_EXPORT_PENDING", function() C_Timer.After(2, CW.UpdateDemand) end)
-    C_Timer.After(15, CW.UpdateDemand)
     -- a Marketwright scan read: new prices and sales
     local MWA = rawget(_G, "Marketwright")
     if MWA and MWA.OnUpdate then
@@ -4646,7 +4441,7 @@ SlashCmdList.CRAFTWRIGHT = function(msg)
     end
     return
   end
-  if not CW.ready then CW.Say("not ready: needs Hammerprice and Hammerprice Crafting loaded. /cw log shows more.") return end
+  if not CW.ready then CW.Say("not ready yet. /cw log shows more.") return end
   if not CW.On() and msg ~= "debug" then CW.Say(OFF_SAY) return end
   if msg == "next" then Craftwright_Next()
   elseif msg == "log" then CW.UI.ShowLog()
@@ -4717,22 +4512,17 @@ function CW.RecipeOnAH(id)
   if kind ~= "old" then return nil end   -- gone, or never seen
   -- seen listed in the last day, and nothing since says it's gone
   local now = CW.Now()
-  local rec = CW.HPRecord(id)
   local low, listed, at = CW.MarketwrightItem(id)
-  if at and at >= math.max(rec and rec.s or 0, rec and rec.t or 0) then
-    if low and (listed or 0) > 0 and now - at < RECIPE_FRESH then return low end
-    return nil
-  end
-  if rec and rec.b and (rec.q or 0) > 0 and rec.t and now - rec.t < RECIPE_FRESH then return rec.b end
+  if low and (listed or 0) > 0 and at and now - at < RECIPE_FRESH then return low end
   return nil
 end
 
--- Trainers: Hammerprice keeps every recipe a trainer has listed (its skill and fee), for all of them you've visited.
+-- Trainers: every recipe a trainer you've visited listed, its skill and fee (CW.Book.Trainers).
 -- The highest skill those lists reach, by profession: below it, a recipe none of them listed isn't a trainer's (it
 -- comes from a quest, a drop or someone else); above it, a higher trainer's.
 local trainerTop = { n = -1 }
 local function TrainerTop(skill)
-  local db = HP.db and HP.db.trainers or {}
+  local db = CW.Book.Trainers()
   local n = 0
   for _ in pairs(db) do n = n + 1 end
   if n ~= trainerTop.n then
@@ -4802,9 +4592,11 @@ function CW.RecordTrainer()
         if spell then
           local rank = GetTrainerServiceSkillReq and select(2, GetTrainerServiceSkillReq(i))
           if not (rank and rank > 0) then rank = K.Level.LearnAt(spell) or 0 end
-          local e = found[skill] or { at = CW.Now(), top = 0, spells = {} }
+          local e = found[skill] or { at = CW.Now(), top = 0, spells = {}, fees = {} }
           found[skill] = e
           e.spells[spell] = rank
+          local fee = GetTrainerServiceCost and GetTrainerServiceCost(i)
+          if fee and fee > 0 then e.fees[spell] = fee end
           e.top = math.max(e.top, rank)
         end
       end
@@ -4930,11 +4722,11 @@ local COMMIT = 0.25   -- the step you've started (bought for, taken out for, cra
 local CUT = 0.05
 
 function CW.Build(skill, from, to, opts)
-  local K, HP = CW.K, CW.HP
+  local K = CW.K
   local Known, Level, Plan = K.Known, K.Level, K.Plan
   opts = opts or {}
   local known = opts.known or {}
-  local auto = HP.RecipeAuto or {}
+  local auto = CW.Book.Auto
   local learned = {}
   local recipes = Known.Recipes(skill)
 
@@ -4942,7 +4734,7 @@ function CW.Build(skill, from, to, opts)
   local function learnAt(spell) return Level.LearnAt(spell) end
   -- Recipes on a cooldown (transmutes, Mooncloth): once a day or so, never a way to level.
   local cooldown = {}
-  for _, c in pairs(HP.Cooldowns or {}) do
+  for _, c in pairs(CW.Book.Cooldowns) do
     for sp in pairs(c.spells or {}) do cooldown[sp] = true end
   end
 

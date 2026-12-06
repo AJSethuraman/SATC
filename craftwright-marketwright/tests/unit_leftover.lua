@@ -41,7 +41,7 @@ local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) 
 AddItem(2589, 40) AddItem(2840, 30) AddItem(2880, 10)
 local paid = CW.Paid()
 paid[2589], paid[2840], paid[2880] = 40, 30, 10
-PRICEDB[2589] = { b = 60, q = 300, t = SERVER - 600, v = 60 }
+Seen(2589, { b = 60, q = 300, t = SERVER - 600, v = 60 })
 CW.Replan() Advance(0.1)
 local need = CW.ForwardNeeds().need[2840] or 0
 print(("  route needs %d bars"):format(need))

@@ -12,6 +12,8 @@ local CW = LoadAddon()
 CW.DEFAULT_SHARE = 1
 local MW = Marketwright
 local CHARS = { { guid = "Player-1", name = "Stickler-Forever", rec = { crafting = { professions = { Tailoring = { rank = 150 } }, known = { [2963] = true } } } } }
+-- your other characters as Hammerprice last read them: Marketwright still reads that record while it's installed
+Hammerprice = Hammerprice or { Inventory = {} }
 Hammerprice.Inventory.Characters = function() return CHARS end
 local PRICES = { [2996] = { 300, 200, 310 }, [2589] = { 35, 900, 40 } }
 MW.Item = function(id) local p = PRICES[id] if p then return p[1], p[2], p[3], SERVER - 600 end return nil, 0, nil, SERVER - 600 end

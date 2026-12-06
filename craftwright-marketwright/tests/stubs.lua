@@ -229,46 +229,46 @@ function FireEvent(e, ...)
   for _, fr in ipairs(list) do if fr.scripts.OnEvent then fr.scripts.OnEvent(fr, e, ...) end end
 end
 
--- Hammerprice stubs
+-- Craftwright's book of recipes (Book.lua) stood in for: RECIPES are the recipes, MARKET and VENDOR the prices,
+-- KNOWN what this character knows, LEARN_SRC where a recipe is learned. unit_book.lua tests the real one.
+-- No Hammerprice: Craftwright doesn't use it (the owner, 6 Dec 2026: "it's time to completely break from hammerprice").
 RECIPES = {}   -- spell -> { spell, name, item, makes, reagents, yellow, grey, rank }
 MARKET = {}    -- id -> value
 VENDOR = {}    -- id -> price
 PRICEDB = {}   -- id -> rec
-HPH = {}
 LEDGER = {}
-Hammerprice = {
-  db = { characters = { ["Player-1"] = { ledger = LEDGER } } },
-  Ledger = {
-    BaseItem = function(e) return e.item and tostring(e.item) end,
-    Ended = function(e) local s = ({ auction = 1, cancel = 0, expire = 0 })[e.kind] if s then return s, 1 end return 0, 0 end,
-  },
-  On = function(self, e, fn) HPH[e] = HPH[e] or {} table.insert(HPH[e], fn) end,
-  Fire = function(self, e, ...)
-    local a, b = ...
-    if e == "HP_COMMODITY_RESULTS" and rawget(_G, "Marketwright") then return Marketwright.AH.Deliver("commodity", a, b or {}, true) end
-    if e == "HP_ITEM_RESULTS" and rawget(_G, "Marketwright") then return Marketwright.AH.Deliver("item", a.itemID, b or {}, true) end
-    if e == "HP_AH_BOUGHT" then return FireEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", a) end
-    for _, fn in ipairs(HPH[e] or {}) do fn(...) end
-  end,
-  MarketDB = function() return { items = PRICEDB, lastFullScan = LAST_FULL_SCAN or 0 } end,
-  PriceDB = { Get = function(m, key) return m.items[tonumber(key)] end },
-  Who = { SkillLine = function(s) return s == "Blacksmithing" and 164 or 197 end, PROFESSION_ICONS = { Blacksmithing = 136241, Tailoring = 136249 } },
-  Vendoring = { MerchantItem = function(i) local m = MERCHANT[i] return m and { price = m.price, stackCount = m.stack or 1, isPurchasable = true } end },
-  AH = {},
-  Inventory = { Has = function(guid, key) local m = MAIL[tonumber(key)] or 0 return m, { bags = 0, bank = 0, mail = m, transit = 0 } end },
-}
-local HP = Hammerprice
+Hammerprice = nil
 AHCALLS = {}
-HP.AH.Ready = function() return true end
-HP.AH.MakeItemKey = function(id) return { itemID = id, itemLevel = 0, itemSuffix = 0 } end
-HP.AH.SearchItem = function(key, purpose) AHCALLS[#AHCALLS + 1] = { "search", key.itemID, purpose } end
-HP.AH.StartCommodityPurchase = function(id, n) AHCALLS[#AHCALLS + 1] = { "start", id, n } end
-HP.AH.ConfirmCommodityPurchase = function(id, n) AHCALLS[#AHCALLS + 1] = { "confirm", id, n } end
-HP.AH.CancelCommodityPurchase = function() AHCALLS[#AHCALLS + 1] = { "cancel" } end
-HP.AH.Bid = function(l, c) AHCALLS[#AHCALLS + 1] = { "bid", l.auctionID, c } return true end
+-- auction house answers, as the game gives them to Marketwright
+-- what Marketwright's latest look at an item saw: { b = lowest, q = how many, v = value, t = when } (nil: none)
+function Seen(id, rec)
+  local m = Marketwright.I.Market()
+  m.searched = m.searched or {}
+  m.searched[id] = rec and { b = rec.b, q = rec.q or 0, v = rec.v, t = rec.t } or nil
+end
+function AHFire(e, a, b)
+  if e == "HP_COMMODITY_RESULTS" then return Marketwright.AH.Deliver("commodity", a, b or {}, true) end
+  if e == "HP_ITEM_RESULTS" then return Marketwright.AH.Deliver("item", a.itemID, b or {}, true) end
+  if e == "HP_AH_BOUGHT" then return FireEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", a) end
+end
 
 local K = {}
-HP.Craft = K
+BOOK = K
+K.LINES = { [164] = "Blacksmithing", [197] = "Tailoring" }
+K.ICONS = { Blacksmithing = 136241, Tailoring = 136249 }
+K.SkillLine = function(s) return s == "Blacksmithing" and 164 or 197 end
+K.Auto = {}
+K.Cooldowns = {}
+TRAINERS = {}   -- spell -> { rank, cost }: what trainers you've visited listed
+K.Trainers = function() return TRAINERS end
+K.Trainer = {
+  Get = function(sp) return TRAINERS[sp] end,
+  Cost = function(sp) local t = TRAINERS[sp] return t and t.cost end,
+  Rank = function(sp) local t = TRAINERS[sp] return t and t.rank end,
+}
+CHARINFO = {}   -- name -> { level, max = { [skill] = cap } }
+K.Characters = function() return CHARINFO end
+K.CarryOver = function() end
 K.OnReady = function(fn) fn() end
 KNOWN = {}
 LEARN_SRC = {}  -- spell -> source
@@ -385,10 +385,12 @@ function LoadAddon()
     Marketwright.Inventory.MailAt = function() return MAIL_AT end
   end
   local ns = {}
-  for _, f in ipairs({ "Core.lua", "Time.lua", "Movement.lua", "Profit.lua", "UI.lua", "GearSets.lua" }) do
+  if REAL_BOOK then assert(loadfile(TEST_ROOT .. "/book_data.lua"))("Craftwright", ns) end
+  for _, f in ipairs({ "Book.lua", "Core.lua", "Time.lua", "Movement.lua", "Profit.lua", "UI.lua", "GearSets.lua" }) do
     local chunk = loadfile(ADDON_ROOT .. "/" .. f)
     if chunk or f ~= "GearSets.lua" then assert(chunk, f)("Craftwright", ns) end
   end
+  if not REAL_BOOK then ns.Book = BOOK end
   return ns
 end
 

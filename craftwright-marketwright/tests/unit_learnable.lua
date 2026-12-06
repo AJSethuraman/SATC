@@ -21,14 +21,9 @@ CraftwrightDB.learn = true
 CraftwrightDB.target = { Blacksmithing = 65 }
 PROF.rank, PROF.max = 50, 75
 -- trainers you've visited listed Blacksmithing recipes up to 60 (A and D aren't among them; A is known)
-Hammerprice.db.trainers = { [9990] = { rank = 30, cost = 200 }, [9991] = { rank = 60, cost = 900 } }
+TRAINERS = { [9990] = { rank = 30, cost = 200 }, [9991] = { rank = 60, cost = 900 } }
 RECIPES[9990] = { spell = 9990, skill = "Blacksmithing", item = 9001, reagents = { 2840, 100 }, yellow = 40, grey = 50, rank = 30 }
 RECIPES[9991] = { spell = 9991, skill = "Blacksmithing", item = 9001, reagents = { 2840, 100 }, yellow = 70, grey = 80, rank = 60 }
-Hammerprice.Craft.Trainer = {
-  Get = function(sp) return Hammerprice.db.trainers[sp] end,
-  Cost = function(sp) local t = Hammerprice.db.trainers[sp] return t and t.cost end,
-  Rank = function(sp) local t = Hammerprice.db.trainers[sp] return t and t.rank end,
-}
 FireEvent("PLAYER_LOGIN")
 Advance(0.1)
 local fails = 0
@@ -53,13 +48,13 @@ local r = route()
 print("  nothing to learn: " .. r)
 check(r:match("^901:"), "uses the known recipe (got " .. r .. ")")
 -- a scan an hour ago saw the plans listed at 30s: C, with the plans' price in the route
-PRICEDB[9103] = { b = 3000, q = 1, t = SERVER - 3600, v = 5000 }
+Seen(9103, { b = 3000, q = 1, t = SERVER - 3600, v = 5000 })
 r = route()
 print("  plans listed: " .. r)
 check(r:match("^903:3000"), "learns C, paying the listing's 30s (got " .. r .. ")")
 check(CW.S.plan.learn == 3000, "recipes in the route's cost")
 -- the trainer listed B after all: B, with its fee
-Hammerprice.db.trainers[902] = { rank = 50, cost = 400 }
+TRAINERS[902] = { rank = 50, cost = 400 }
 r = route()
 print("  B taught: " .. r)
 check(r:match("^902:400"), "learns B at its 4s fee (got " .. r .. ")")

@@ -31,6 +31,8 @@ local hellos = {}
 MW.Sync.OnHello = function(fn) hellos[#hellos + 1] = fn end
 hello = function(who) for _, fn in ipairs(hellos) do fn(who) end end
 -- your characters, as Hammerprice read them
+-- your other characters as Hammerprice last read them: Marketwright still reads that record while it's installed
+Hammerprice = Hammerprice or { Inventory = {} }
 Hammerprice.Inventory.Characters = function()
   return {
     { guid = "Player-1", name = "Stickler-Forever", rec = { crafting = { professions = { Tailoring = { rank = 150 } }, known = { [2963] = true, [3914] = true } } } },

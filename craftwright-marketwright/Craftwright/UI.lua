@@ -363,14 +363,14 @@ local function MakeMatRow(i)
   return r
 end
 
--- What one craft makes, and whose number that is: "Makes 1-5 a craft, counted as 3", "Makes 2 a craft", with
--- "(Hammerprice's data)" when the game hasn't said. nil for a recipe that makes no item.
+-- What one craft makes: "Makes 1-5 a craft, counted as 3", "Makes 2 a craft". From the game when it has said, else
+-- the game's data files (Book.lua). nil for a recipe that makes no item.
 function UI.MakesText(r)
   if not (r and r.item) then return nil end
   local lo, hi = r.makesMin or r.makes or 1, r.makesMax or r.makes or 1
   local t = lo == hi and ("Makes " .. lo .. " a craft")
     or ("Makes " .. lo .. "-" .. hi .. " a craft, counted as " .. string.format("%g", r.makes))
-  return t .. (r.fromGame and "" or " (Hammerprice's data)")
+  return t
 end
 
 -- A route step's tooltip: what it takes, then its money, once (UI.Breakdown). self.plan: the route it's a step of.

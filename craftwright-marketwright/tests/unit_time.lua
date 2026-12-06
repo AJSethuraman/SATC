@@ -16,6 +16,8 @@ C_Spell.GetSpellInfo = function(spell) if spell == 2963 then return { castTime =
 local CW = LoadAddon()
 CW.DEFAULT_SHARE = 1
 local MW = Marketwright
+-- your other characters as Hammerprice last read them: Marketwright still reads that record while it's installed
+Hammerprice = Hammerprice or { Inventory = {} }
 Hammerprice.Inventory.Characters = function()
   return { { guid = "Player-1", name = "Stickler-Forever", rec = { crafting = { professions = { Tailoring = { rank = 150 } }, known = { [2963] = true, [3914] = true } } } } }
 end
