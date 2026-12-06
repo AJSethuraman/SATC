@@ -60,7 +60,7 @@ local DEFAULTS = {
     klOn = true, klYell = true, honorKills = true,
     noHonorKills = true, radar = true, ptrHideNear = true, blSync = true, blWarn = true, blWrite = true, npForce = true,
     yellTier = true, yellMulti = true, capsTier = false, capsMulti = false, combine = true,
-    bannerStreak = true, bannerMulti = true, clickMark = true, markIcon = 8,
+    bannerStreak = true, bannerMulti = true,
     tierText = "%s! %p is on a %n kill streak!", multiText = "%m! %p strikes again!", pointer = true, radarSpecial = true,
     ptrSize = 64, ptrRing = 150, ptrAlpha = 1, ptrColor = 0, ptrLabel = true, radarScale = 1, cCompact = false, radarPanel = true, radarSound = true, radarChat = true, radarListOnly = false, hated = "Olympus",
     klText = "%v was on the Kill List! %g bounty claimed by %p!",
@@ -121,14 +121,37 @@ local function ApplyFont(fs, font, size, flags)
     if fs:SetFont(font or STANDARD_TEXT_FONT, size, flags) == false then fs:SetFont(STANDARD_TEXT_FONT, size, flags) end
 end
 
--- shrink a one-line font string until its text fits maxW (never overflows its box)
+-- shrink a one-line font string until its text fits maxW (never overflows its box, never cut with "...").
+-- The width is measured with GetUnboundedStringWidth: GetStringWidth on a box with a set width gives the width of the
+-- already-cut text, so it never looked too wide and nothing shrank (1.3.1's nearby list: "35-40..." on 5 Dec 2026).
+-- text may also be a list of parts, { {text, drop}, ... }, joined by two spaces: when even 8 point is too wide, the part
+-- with the highest drop number goes first (a part with no drop number always stays). Returns whether it fits.
 local function Fit(fs, text, maxW, size, flags, font)
-    fs:SetWordWrap(false)
-    ApplyFont(fs, font, size, flags)
-    fs:SetText(text)
-    local w = fs:GetStringWidth() or 0
-    if w > maxW and w > 0 then
-        ApplyFont(fs, font, math.max(8, math.floor(size * maxW / w)), flags)
+    local function width()
+        local w = fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()
+        if type(w) ~= "number" then w = fs:GetStringWidth() end
+        return type(w) == "number" and w or 0
+    end
+    local parts = type(text) == "table" and text or { { text } }
+    while true do
+        local shown = {}
+        for _, p in ipairs(parts) do if p[1] and p[1] ~= "" then shown[#shown + 1] = p[1] end end
+        fs:SetWordWrap(false)
+        ApplyFont(fs, font, size, flags)
+        fs:SetText(table.concat(shown, "  "))
+        local s, w = size, width()
+        while w > maxW and s > 8 do
+            s = math.max(8, math.min(s - 1, math.floor(s * maxW / w)))
+            ApplyFont(fs, font, s, flags)
+            w = width()
+        end
+        if w <= maxW then return true end
+        local worst
+        for i, p in ipairs(parts) do
+            if p[2] and p[1] and p[1] ~= "" and (not worst or p[2] > parts[worst][2]) then worst = i end
+        end
+        if not worst then return false end
+        parts[worst] = { "" }
     end
 end
 
@@ -214,6 +237,7 @@ local function ShowBanner(text, subtext, countText, color, power)
     if not DB.banner and not DB.flash then return end
     anim.t, anim.power, anim.color = 0, power, color
     if DB.banner then
+        title:SetWidth(560) -- the last banner narrowed it; measured at full width so this one is not cut to that size
         Fit(title, text, 560, 72, "THICKOUTLINE", FONT_COND)
         local tw = math.min(title:GetStringWidth() or 0, 560)
         title:SetWidth(tw + 6)
@@ -1102,9 +1126,11 @@ local radarSeen, radarAlertT, radarAlerted = {}, -100, {}
 local radarRemote, remoteSt, remoteReady = {}, {}, false -- Kill List players reported by guildmates (see RadarPoll)
 local REMOTE_TTL = 180
 local RADAR_TTL, RADAR_ROWS = 15, 5
+-- the nearby list is wider than the streak counter: a row holds a two-word name, a level and a distance ("35-40 yd")
+local RADAR_W = 260
 
 local radarFrame = CreateFrame("Frame", "DezzStreakRadar", UIParent)
-radarFrame:SetSize(COUNTER_W, 24)
+radarFrame:SetSize(RADAR_W, 24)
 radarFrame:SetPoint("TOP", UIParent, "TOP", 0, -190)
 radarFrame:SetFrameStrata("MEDIUM")
 radarFrame:SetMovable(true)
@@ -1137,7 +1163,7 @@ DezzStreakTheme.Reg(function(t) rbar:SetColorTexture(t.a[1], t.a[2], t.a[3], 1) 
 local rhead = radarFrame:CreateFontString(nil, "OVERLAY")
 ApplyFont(rhead, nil, 10, "OUTLINE")
 rhead:SetPoint("TOPLEFT", radarFrame, "TOPLEFT", 12, -7)
-rhead:SetWidth(COUNTER_W - 24)
+rhead:SetWidth(RADAR_W - 24)
 rhead:SetWordWrap(false)
 rhead:SetJustifyH("LEFT")
 local rrows = {}
@@ -1147,13 +1173,13 @@ local rrows = {}
 -- update mid-fight. In combat a row can show a new name before its button can target it; a see-through blocker covers
 -- such rows so a click on them never targets the wrong player.
 local radarSecure = CreateFrame("Frame", "DezzStreakRadarSecure", UIParent)
-radarSecure:SetSize(COUNTER_W, 100)
+radarSecure:SetSize(RADAR_W, 100)
 radarSecure:SetPoint("TOPLEFT", radarFrame, "TOPLEFT", 0, 0)
 radarSecure:SetFrameStrata("MEDIUM")
 radarSecure:SetFrameLevel(radarFrame:GetFrameLevel() + 5)
 for i = 1, RADAR_ROWS do
     local b = CreateFrame("Button", "DezzStreakRadarRow" .. i, radarSecure, "SecureActionButtonTemplate")
-    b:SetSize(COUNTER_W - 16 - 46, 15)
+    b:SetSize(RADAR_W - 16 - 46, 15)
     b:SetPoint("TOPLEFT", radarSecure, "TOPLEFT", 8, -5 - i * 15)
     b:RegisterForClicks("AnyUp", "AnyDown")
     b:SetAttribute("type", "macro")
@@ -1170,7 +1196,7 @@ for i = 1, RADAR_ROWS do
     ApplyFont(fs, nil, 11, "OUTLINE")
     fs:SetPoint("LEFT", radarFrame, "TOPLEFT", 12, -12.5 - i * 15)
     fs.blk = blk
-    fs:SetWidth(COUNTER_W - 24 - 46)
+    fs:SetWidth(RADAR_W - 24 - 46)
     fs:SetWordWrap(false)
     fs:SetJustifyH("LEFT")
     fs.btn = b
@@ -1178,7 +1204,7 @@ for i = 1, RADAR_ROWS do
     -- "+ LIST": adds that player to the Kill List. Two clicks (arm, then confirm) so it never happens by accident.
     local ab = CreateFrame("Button", nil, radarFrame)
     ab:SetSize(40, 15)
-    ab:SetPoint("TOPLEFT", radarFrame, "TOPLEFT", COUNTER_W - 8 - 40, -5 - i * 15)
+    ab:SetPoint("TOPLEFT", radarFrame, "TOPLEFT", RADAR_W - 8 - 40, -5 - i * 15)
     local abg = ab:CreateTexture(nil, "BACKGROUND")
     abg:SetAllPoints(ab)
     abg:SetColorTexture(1, 1, 1, 0.10)
@@ -1228,21 +1254,7 @@ function DezzStreak_Hated(guild)
     end
     return nil
 end
--- The raid marker goes on through the row's own secure macro: "/targetexact Name" then "/tm N", run by your click.
--- Since patch 12.0 SetRaidTarget is protected. Blizzard's /tm runs it as Blizzard code, so it works from a click; the
--- same call from /run, /script or addon code is blocked and the game puts up its "blocked from an action" popup
--- (ForceTaint_Strong). Never mark any other way. "/tm !N" is reported not to mark at all on 12.x, so it is the
--- plain "/tm N", which toggles: clicking a player who already has that marker takes it off.
--- The add-on does not check whether the marker landed: GetRaidTargetIndex can answer addon code with a secret value,
--- and 1.3.0 read that as "it failed" and walked into the /script methods that drew the popup.
--- Alone or in a party anyone may mark; in a raid only the leader and assists. Decided each time the rows are bound.
-local function MarkLine()
-    if not (DB and DB.clickMark) then return "" end
-    local raided = IsInRaid and IsInRaid()
-    if raided and not (UnitIsGroupLeader and UnitIsGroupLeader("player")) and not (UnitIsGroupAssistant and UnitIsGroupAssistant("player")) then return "" end
-    local n = math.floor(math.max(1, math.min(8, tonumber(DB.markIcon) or 8)) + 0.5)
-    return "\n/tm " .. n
-end
+-- No raid markers: the owner had the feature taken out in 1.3.2 ("it does not mark just remove it"). See HANDOFF.md.
 for i = 1, RADAR_ROWS do
     local ab = rrows[i].add
     AddReset(ab)
@@ -1300,7 +1312,7 @@ local function RadarRefresh()
     end
     -- the list frame carries protected buttons, so its size and scale cannot change in combat (the game blocks it)
     if not combat0 then radarFrame:SetScale(DB.radarScale or 1) radarSecure:SetScale(DB.radarScale or 1) end
-    Fit(rhead, ("" .. DezzStreakTheme.ui.mute .. "%s NEARBY|r  |cffffffff%d|r"):format(EnemyLabel(), #list), COUNTER_W - 24, 10, "OUTLINE")
+    Fit(rhead, ("" .. DezzStreakTheme.ui.mute .. "%s NEARBY|r  |cffffffff%d|r"):format(EnemyLabel(), #list), RADAR_W - 24, 10, "OUTLINE")
     local combat = combat0
     -- which record goes in which row: out of combat the list order; in combat a row keeps the player its button is
     -- bound to, and newcomers take free rows
@@ -1332,7 +1344,7 @@ local function RadarRefresh()
         if not combat then
             fs.bound = r and r.name or nil
             local safe = r and type(r.name) == "string" and not r.name:find("[%c|/\\]")
-            fs.btn:SetAttribute("macrotext", safe and ("/targetexact " .. r.name .. MarkLine()) or "")
+            fs.btn:SetAttribute("macrotext", safe and ("/targetexact " .. r.name) or "")
             fs.btn:EnableMouse(safe and true or false)
         end
         -- a row whose button is not bound to the player shown (only possible mid-fight) is covered
@@ -1351,25 +1363,36 @@ local function RadarRefresh()
         if r then
             local c = RAID_CLASS_COLORS and r.class and RAID_CLASS_COLORS[r.class]
             local nm = c and ("|cff%02x%02x%02x%s|r"):format(c.r * 255, c.g * 255, c.b * 255, r.name) or r.name
-            local lvl = (r.level and r.level > 0) and ("  " .. DezzStreakTheme.ui.mute .. "L" .. r.level .. "|r") or "  " .. DezzStreakTheme.ui.mute .. "L??|r"
-            local tail = lvl
+            local mute = DezzStreakTheme.ui.mute
+            local hg = DezzStreak_Hated(r.guild)
+            -- one row: [guild you hate] [LIST] name level distance. It shrinks to fit; if 8 point is still too wide the
+            -- extras go (zone, then level, LIST, the guild tag), never the name or the distance, and nothing is cut with "...".
+            -- The guild tag is its first word ("OLYMPUS"); the banner and the chat line give the whole name.
+            local row = {
+                { hg and ("|cffff2020" .. (hg:match("%S+") or hg):upper():sub(1, 10) .. "|r") or "", 2 },
+                { r.listed and (DezzStreakTheme.ui.hot .. "LIST|r") or "", 3 },
+                { nm },
+            }
             if r.remote then
                 local ago = math.max(0, math.floor(now - r.t))
-                local away = ""
                 if r.m and r.x and r.y then
                     if not r.awayT or now - r.awayT > 2 then
                         r.awayT = now
                         local d = DezzStreakRNG.ToSpot(r.m, r.x, r.y)
                         r.away = d and ("~%d yd"):format(math.floor(d + 0.5)) or nil
                     end
-                    if r.away then away = "  |cffffd100" .. r.away .. "|r" end
                 end
-                tail = ("  " .. DezzStreakTheme.ui.mute .. "%s %s|r%s"):format(r.zone ~= "" and r.zone or "reported", ago < 60 and (ago .. "s") or (math.floor(ago / 60) .. "m"), away)
-            elseif r.dist and r.distT and now - r.distT < 3 then
-                tail = tail .. "  |cffffd100" .. r.dist .. "|r"
+                row[#row + 1] = { r.zone ~= "" and (mute .. r.zone .. "|r") or "", 5 }
+                row[#row + 1] = { mute .. (ago < 60 and (ago .. "s") or (math.floor(ago / 60) .. "m")) .. "|r", 1 }
+                row[#row + 1] = { r.away and ("|cffffd100" .. r.away .. "|r") or "" }
+            else
+                row[#row + 1] = { mute .. ((r.level and r.level > 0) and ("L" .. r.level) or "L??") .. "|r", 4 }
+                -- "under 28 yd" reads as "<28 yd" here; with no fresh reading the row says "? yd" instead of leaving a gap
+                local d = (r.dist and r.distT and now - r.distT < 3) and r.dist or nil
+                d = d and d:gsub("^under ", "<"):gsub("^over ", ">")
+                row[#row + 1] = { d and ("|cffffd100" .. d .. "|r") or (mute .. "? yd|r") }
             end
-            local hg = DezzStreak_Hated(r.guild)
-            Fit(fs, (hg and ("|cffff2020" .. hg:upper():sub(1, 12) .. "|r  ") or "") .. (r.listed and "" .. DezzStreakTheme.ui.hot .. "LIST|r  " or "") .. nm .. tail, COUNTER_W - 24 - 46, 11, "OUTLINE")
+            Fit(fs, row, RADAR_W - 24 - 46, 11, "OUTLINE")
         else
             fs:SetText("")
         end
@@ -2209,12 +2232,6 @@ do
             end
         end
         if cur ~= "" then chunks[#chunks + 1] = cur end
-        -- with marking on, the found player gets the raid marker. The target is cleared first so that a miss can never
-        -- mark whoever you were already targeting (/tm with no target does nothing).
-        local mk = MarkLine()
-        if mk ~= "" then
-            for i, c in ipairs(chunks) do chunks[i] = "/cleartarget\n" .. c .. mk end
-        end
         return chunks, #names
     end
     local btn = CreateFrame("Button", "DezzStreakFind", UIParent, "SecureActionButtonTemplate")
@@ -2532,7 +2549,7 @@ local function OnEventInner(self, event, arg1, ...)
             end
         end
         for k, v in pairs(DEFAULTS) do if DB[k] == nil then DB[k] = v end end
-        DB.markVariant = nil -- 1.3.0 rotated marker methods and saved which one; there is only one now
+        DB.clickMark, DB.markIcon, DB.markVariant = nil, nil, nil -- the marker settings of 1.3.1 and older; the feature is gone
         if not DB.migYell1 then -- the streak-tier and multi-kill yells were added switched off, so a kill said nothing: turn them on once
             DB.migYell1 = true
             DB.yellTier, DB.yellMulti = true, true
@@ -2684,11 +2701,7 @@ local function Label(parent, text, x, y, size, color, width, justify, font)
     if color then fs:SetTextColor(color[1], color[2], color[3]) end
     if width then fs:SetWidth(width) end
     if text then
-        fs:SetText(text)
-        if width then
-            local w = fs:GetStringWidth() or 0
-            if w > width and w > 0 then ApplyFont(fs, font, math.max(8, math.floor((size or 12) * width / w)), "") end
-        end
+        if width then Fit(fs, text, width, size or 12, "", font) else fs:SetText(text) end
     end
     return fs
 end
@@ -2737,10 +2750,7 @@ local function FlatButton(parent, text, w, h, onClick, kind)
     function b:SetLabel(txt, width)
         if width then self:SetWidth(width) end
         local room = self:GetWidth() - 10
-        ApplyFont(self.fs, nil, 12, "")
-        self.fs:SetText(txt)
-        local sw = self.fs:GetStringWidth() or 0
-        if sw > room and sw > 0 then ApplyFont(self.fs, nil, math.max(8, math.floor(12 * room / sw)), "") end
+        Fit(self.fs, txt, room, 12, "")
     end
     function b:SetSelected(on) self.selected = on and true or false self:Paint() end
     b:SetScript("OnEnter", function(self) self.hover = true self:Paint() end)
@@ -2793,9 +2803,7 @@ local function CheckBox(parent, refreshers, label, key, x, y, w, onChange)
     local t = Label(parent, nil, 0, 0, 12, K.text, w or 160)
     t:ClearAllPoints()
     t:SetPoint("LEFT", b, "RIGHT", 2, 0)
-    t:SetText(label)
-    local sw = t:GetStringWidth() or 0
-    if sw > (w or 160) and sw > 0 then ApplyFont(t, nil, math.max(8, math.floor(12 * (w or 160) / sw)), "") end
+    Fit(t, label, w or 160, 12, "")
     b:SetScript("OnClick", function(self)
         DB[key] = self:GetChecked() and true or false
         if onChange then onChange() end
@@ -3136,23 +3144,20 @@ local function BuildConfig()
     CheckBox(N, refreshers, "Print to chat when one appears", "radarChat", 0, -106, 300)
     CheckBox(N, refreshers, "Only alert for Kill List targets", "radarListOnly", 0, -140, 300)
     CheckBox(N, refreshers, "Big banner and voice for Kill List targets", "radarSpecial", 0, -174, 380)
-    CheckBox(N, refreshers, "Mark the player I click in the list", "clickMark", 0, -208, 380)
-    local MARKS = { "Star", "Circle", "Diamond", "Triangle", "Moon", "Square", "Cross", "Skull" }
-    SliderRow(N, refreshers, "Marker", "markIcon", 1, 8, 1, -244, function(v) return MARKS[math.floor(v + 0.5)] or tostring(v) end)
-    SliderRow(N, refreshers, "List size", "radarScale", 0.6, 2, 0.1, -280, function(v) return ("%.1fx"):format(v) end)
-    CheckBox(N, refreshers, "Show enemy nameplates out to 60 yards", "npForce", 0, -314, 420, function() ApplyNameplates() end)
-    Label(N, "Drag the list by its top edge. Click a name to target. Marks show to your group.", 0, -344, 11, K.muted, 428)
+    SliderRow(N, refreshers, "List size", "radarScale", 0.6, 2, 0.1, -208, function(v) return ("%.1fx"):format(v) end)
+    CheckBox(N, refreshers, "Show enemy nameplates out to 60 yards", "npForce", 0, -242, 420, function() ApplyNameplates() end)
+    Label(N, "Drag the list by its top edge. Click a name to target.", 0, -272, 11, K.muted, 428)
     local findVis = FlatButton(N, "Find Kill List players", 190, 26, function() end, "normal")
-    findVis:SetPoint("TOPLEFT", N, "TOPLEFT", 0, -362)
+    findVis:SetPoint("TOPLEFT", N, "TOPLEFT", 0, -290)
     findVis:SetLabel("Find Kill List players")
     FIND.Attach(findVis)
     N:SetScript("OnShow", function() FIND.SetShown(true) end)
     N:SetScript("OnHide", function() FIND.SetShown(false) end)
-    Label(N, "Targets listed names from far away. Macro: /click DezzStreakFind", 200, -367, 11, K.muted, 228)
-    Label(N, "BLACK LIST", 0, -392, 10, K.muted)
-    CheckBox(N, refreshers, "Share my Black List with other DezzStreak users", "blSync", 0, -410, 420)
-    CheckBox(N, refreshers, "Warn me when someone on it joins my group", "blWarn", 0, -434, 420)
-    CheckBox(N, refreshers, "Add received entries to the Kill List addon", "blWrite", 0, -458, 420)
+    Label(N, "Targets listed names from far away. Macro: /click DezzStreakFind", 200, -295, 11, K.muted, 228)
+    Label(N, "BLACK LIST", 0, -320, 10, K.muted)
+    CheckBox(N, refreshers, "Share my Black List with other DezzStreak users", "blSync", 0, -338, 420)
+    CheckBox(N, refreshers, "Warn me when someone on it joins my group", "blWarn", 0, -362, 420)
+    CheckBox(N, refreshers, "Add received entries to the Kill List addon", "blWrite", 0, -386, 420)
 
     ------------------------------------------------ Records
     local R = NewPage("records")
@@ -3318,10 +3323,7 @@ local function BuildConfig()
         local out = txt:gsub("%%(%a)", function(c) if c == "p" then return DezzStreak_PName() end return SAMPLE[c] end)
         if DB[m[2]] then out = out:upper() end
         out = out:gsub("|", "||")
-        ApplyFont(pv, nil, 11, "")
-        pv:SetText(txt == "" and "" or ("" .. DezzStreakTheme.ui.mute .. "Looks like:|r  " .. DezzStreakTheme.ui.lite .. "" .. out .. "|r"))
-        local w = pv:GetStringWidth() or 0
-        if w > 408 and w > 0 then ApplyFont(pv, nil, math.max(8, math.floor(11 * 408 / w)), "") end
+        Fit(pv, txt == "" and "" or ("" .. DezzStreakTheme.ui.mute .. "Looks like:|r  " .. DezzStreakTheme.ui.lite .. "" .. out .. "|r"), 408, 11, "")
     end
     local function Load()
         local m = EDIT[curLine]
