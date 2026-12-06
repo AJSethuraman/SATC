@@ -76,7 +76,10 @@ span several gets one commit per add-on, unless it is the shared kit (see below)
 Decided by the owner on 6 Dec 2026 ("good with it, record"). Every add-on's first official release, its launch, is
 **1.0.0**: Marketwright, Craftwright and All At Once launched at 1.0.0 that day; DezzStreak and Service Inviter
 launched at 1.0.0 the same day, once they had been brought in line with Marketwright and Craftwright (design, themes,
-the kit).
+the kit). The owner then counted the rest of that day's work as part of the launch ("we can still call these 1.0 -
+but going forward they need to be monitored in accordance with versioning"): vendor flips moved from Craftwright to
+Marketwright, and the Marketwright-1.0.0 and Craftwright-1.0.0 tags were moved to that release. **From here on every
+change follows the rules below, with no exceptions.**
 
 - **Patch, 1.0.1**: fixes and small changes to what's already there. Goes out when the owner says it works, as above.
 - **Full release, 1.1.0**: new features. Tagged in git (an annotated tag, `Marketwright-1.1.0`) whose message is a
