@@ -549,6 +549,7 @@ a = show("stone in bags")
 if btn.label.text:find("^Open") then btn:Click() Advance(0.7) a = show("stone in bags") end
 local CWS = CW.S
 print("   current step:", RECIPES[CWS.cur.spell].name)
+check(CW.UI.nowF.iconBtn:IsShown() and CW.UI.nowF.costBtn:IsShown(), "a step: hovering its icon and cost line still works")
 for _, fs in ipairs(FONTSTRINGS) do
   local p = fs.parent
   if fs:IsVisible() and fs.text and fs.text ~= "" and p and p.m then end

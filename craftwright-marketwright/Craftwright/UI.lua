@@ -1133,6 +1133,9 @@ function UI.Build()
   end
 
   btn = ActionButton(f)
+  -- above everything it can sit over: every bit of it takes a click
+  btn:SetFrameLevel(nowF:GetFrameLevel() + 10)
+  UI.nowF = nowF
   hint = Text(f, "GameFontHighlightSmall", IW - 70, "LEFT", T.dim)
   skipLink = Link(f, 64, "Skip step", "RIGHT")
   skipLink:SetScript("OnClick", function()
@@ -1330,6 +1333,9 @@ local function RenderNow(c, y0)
   -- y0: top of the section (from the window's top). Returns where the big button goes.
   local st = c and c.step
   nowF:SetPoint("TOPLEFT", 0, y0)
+  -- no step: the button moves up over where the step was, so the step's hover spots go too, or they'd take its clicks
+  nowF.iconBtn:SetShown(st ~= nil)
+  nowF.costBtn:SetShown(st ~= nil)
   if not st then
     nowF.icon:Hide() nowF.name:SetText("") nowF.sub:SetText("") nowF.diff:SetText("")
     for _, h in ipairs(nowF.head) do h:Hide() end

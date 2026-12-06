@@ -70,6 +70,13 @@ check(CW.FlipIsReady(sw) and CW.FlipIsReady(bars), "both ready: a click buys")
 check(CW.FlipIsReady(rows[1]) and CW.FlipIsReady(rows[2]), "ready ones on top")
 check(sw and sw.profit == 3 * 2000 and bars and bars.profit == 30 * 50, "profits: 3 swords +20s each, 30 bars +50c each")
 check(#SOUNDS >= 1, "a sound")
+-- the big button with no crafting step: every bit of it takes a click, nothing of the step's left over it
+CW.UI.Render() Advance(0.1)
+local big, nowF = _G.CraftwrightActionButton, CW.UI.nowF
+check(big:IsVisible() and big.action and big.action.run, "the big button: something to do")
+check(not nowF.iconBtn:IsShown() and not nowF.costBtn:IsShown(), "no step: its icon and cost spots are gone from over the button")
+check(big:GetFrameLevel() > nowF.iconBtn:GetFrameLevel() and big:GetFrameLevel() > nowF.costBtn:GetFrameLevel(),
+  "the button sits above the step's spots")
 check(CHANNELS[1] == "Master", "on the Master channel, heard with sound effects down (got " .. tostring(CHANNELS[1]) .. ")")
 check(S.flipReady == sw, "the most profit is what the key buys")
 -- beside the auction house: ready ones marked green
