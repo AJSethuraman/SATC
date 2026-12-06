@@ -66,6 +66,17 @@ a.run()
 check(AHCALLS[#AHCALLS][1] == "start", "the click asks the price")
 CW.CancelPurchase()
 CraftwrightDB.startByClick = nil
+-- a stack checked at less than the stack minimum (1s): not bought, and it says why
+dust.gone, dust.live, dust.noDirect = nil, nil, true   -- a check, as a sweep's row gets
+AHCALLS = {}
+CW.AHDo(dust)
+MW.AH.Deliver("commodity", 203, { { price = 99, qty = 22 } }, true)
+Advance(0.1)
+check(dust.gone and not dust.live, "22 dust at +22c in all: under the 1s minimum")
+check(CW.S.msg.text == "None worth 1s a click now: Dust", "said why (got " .. tostring(CW.S.msg.text) .. ")")
+local asked = false
+for _, c in ipairs(AHCALLS) do if c[1] == "start" then asked = true end end
+check(not asked and not CW.S.quote, "no price asked for, nothing bought")
 -- the floor at 10s: the 5s bracers go
 FireEvent("AUCTION_HOUSE_CLOSED") Advance(0.1)
 CraftwrightDB.flipMin, CraftwrightDB.flipMinGear = 1000, 1000

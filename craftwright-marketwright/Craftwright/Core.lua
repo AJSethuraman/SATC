@@ -2704,6 +2704,13 @@ function CW.FlipLive(row, kind, ls, go, quiet)
       end
     end
   end
+  -- a stack is one buy: all of it under the vendor price must make the stack minimum, or none is worth the click.
+  -- It used to take whatever was under: on 6 Dec a row the sweep had seen at +1s 6c was checked at +22c and bought.
+  local sfloor = kind == "commodity" and CW.FlipFloor(false)
+  if sfloor and live.n > 0 and sell * live.n - live.cost < sfloor then
+    small, floor = live.n, sfloor
+    live.n, live.cost, live.ladder = 0, 0, {}
+  end
   table.sort(live.auctions, function(a, b) return sell * a.units - a.pay > sell * b.units - b.pay end)
   table.sort(live.ladder, function(a, b) return a.price < b.price end)
   row.n, row.cost, row.profit, row.t, row.src = live.n, live.cost, sell * live.n - live.cost, CW.Now(), "live"
