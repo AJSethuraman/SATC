@@ -99,9 +99,9 @@ MarketwrightDB.lastRequest = 0
 tick(130)
 check(not MW.ScanFirst() and AH.Sweep() == true, "auto scan off: sweeps aren't held")
 
--- a flip waiting for its check (MW.Flips.CheckDue): the next page waits, for AH.SWEEP_YIELD at most, and once
+-- a flip waiting (MW.Flips.SweepHold): the next page waits, for AH.SWEEP_YIELD at most, and once
 local due = false
-MW.Flips = { CheckDue = function() return due end }
+MW.Flips = { SweepHold = function() return due and "a flip's check" or nil end }
 AH.SweepEnd(false)
 tick(1)
 check(AH.Sweep() == true, "a sweep under way")

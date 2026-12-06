@@ -219,7 +219,7 @@ end)
 AH.Deliver = Deliver   -- for tests
 
 AH.SWEEP_QUIET = 120     -- seconds after you last browsed yourself before a sweep may use the list again
-AH.SWEEP_YIELD = 15     -- seconds the next page waits at most for flips' checks
+AH.SWEEP_YIELD = 20     -- seconds the next page waits at most for flips (MW.Flips.SweepHold)
 AH.SWEEP_PAGE_WAIT = 10  -- seconds a page may take before the sweep counts as done with what came
 local sweep, lastSweep, userBrowse, sending = nil, nil, nil, false
 local swept = {}
@@ -293,10 +293,14 @@ function AH.SweepMore()
   local s = sweep
   if not (s and s.more) or not AH.Ready() then return end
   if MW.ScanFirst and MW.ScanFirst() then return AH.SweepEnd(false) end   -- a full scan is due: it goes first
-  -- a flip waiting for its check goes before the next page, for AH.SWEEP_YIELD at most (so a check that can't go
-  -- for another reason doesn't hold the sweep for good)
-  if MW.Flips and MW.Flips.CheckDue and MW.Flips.CheckDue() then
+  -- flips go before the next page: a check or buy of ours out, one ready for your press, one waiting for its check.
+  -- Each page takes the auction house's turn, and the owner, 6 Dec 2026: "in between sweeps it just seems like it is
+  -- causing the AH to be too busy to buy stuff sometimes". For AH.SWEEP_YIELD at most, so a flip that can't go for
+  -- another reason (or one you leave unbought) doesn't hold the sweep for good.
+  local hold = MW.Flips and MW.Flips.SweepHold and MW.Flips.SweepHold()
+  if hold then
     -- waited its most: on with the sweep, and not again until nothing's waiting
+    if not s.yieldAt then I.Log("sweep: page %d waits for %s", s.pages + 1, hold) end
     s.yieldAt = s.yieldAt or GetTime()
     if GetTime() - s.yieldAt < AH.SWEEP_YIELD then return end
   else

@@ -247,7 +247,23 @@ check(FL.CheckDue(), "a sweep's find: due")
 S.flipHot = {}
 SlashCmdList.MARKETWRIGHT("flips off")
 check(not FL.CheckDue(), "flips off: never")
+check(FL.SweepHold() == nil, "flips off: a sweep never waits for them")
 SlashCmdList.MARKETWRIGHT("flips on")
+-- what a sweep's next page waits for: anything of ours out, one ready to buy, one due its check
+S.flips = { rows = { { kind = "flip", id = 103, sell = 200, low = 150, n = 30, cost = 4500, profit = 1500, ord = 1 } },
+            count = 1, total = 1500, key = FL.FlipKey() }
+S.flipAuto, S.flipHot = { [103] = GetTime() }, {}
+check(FL.SweepHold() == nil, "nothing waiting: the sweep goes on")
+for _, k in ipairs({ "checking", "quote", "flipBuy", "flipWant" }) do
+  S[k] = { at = GetTime() }
+  check(FL.SweepHold() == "a check or buy of ours", "waits while ours is out: " .. k)
+  S[k] = nil
+end
+S.flips.rows[1].live = { at = GetTime(), n = 30, kind = "commodity" }
+check(FL.SweepHold() == "a flip ready to buy", "waits while one's ready for your press (got " .. tostring(FL.SweepHold()) .. ")")
+S.flips.rows[1].live = nil
+S.flipAuto = {}
+check(FL.SweepHold() == "a flip's check", "waits while one's due its check")
 
 -- a check held up past F.WAIT_LOG: the log says by what, once, and when it went
 S.flipAuto, S.flipHot, S.waitFrom, S.waitLogged = {}, {}, nil, nil

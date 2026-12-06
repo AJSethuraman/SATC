@@ -768,6 +768,16 @@ end
 -- A flip on the list, or a sweep's find, waits for its check: a sweep's next page waits for it (MW.AH.SweepMore). A
 -- sweep asks for a page the moment the house allows, so without this the checks only got the gaps: on 6 Dec 2026,
 -- 7 flips after a full scan sat 43 seconds unchecked while a sweep ran, until pressed one by one.
+-- What a sweep's next page waits for (MW.AH.SweepMore), or nil: a check, price or buy of ours out, a flip ready for
+-- your press (so the press goes at once), or one waiting for its check.
+function F.SweepHold()
+  if not (AHOpen() and DB() and F.FlipsOn()) then return nil end
+  if S.checking or S.quote or S.flipBuy or S.flipWant then return "a check or buy of ours" end
+  if F.FlipBestReady() then return "a flip ready to buy" end
+  if F.CheckDue() then return "a flip's check" end
+  return nil
+end
+
 function F.CheckDue()
   if not (AHOpen() and DB() and F.FlipsOn()) then return false end
   return (F.FlipHotNext() or F.FlipRowNext()) and true or false
