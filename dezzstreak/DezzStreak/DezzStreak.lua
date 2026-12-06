@@ -1157,7 +1157,6 @@ for i = 1, RADAR_ROWS do
     b:SetPoint("TOPLEFT", radarSecure, "TOPLEFT", 8, -5 - i * 15)
     b:RegisterForClicks("AnyUp", "AnyDown")
     b:SetAttribute("type", "macro")
-    b:HookScript("PostClick", function(self) DezzStreak_MarkCheck(self) end)
     b:EnableMouse(false) -- turned on only while the row holds a name, so an empty list never blocks clicks
     local hl = b:CreateTexture(nil, "HIGHLIGHT")
     hl:SetAllPoints(b)
@@ -1219,8 +1218,6 @@ local function AddToKillList(full, quick, reason)
     Out("" .. DezzStreakTheme.ui.brand .. "DezzStreak|r Click " .. full .. " in the list to target them, then press + LIST again so the Kill List form opens with their name, reason and bounty. (Shift+click adds them right away.)")
     return false
 end
--- the raid marker is put on by the row's own macro ("/tm N" after the target line): the game refuses SetRaidTarget from addon code.
--- Alone you may mark; in a group only when you lead or assist. Decided each time the rows are bound (never mid-fight).
 -- guilds you hate (comma separated, part of a name is enough, capitals ignored). Set with /dezz hate <guild>.
 function DezzStreak_Hated(guild)
     if type(guild) ~= "string" or guild == "" or not (DB and type(DB.hated) == "string") then return nil end
@@ -1231,68 +1228,20 @@ function DezzStreak_Hated(guild)
     end
     return nil
 end
+-- The raid marker goes on through the row's own secure macro: "/targetexact Name" then "/tm N", run by your click.
+-- Since patch 12.0 SetRaidTarget is protected. Blizzard's /tm runs it as Blizzard code, so it works from a click; the
+-- same call from /run, /script or addon code is blocked and the game puts up its "blocked from an action" popup
+-- (ForceTaint_Strong). Never mark any other way. "/tm !N" is reported not to mark at all on 12.x, so it is the
+-- plain "/tm N", which toggles: clicking a player who already has that marker takes it off.
+-- The add-on does not check whether the marker landed: GetRaidTargetIndex can answer addon code with a secret value,
+-- and 1.3.0 read that as "it failed" and walked into the /script methods that drew the popup.
+-- Alone or in a party anyone may mark; in a raid only the leader and assists. Decided each time the rows are bound.
 local function MarkLine()
     if not (DB and DB.clickMark) then return "" end
-    -- in a party anyone may mark; in a raid only the leader and assists may
     local raided = IsInRaid and IsInRaid()
     if raided and not (UnitIsGroupLeader and UnitIsGroupLeader("player")) and not (UnitIsGroupAssistant and UnitIsGroupAssistant("player")) then return "" end
-    -- variants, tried in turn when the game does not put the marker on: 1 "/tm !N" (only ever adds), 2 "/tm N" (toggles),
-    -- 3 and 4 call SetRaidTarget from the macro itself. The one that works is kept.
-    local n = math.max(1, math.min(8, DB.markIcon or 8))
-    local v = DB.markVariant or 1
-    if v == 2 then return "\n/tm " .. n end
-    if v == 3 then return "\n/script SetRaidTarget(\"target\"," .. n .. ")" end
-    if v == 4 then return "\n/run local u=\"target\" if UnitExists(u) then SetRaidTarget(u," .. n .. ") end" end
-    return "\n/tm !" .. n
-end
--- after a click that was meant to mark: say so in chat when the game did not put the marker on. The marker comes back from
--- the server, so it is looked for three times (0.3, 0.9 and 1.8 s after the click) before it is called a failure.
-local markReportT, markFails, markMute = -100, 0, 0
-function DezzStreak_MarkCheck(btn)
-    if not (DB and DB.clickMark) or MarkLine() == "" then return end
-    local macro = btn and btn.GetAttribute and btn:GetAttribute("macrotext")
-    local want = math.max(1, math.min(8, DB.markIcon or 8))
-    local function look(n)
-        local ok, exists = pcall(UnitExists, "target")
-        if not (ok and exists == true) then return end
-        local ok2, idx = pcall(GetRaidTargetIndex, "target")
-        if ok2 and not (issecretvalue and issecretvalue(idx)) and idx == want then
-            if DB.debug then Out("" .. DezzStreakTheme.ui.brand .. "DezzStreak debug:|r marker " .. want .. " is on your target (check " .. n .. ", variant " .. tostring(DB.markVariant or 1) .. ").") end
-            markFails = 0
-            return true
-        end
-    end
-    C_Timer.After(0.3, function()
-        if look(1) then return end
-        C_Timer.After(0.6, function()
-            if look(2) then return end
-            C_Timer.After(0.9, function()
-                if look(3) then return end
-                local ok, exists = pcall(UnitExists, "target")
-                if not (ok and exists == true) or GetTime() - markReportT < 4 or GetTime() < markMute then return end
-                markReportT = GetTime()
-                local ok2, idx = pcall(GetRaidTargetIndex, "target")
-                local grp = (IsInRaid and IsInRaid()) and "raid" or ((IsInGroup and IsInGroup()) and "party" or "solo")
-                local isP = false
-                pcall(function() isP = UnitIsPlayer("target") == true end)
-                Out("" .. DezzStreakTheme.ui.brand .. "DezzStreak|r the marker did not appear on your target after 2 s (marker now: "
-                    .. tostring(ok2 and (idx or "none") or "?") .. ", wanted " .. want .. "; you are " .. grp .. "; target is a "
-                    .. (isP and "player" or "creature") .. "). The click ran: " .. tostring(macro and macro:gsub("\n", " / ") or "?"))
-                markFails = markFails + 1
-                if markFails >= 4 then
-                    markFails = 0
-                    markMute = GetTime() + 600
-                    local okc, can = pcall(CanBeRaidTarget, "target")
-                    DB.markVariant = 1
-                    Out("" .. DezzStreakTheme.ui.brand .. "DezzStreak|r all 4 marker methods failed on a " .. (isP and "player" or "creature") .. " while " .. grp
-                        .. " (the game says this target " .. ((okc and can == false) and "cannot" or ((okc and can == true) and "can" or "may or may not")) .. " be marked). Stopping marker reports for 10 minutes. Try it in a group.")
-                elseif not InCombatLockdown() then
-                    DB.markVariant = ((DB.markVariant or 1) % 4) + 1
-                    Out("" .. DezzStreakTheme.ui.brand .. "DezzStreak|r trying a different marker method on the next click (method " .. DB.markVariant .. " of 4).")
-                end
-            end)
-        end)
-    end)
+    local n = math.floor(math.max(1, math.min(8, tonumber(DB.markIcon) or 8)) + 0.5)
+    return "\n/tm " .. n
 end
 for i = 1, RADAR_ROWS do
     local ab = rrows[i].add
@@ -2297,7 +2246,6 @@ do
             local e = name and FindEntry(name)
             if e then
                 RadarConsider("target")
-                DezzStreak_MarkCheck(btn)
                 local line = ("" .. DezzStreakTheme.ui.brand .. "DezzStreak|r |cffffd100KILL LIST TARGET found:|r |cffffffff%s|r"):format(name)
                 if level then line = line .. (" (level %s%s)"):format(tostring(level), class and (" " .. tostring(class)) or "") end
                 local dtxt = DezzStreakRNG.Text("target")
@@ -2584,6 +2532,7 @@ local function OnEventInner(self, event, arg1, ...)
             end
         end
         for k, v in pairs(DEFAULTS) do if DB[k] == nil then DB[k] = v end end
+        DB.markVariant = nil -- 1.3.0 rotated marker methods and saved which one; there is only one now
         if not DB.migYell1 then -- the streak-tier and multi-kill yells were added switched off, so a kill said nothing: turn them on once
             DB.migYell1 = true
             DB.yellTier, DB.yellMulti = true, true
