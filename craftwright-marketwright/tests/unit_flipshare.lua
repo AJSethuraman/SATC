@@ -52,16 +52,14 @@ check(searches() == 0, "no flip searches while it's out")
 local bars = { kind = "flip", id = 103, sell = 200, low = 150, n = 30, cost = 4500, profit = 1500, ord = 1, t = MW.I.Now(), src = "scan", noDirect = true }
 S.flips.rows = { bars }
 FL.FlipDo(bars)
-check(searches() == 0 and not S.checking and S.msg.text == "Waiting for the auction house on the last one.", "a flip press waits, and says so")
+check(searches() == 0 and not S.checking and S.flipWant and S.msg.text:find("next, when the auction house is free", 1, true),
+  "a flip press waits its turn, and says so (got " .. tostring(S.msg.text) .. ")")
 -- Craftwright's buy done: flips go again
 FireEvent("COMMODITY_PRICE_UPDATED", 2, 40) Advance(0.5)
 CW.ConfirmPurchase()
 FireEvent("COMMODITY_PURCHASE_SUCCEEDED") Advance(0.3)
 check(not CW.S.quote and not FL.Held(), "Craftwright's buy done: the hold's let go")
-AHCALLS = {}
-bars.gone, bars.live = nil, nil   -- (the watch's answers find none under: it's checked again)
-FL.FlipDo(bars)
-check(searches(103) == 1 and S.checking, "a flip press goes")
+check(searches(103) == 1 and S.checking and not S.flipWant, "the waiting press goes by itself (got " .. searches(103) .. ")")
 
 -- a flip's check out: Craftwright's buy waits for it
 CW.S.quote = nil

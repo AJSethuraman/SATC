@@ -131,4 +131,17 @@ check(#MW.Inventory.Sales(MW.Today() - 1, MW.Today(), true) == 1, "the auction h
 local lines = 0
 for _, it in ipairs(MW.Charts.MyWeek().items) do if it.name == "Linen Cloth" then lines = lines + 1 end end
 check(lines == 2, "linen: a line for the vendor's, one for the auction house's (got " .. lines .. ")")
+-- more sold at once than the book holds (All At Once's burst: every stack gone before the bags say so): only the flips
+-- booked, with their share of the gold. 6 Dec 2026: 40 Shadow Silk with 8 on the book went down as "8 for 4g".
+for bag = 0, 4 do for sl = 1, BAGSIZE do local e = BAGS[bag][sl] if e and e.itemID == 101 then BAGS[bag][sl] = nil end end end
+FL.FlipNoteBuy(101, 5, 300)
+AddItem(101, 25)   -- 5 flips, 20 your own
+local sold0, got0, made0 = life.sold, life.got, FL.FlipMade(life)
+FireEvent("MERCHANT_SHOW") Advance(0.1)
+for bag = 0, 4 do for sl = 1, BAGSIZE do local e = BAGS[bag][sl] if e and e.itemID == 101 then C_Container.UseContainerItem(bag, sl) end end end
+Advance(0.5)
+check(CountBags(101) == 0, "all 25 sold")
+check(life.sold == sold0 + 5 and life.got == got0 + 500 and math.abs(FL.FlipMade(life) - made0 - 200) < 0.01,
+  "5 flips booked for 5s (their share), +2s (got " .. (life.sold - sold0) .. " for " .. (life.got - got0) .. ")")
+FireEvent("MERCHANT_CLOSED") Advance(0.1)
 print(fails == 0 and "FLIPBOOK OK" or ("FLIPBOOK FAILS " .. fails))

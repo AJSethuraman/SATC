@@ -1035,9 +1035,19 @@ function F.FlipDo(row)
   -- gear: the next auction of the same one is bid on without waiting for the last to be confirmed (they go fast)
   local more = S.flipBuy and S.flipBuy.row == row and row.live and row.live.kind ~= "commodity"
   if S.quote or S.checking or F.Held() or (S.flipBuy and not more) then
+    if not (S.quote or S.flipBuy or row.done or row.gone) then
+      -- a check of ours out (another row's, or in the background), or another add-on's turn: the press waits and goes
+      -- the moment the house is free (F.PumpFlipWant), ahead of the background, rather than being turned away. The
+      -- owner, 6 Dec 2026: "i have to like spam the button/hot key for it to actually buy".
+      S.flipWant = { row = row, at = GetTime() }
+      F.Msg(F.ItemName(row.id) .. " next, when the auction house is free.", "dim")
+      F.Changed()
+      return
+    end
     F.Msg("Waiting for the auction house on the last one.", "warn")
     return
   end
+  if S.flipWant and S.flipWant.row == row then S.flipWant = nil end   -- pressed again once free: this is it, not twice
   if row.done or row.gone then return end
   local n, pay, _, a, part = F.FlipOffer(row)
   if not n and more then F.Msg("Waiting for the auction house on the ones bid on.", "warn") return end
@@ -1106,7 +1116,8 @@ function F.PumpFlipWant()
   end
   if S.quote or S.checking or S.flipBuy or F.Held() or not AHReady() or ScanDue() then return end
   S.flipWant = nil
-  F.FlipCheck(w.row, true)
+  -- ready already (its check came back while the press waited): bought as if pressed now; else checked first
+  if F.FlipIsReady(w.row) then F.FlipDo(w.row) else F.FlipCheck(w.row, true) end
 end
 
 -- An item auction bought (or the answer that it was).
@@ -1307,13 +1318,17 @@ function F.FlipNoteBuy(id, n, paid)
   for _, t in ipairs({ b.life, S.flipSession }) do t.bought, t.paid = t.bought + n, t.paid + (paid or 0) end
 end
 
--- n of a held flip sold to a vendor for got: returns what that made over what they cost (nil: not one of the flips).
+-- n of a held flip sold to a vendor for got: returns what that made over what they cost, how many of them were flips
+-- and what those fetched (nil: not one of the flips). More sold than the book holds (some weren't bought as flips):
+-- only the flips are booked, with their share of the gold. Until 6 Dec 2026 the whole sale's gold went against the
+-- few flips left: All At Once sold 40 Shadow Silk in one go with 8 on the book, booked as "8 for 4g" (80s), making up
+-- about 3g 19s of profit.
 function F.FlipNoteSold(id, n, got)
   if not (DB() and id and n and n > 0) then return nil end
   local b, held = F.FlipBook()
   local h = held[id]
   if not (h and h.n > 0) then return nil end
-  n = math.min(n, h.n)
+  if n > h.n then got, n = got * h.n / n, h.n end
   local cost = h.paid * n / h.n
   h.n, h.paid = h.n - n, h.paid - cost
   if h.n <= 0 then held[id] = nil end
@@ -1321,7 +1336,7 @@ function F.FlipNoteSold(id, n, got)
   Log("flip: sold %d x %d to a vendor for %s (cost %s)", n, id, Money(got), Money(cost))
   -- in Your sales too, with what they cost: what you buy that comes straight to your bags sends no mail to take it from
   if MW.Inventory and MW.Inventory.NoteVendorSale then pcall(MW.Inventory.NoteVendorSale, id, n, got, F.ItemName(id), cost) end
-  return got - cost
+  return got - cost, n, got
 end
 
 -- What a tally has made: vendors' money for what was sold, less what those cost.
@@ -1422,8 +1437,8 @@ function F.FlipWatch()
   if expect > 0 and gained >= expect * 0.5 then
     local made, units, got = 0, 0, 0
     for id, g in pairs(gone) do
-      made = made + (F.FlipNoteSold(id, g.n, g.n * g.sell) or 0)
-      units, got = units + g.n, got + g.n * g.sell
+      local m, bn, bgot = F.FlipNoteSold(id, g.n, g.n * g.sell)
+      if m then made, units, got = made + m, units + bn, got + bgot end   -- what was flips: the rest isn't the book's
     end
     S.flipSold = S.flipSold or { units = 0, got = 0, made = 0 }
     S.flipSold.units, S.flipSold.got, S.flipSold.made = S.flipSold.units + units, S.flipSold.got + got, S.flipSold.made + made

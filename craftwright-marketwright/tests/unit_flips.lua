@@ -133,10 +133,12 @@ check(not linen.live and not linen.done, "a click checks again first")
 -- a click while it's waiting on the auction house: said, not lost without a word
 FL.S.checking = { id = 999, at = GetTime() }
 FL.FlipDo(linen)
-check(FL.S.msg.text == "Waiting for the auction house on the last one.", "a click while waiting says so")
+check(FL.S.msg.text == "Linen Cloth next, when the auction house is free." and FL.S.flipWant and FL.S.flipWant.row == linen,
+  "a click while a check of ours is out: it waits its turn, and says so (got " .. tostring(FL.S.msg.text) .. ")")
 FL.S.checking = nil
 FL.FlipDo(linen)
 check(AHCALLS[#AHCALLS][1] == "search", "the click checks again")
+check(not FL.S.flipWant, "and the waiting one's that click: not a second check")
 MW.AH.Deliver("commodity", 101, { { price = 75, qty = 20 }, { price = 90, qty = 20 }, { price = 95, qty = 5, own = true }, { price = 110, qty = 20 } }, true)
 Advance(0.1)
 q = AHCALLS[#AHCALLS]
@@ -147,8 +149,16 @@ FireEvent("COMMODITY_PRICE_UNAVAILABLE")
 Advance(0.1)
 check(not FL.S.quote and not linen.live and FL.S.msg.text == "Fewer listed than the check found. Checking again.", "no price: checked again next")
 check(FL.FlipRowNext() == 101, "and checked again by itself (got " .. tostring(FL.FlipRowNext()) .. ")")
+-- a press while another check of ours is out: it waits its turn, then goes by itself (no second press), and asks the
+-- price straight after as a press does
+FL.S.checking = { id = 999, at = GetTime() }
+AHCALLS = {}
 FL.FlipDo(linen)
-check(AHCALLS[#AHCALLS][1] == "search", "the click checks again")
+check(#AHCALLS == 0 and FL.S.flipWant, "waits its turn")
+FL.S.checking = nil
+Advance(0.3)
+check(AHCALLS[#AHCALLS] and AHCALLS[#AHCALLS][1] == "search" and AHCALLS[#AHCALLS][2] == 101 and not FL.S.flipWant,
+  "the house free: the press's check goes by itself")
 MW.AH.Deliver("commodity", 101, { { price = 75, qty = 20 }, { price = 90, qty = 20 }, { price = 95, qty = 5, own = true }, { price = 110, qty = 20 } }, true)
 Advance(0.1)
 q = AHCALLS[#AHCALLS]

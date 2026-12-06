@@ -153,12 +153,15 @@ check(FL.UI.WatchStatus().text == "Watching 1, waiting for Craftwright", "the li
 bars.live, bars.gone, bars.done = nil, nil, nil
 S.flipReady = nil
 FL.FlipDo(bars)
-check(searches() == 0 and S.msg.text == "Waiting for the auction house on the last one.", "held: a press waits too, and says so")
+check(searches() == 0 and S.flipWant and S.msg.text:find("next, when the auction house is free", 1, true),
+  "held: a press waits its turn, and says so (got " .. tostring(S.msg.text) .. ")")
 local fn = FL.FlipNext()
 check(fn and not fn.can and fn.why == "Craftwright", "the Buy button: dim, waiting on Craftwright")
 Advance(6)
 check(not FL.Held(), "not said again for 5 seconds: it lapses")
+check(searches(103) >= 1 and not S.flipWant, "the waiting press went by itself once it lapsed")
 check(searches() >= 1, "and the watch goes again")
+S.checking = nil   -- (that press's check: not answered here)
 -- a hold for its background work (prices searched when the house opens): the watch waits, a press doesn't
 FL.Hold("Craftwright", true, true)
 AHCALLS = {}
