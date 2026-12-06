@@ -3514,10 +3514,15 @@ function UI.WatchStatus()
     if okL then lastAt0, lastPages = at, pages end
   end
   local nextIn = lastAt0 and math.max(0, math.ceil(lastAt0 + CW.SWEEP_EVERY - GetTime())) or nil
+  -- your own search took the house's list: the sweep stopped and none starts for 2 minutes (AH.SWEEP_QUIET). It said
+  -- "Watching 18, 74 checked" and the owner, 6 Dec 2026: "i searched for something and the screening stopped?"
+  local quiet = A0 and A0.BrowseQuiet and A0.BrowseQuiet() or nil
   if CW.Selling() then
     what = "Paused while you list"
   elseif okW and sweepAt then
     what = "Sweeping, page " .. (page or 1) .. (lastPages and lastPages >= (page or 1) and (" of " .. lastPages) or "")
+  elseif quiet and CW.FlipsOn() then
+    what = "You searched: next sweep in " .. math.max(math.ceil(quiet), nextIn or 0) .. "s"
   elseif items + money == 0 then
     if not CW.FlipsOn() then what = "Flips off: nothing watched"
     elseif nextIn and nextIn > 0 then what = "Next sweep in " .. nextIn .. "s"
@@ -3534,8 +3539,7 @@ function UI.WatchStatus()
     end
   end
   out.text = what
-  local A = mw0 and mw0.AH
-  out.quiet = A and A.BrowseQuiet and A.BrowseQuiet() or nil
+  out.quiet = quiet
   -- the full scan
   local mw = rawget(_G, "Marketwright")
   if mw and mw.ScanState then
