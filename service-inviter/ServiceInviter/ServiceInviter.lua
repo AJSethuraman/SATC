@@ -1,11 +1,11 @@
--- Service Inviter v3.9.34
+-- Service Inviter v1.0.0
 -- Watches chat for people asking to BUY what your group sells right now (summons to
 -- where the warlock is, the mage's portals, lockpicking, water, stones, buffs) and sends
 -- them a group invite. The rules live in Services.lua; docs/DESIGN.md says why. It also talks in your group and may
 -- whisper (welcome, summon alert, extras on offer, the ritual whisper): turn
 -- each off in /si setup if you are silenced.
 --
--- Open the settings window with /si. /si jobs opens the customer list.
+-- /si opens the customer list; /si setup (or /si settings) opens every message and option.
 -- /si selftest runs a built-in check. /si dryrun shows who it WOULD invite.
 --
 -- Matching is order-independent ("WTB TB summon" == "summon to TB wtb"), strips
@@ -2051,6 +2051,8 @@ f.Handle = function(_, event, text, sender, arg3, channelName, _, _, _, chanInde
     if event == "PLAYER_LOGIN" then
         MigrateLegacy()
         MigrateServices()
+        Report("theme", pcall(Jobs.Kit.Load))
+        Report("minimap", pcall(Jobs.MakeMinimap))
         local isLoaded = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
         if isLoaded and isLoaded("TradeInviter") then
             paused = true
@@ -2864,24 +2866,85 @@ local function RGB(hex)
     if #hex ~= 6 then return 1, 1, 1 end
     return tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255
 end
+-- Themes (1.0.0, 6 Dec 2026): the guild add-ons' shared kit (Kit.lua, a copy of guild-addons/kit/Kit.lua) holds the
+-- owner's ten themes and Custom. The surfaces and the accent above ("gold" is the accent's old name) follow the theme
+-- in use; text and status colours stay as they are. Everything painted through Fill and Text with a themed colour is
+-- remembered and repainted in place, and the toggles and segments repaint themselves (Jobs.painters).
+Jobs.Kit = ServiceInviterKit
+Jobs.THEMED = { "ground", "deep", "panel", "plain", "soft", "frame", "gold", "goldInk", "wash" }
+Jobs.inked = setmetatable({}, { __mode = "k" })   -- texture or font string -> { INK key, 1 texture / 2 text }
+Jobs.painters = {}
+function Jobs.InkKey(hex)
+    for _, k in ipairs(Jobs.THEMED) do if INK[k] == hex then return k end end
+end
+function Jobs.Hx(c) return Jobs.Kit.ToHex(c[1], c[2], c[3]):sub(2):lower() end
+function Jobs.Mix(a, b, t) return { a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t } end
+-- Flat buttons: gold (the one main action), ghost (a row's action), plain, bare (the x).
+function Jobs.Looks()
+    INK.LOOK = {
+        gold = { INK.gold, INK.gold, INK.goldInk }, ghost = { INK.panel, INK.gold, INK.gold },
+        plain = { INK.plain, INK.soft, INK.text }, bare = { nil, nil, INK.muted }, rail = { nil, nil, INK.text },
+        hero = { nil, nil, INK.text },
+        chip = { INK.panel, INK.soft, INK.muted }, danger = { "2a1214", "6b2328", "ff8b8b" },   -- a secure button drawn by the window behind it; its text stays hidden
+    }
+end
+-- the theme in use (Kit.T) into INK: the window, rail, card and raised colours as picked, two hairline shades lifted
+-- from the raised one, the accent, the ink on it, and a dark wash of the accent
+function Jobs.InkFromKit()
+    local T, white = Jobs.Kit.T, { 1, 1, 1 }
+    INK.ground, INK.deep, INK.panel, INK.plain = Jobs.Hx(T.bg), Jobs.Hx(T.head), Jobs.Hx(T.panel), Jobs.Hx(T.panel2)
+    INK.soft = Jobs.Hx(Jobs.Mix(T.panel2, white, 0.07))
+    INK.frame = Jobs.Hx(Jobs.Mix(T.panel2, white, 0.16))
+    INK.line = INK.frame
+    INK.gold, INK.goldInk = Jobs.Hx(T.accent), Jobs.Hx(T.ink)
+    INK.wash = Jobs.Hx(Jobs.Mix(T.bg, T.accent, 0.18))
+    Jobs.Looks()
+end
+Jobs.InkFromKit()
+-- after a theme change: every remembered colour, every toggle, the side menu, and the customer list
+function Jobs.Retheme()
+    Jobs.InkFromKit()
+    for o, p in pairs(Jobs.inked) do
+        local r, g, b = RGB(INK[p[1]])
+        if p[2] == 1 then o:SetColorTexture(r, g, b) else o:SetTextColor(r, g, b) end
+    end
+    for _, fn in ipairs(Jobs.painters) do pcall(fn) end
+    local sw = Jobs.setupWinRef
+    if sw and sw.ShowTab and sw:IsShown() then pcall(sw.ShowTab, sw.tab or 1) end
+    if Jobs.powerSync then pcall(Jobs.powerSync) end
+    if RefreshJobs then pcall(RefreshJobs) end
+end
+Jobs.Kit.OnTheme(Jobs.Retheme)
+-- where the theme is saved: ServiceInviterDB.theme = { name, main, accent }, the way Marketwright keeps it
+Jobs.Kit.Bind({
+    get = function()
+        local t = ServiceInviterDB and ServiceInviterDB.theme
+        if type(t) ~= "table" then return nil end
+        return t.name, t.main, t.accent
+    end,
+    set = function(name, main, accent)
+        if not ServiceInviterDB then return end
+        local t = type(ServiceInviterDB.theme) == "table" and ServiceInviterDB.theme or {}
+        ServiceInviterDB.theme = t
+        t.name = name
+        if name == "Custom" then t.main, t.accent = main, accent end
+    end,
+})
 local function Fill(parent, hex, layer, sub)
     local t = parent:CreateTexture(nil, layer or "BACKGROUND", nil, sub)
     t:SetColorTexture(RGB(hex))
+    local k = Jobs.InkKey(hex)
+    if k then Jobs.inked[t] = { k, 1 } end
     return t
 end
 local function Text(parent, size, hex, font)
     local fs = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlight")
     pcall(function() local f, _, fl = fs:GetFont() if f then fs:SetFont(f, size, fl) end end)
     fs:SetTextColor(RGB(hex or INK.text))
+    local k = Jobs.InkKey(hex or INK.text)
+    if k then Jobs.inked[fs] = { k, 2 } end
     return fs
 end
--- Flat buttons: gold (the one main action), ghost (a row's action), plain, bare (the x).
-INK.LOOK = {
-    gold = { INK.gold, INK.gold, INK.goldInk }, ghost = { INK.panel, INK.gold, INK.gold },
-    plain = { INK.plain, INK.soft, INK.text }, bare = { nil, nil, INK.muted }, rail = { nil, nil, INK.text },
-    hero = { nil, nil, INK.text },
-    chip = { INK.panel, INK.soft, INK.muted }, danger = { "2a1214", "6b2328", "ff8b8b" },   -- a secure button drawn by the window behind it; its text stays hidden
-}
 local function FlatButton(parent, w, h, style, size, secure, name)
     local b = CreateFrame("Button", name, parent, secure and "SecureActionButtonTemplate" or nil)
     b:SetSize(w, h)
@@ -5638,6 +5701,19 @@ local function BuildSetupUI()
     local close = FlatButton(w, 32, 32, "bare", 15)
     close:SetPoint("TOPRIGHT", -12, -12) close:SetText("x")
     close:SetScript("OnClick", function() w:Hide() end)
+    -- the master switch and the theme, where every guild add-on keeps them (the kit's buttons)
+    local power = Jobs.Kit.Button(w, 56, 28, "ON")
+    power:SetPoint("RIGHT", close, "LEFT", -8, 0)
+    power:SetScript("OnClick", function() Jobs.SetOn(not Opt("enabled")) end)
+    Jobs.Kit.Tip(power, function() return Opt("enabled") and "Service Inviter is on" or "Service Inviter is off" end, function()
+        return { "Off: nobody is invited, from a channel or a whisper. Customers already in the group are still tracked.",
+            { "Click to turn it " .. (Opt("enabled") and "off" or "on") .. ". Also /si on, /si off, or right-click the minimap button.", Jobs.Kit.T.accent } }
+    end)
+    w.power = power
+    local themeBtn = Jobs.Kit.Button(w, 64, 28, "Theme")
+    themeBtn:SetPoint("RIGHT", power, "LEFT", -8, 0)
+    themeBtn:SetScript("OnClick", function() Jobs.ShowThemes(w) end)
+    Jobs.Kit.Tip(themeBtn, "Theme", { "The guild add-ons' ten themes, or your own two colors. /si theme" })
 
     local boxes, checks, radios = {}, {}, {}
     local optKeys = {}     -- toggles that simply map to an option
@@ -5707,6 +5783,7 @@ local function BuildSetupUI()
         cb.SetChecked = function(self, v) set(self, v) Paint(v and true or false) end
         cb:HookScript("OnClick", function(self) Paint(self:GetChecked() and true or false) end)
         Paint(false)
+        Jobs.painters[#Jobs.painters + 1] = function() Paint(cb:GetChecked() and true or false) end
         if text then cb.label = Label(x + 42, y - 1, text) end
         checks[key] = cb
         if isOpt then optKeys[#optKeys + 1] = key end
@@ -5735,6 +5812,7 @@ local function BuildSetupUI()
         end
         cb.SetChecked = function(self, v) set(self, v) Paint(v and true or false) end
         Paint(false)
+        Jobs.painters[#Jobs.painters + 1] = function() Paint(cb:GetChecked() and true or false) end
         checks[key] = cb
         if group then
             radios[group] = radios[group] or {}
@@ -5912,6 +5990,9 @@ local function BuildSetupUI()
     w.makeTab = mk
     y = y - ROW
     Toggle("announce", C2, y, "Who I invited, and why", true)
+    y = y - ROW - 12
+    Header(C2, y, "Minimap") y = y - 28
+    Toggle("minimap", C2, y, "Minimap button")
 
     -- Messages: every message, in the order a customer meets them, each with where it goes ----
     -- (the owner, 14 Nov 2026: "make a tab that can be used for the chats only so it's all in one
@@ -6259,6 +6340,7 @@ local function BuildSetupUI()
         checks.near:SetChecked(db.near ~= false)
         checks.chanauto:SetChecked(db.chanauto == true)
         checks.debug:SetChecked(db.debug and true or false)
+        checks.minimap:SetChecked(not (type(db.mm) == "table" and db.mm.minimapHide))
         -- who gets paid by default
         local d = type(db.payee) == "table" and db.payee or {}
         local mode = d.mode or (db.collect == true and "me") or (db.collect == false and "notme") or "provider"
@@ -6352,6 +6434,8 @@ local function BuildSetupUI()
         db.chanauto = checks.chanauto:GetChecked() and true or nil
         db.debug = checks.debug:GetChecked() and true or false
         debugOn = db.debug
+        Jobs.MinimapStore().minimapHide = not checks.minimap:GetChecked() or nil
+        if Jobs.mm then Jobs.mm:Sync() end
         local mode = checks.pay_me:GetChecked() and "me" or (checks.pay_name:GetChecked() and "name" or "provider")
         db.payee = { mode = mode, name = (boxes.payname:GetText():gsub("^%s+", ""):gsub("%s+$", "")) }
         db.collect = nil   -- replaced by "who gets paid"
@@ -6442,7 +6526,70 @@ end
 
 ToggleSetup = function()
     setupWin = setupWin or BuildSetupUI()
-    if setupWin:IsShown() then setupWin:Hide() else setupWin:Show() end
+    if setupWin:IsShown() then setupWin:Hide() else setupWin:Show() Jobs.powerSync() end
+end
+
+----------------------------------------------------------------------
+-- The house conventions every guild add-on shares (1.0.0): ON/OFF, the theme, the minimap button
+----------------------------------------------------------------------
+-- on/off is /si on and /si off; an open Setup window is saved first and read back after, so closing it
+-- doesn't put the old switch back
+function Jobs.SetOn(on)
+    SlashCmdList.SERVICEINVITER(on and "on" or "off")
+end
+function Jobs.powerSync()
+    local sw = Jobs.setupWinRef
+    local on = Opt("enabled") and true or false
+    if sw and sw.power then sw.power:SetLabel(on and "ON" or "OFF") sw.power:SetOn(on) end
+    if Jobs.mm then
+        Jobs.mm:Sync()
+        Jobs.mm.letter:SetAlpha((on and not ServiceInviterDB.stasis) and 1 or 0.4)
+    end
+end
+function Jobs.ShowThemes(owner)
+    Jobs.Kit.ShowThemes(owner)
+    local p = _G.ServiceInviterThemes
+    if p and p.Raise and Jobs.Kit.ThemesShown() then p:Raise() end
+end
+-- where the minimap button's angle and hidden flag are kept
+-- for the tests: the colour a key has now, and whether the customer list is open
+function Jobs.InkNow(key) return INK[key] end
+function Jobs.JobsOpen() return (jobsWin and jobsWin:IsShown()) and true or false end
+function Jobs.MinimapStore()
+    if type(ServiceInviterDB.mm) ~= "table" then ServiceInviterDB.mm = {} end
+    return ServiceInviterDB.mm
+end
+-- left click: the customer list; shift-click: Preview in your chat; right click: on or off; drag: move it
+function Jobs.MakeMinimap()
+    if Jobs.mm then return Jobs.mm end
+    Jobs.mm = Jobs.Kit.MinimapButton({
+        name = "ServiceInviterMinimapButton", letter = "S", angle = 190,
+        store = Jobs.MinimapStore,
+        onLeft = function()
+            if IsShiftKeyDown and IsShiftKeyDown() then SlashCmdList.SERVICEINVITER("preview")
+            else SlashCmdList.SERVICEINVITER("") end
+        end,
+        onRight = function() Jobs.SetOn(not Opt("enabled")) end,
+        tip = function(tt)
+            local T = Jobs.Kit.T
+            tt:AddLine("Service Inviter", T.accent[1], T.accent[2], T.accent[3])
+            if ServiceInviterDB.stasis then tt:AddLine("Stopped (/si start wakes it)", 1, 0.55, 0.3)
+            elseif Opt("enabled") then tt:AddLine("ON", 0.4, 1, 0.4)
+            else tt:AddLine("OFF (nobody is invited)", 1, 0.4, 0.4) end
+            local ok, st = pcall(Stats)
+            if ok and type(st) == "table" then
+                tt:AddDoubleLine("Summoned this session", tostring(st.summoned or 0), 0.8, 0.8, 0.85, 1, 1, 1)
+                tt:AddDoubleLine("Paid this session", tostring(st.paid or 0), 0.8, 0.8, 0.85, 1, 1, 1)
+            end
+            tt:AddLine(" ")
+            tt:AddLine("Left click: customers", T.dim[1], T.dim[2], T.dim[3])
+            tt:AddLine("Right click: turn ON or OFF", T.dim[1], T.dim[2], T.dim[3])
+            tt:AddLine("Shift click: preview your messages", T.dim[1], T.dim[2], T.dim[3])
+            tt:AddLine("Drag: move this button", T.dim[1], T.dim[2], T.dim[3])
+        end,
+    })
+    Jobs.powerSync()
+    return Jobs.mm
 end
 
 ----------------------------------------------------------------------
@@ -6525,15 +6672,38 @@ SlashCmdList["SERVICEINVITER"] = function(arg)
     if cmd == "" or cmd == "jobs" or cmd == "list" then ToggleJobs()
     elseif cmd == "setup" then ToggleSetup()
     elseif cmd == "config" or cmd == "options" or cmd == "settings" then ToggleUI()
-    elseif cmd == "on" then
-        paused = false SetOpt("enabled", true)
-        if ServiceInviterDB.kwwas then SetOpt("kwon", true) ServiceInviterDB.kwwas = nil end
-        P("on (all invites)")
-    elseif cmd == "off" then
-        -- master switch: stops summon/port matching AND keyword invites; /si on restores both
-        if Opt("kwon") then ServiceInviterDB.kwwas = true end
-        SetOpt("enabled", false) SetOpt("kwon", false)
-        P("off (all invites stopped; /si on turns them back on)")
+    elseif cmd == "on" or cmd == "off" or cmd == "toggle" then
+        local on = (cmd == "on") or (cmd == "toggle" and not Opt("enabled"))
+        local sw = Jobs.setupWinRef
+        local open = sw and sw:IsShown()
+        if open then sw.Save() end
+        if on then
+            paused = false SetOpt("enabled", true)
+            if ServiceInviterDB.kwwas then SetOpt("kwon", true) ServiceInviterDB.kwwas = nil end
+            P("on (all invites)")
+        else
+            -- master switch: stops summon/port matching AND keyword invites; /si on restores both
+            if Opt("kwon") then ServiceInviterDB.kwwas = true end
+            SetOpt("enabled", false) SetOpt("kwon", false)
+            P("off (all invites stopped; /si on turns them back on)")
+        end
+        if open then sw.Load() end
+        Jobs.powerSync()
+    elseif cmd == "theme" or cmd == "themes" then
+        if rest == "" then Jobs.ShowThemes(Jobs.setupWinRef and Jobs.setupWinRef:IsShown() and Jobs.setupWinRef or nil)
+        elseif Jobs.Kit.SetTheme(rest) then P("theme: " .. (Jobs.Kit.Current()))
+        else
+            local names = {}
+            for _, t in ipairs(Jobs.Kit.THEMES) do names[#names + 1] = t.name end
+            P("themes: " .. table.concat(names, ", ") .. ", or Custom from /si theme. Now: " .. (Jobs.Kit.Current()))
+        end
+    elseif cmd == "minimap" then
+        local st = Jobs.MinimapStore()
+        st.minimapHide = not st.minimapHide or nil
+        if Jobs.mm then Jobs.mm:Sync() end
+        local sw = Jobs.setupWinRef
+        if sw and sw.checks and sw.checks.minimap then sw.checks.minimap:SetChecked(not st.minimapHide) end
+        P("minimap button " .. (st.minimapHide and "hidden. /si minimap brings it back." or "shown."))
     elseif cmd == "debug" then
         debugOn = not debugOn
         ServiceInviterDB.debug = debugOn
@@ -6837,11 +7007,24 @@ SlashCmdList["SERVICEINVITER"] = function(arg)
             P("summons price " .. (n > 0 and Money(n) or "free") .. " (other services: their tab in /si setup)")
         else P("usage: /si price 25   or   /si price 1g 25s   or   /si price 2g") end
     elseif cmd == "reset" then
+        -- asks first: this erases everything Service Inviter has saved
+        Jobs.Kit.Confirm({
+            title = "Erase everything?",
+            lines = { "Every setting, message and price, your customers, regulars,",
+                "scammers, team, earnings and the theme. Can't be undone.",
+                "Keeps your key bindings and your SI chat tab.",
+                "To start just a new session, use /si session new." },
+            yes = "Erase everything",
+            onYes = function() SlashCmdList.SERVICEINVITER("resetnow") end,
+        })
+    elseif cmd == "resetnow" then
         wipe(lastInvite) wipe(pending) wipe(fragments) inviteTimes = {}
         ServiceInviterDB = {}
+        Jobs.Kit.Load()
+        Jobs.powerSync()
         P("settings reset")
     else
-        P("/si = customers | /si setup = every message and option | /si session = earnings | /si customers = your regulars (/si customers all, /si customers NAME) | /si stats = where, what, when | /si shards 20 = other warlocks' shards | /si worker NAME = one of yours, not a customer | /si workers group | /si why NAME = what it decided about them | /si team = your team and point of contact | /si teamlog = what the copies told each other | /si prices = other sellers and your live price | /si scam NAME = didn't pay, /si scammers (names), /si unscam NAME | /si stop = stasis, /si start | /si preview | /si status = what it hears | /si simcast = test the alert | /si session new | /si collect = who takes the money | /si on | /si off | /si selftest")
+        P("/si = customers | /si setup = every message and option | /si session = earnings | /si customers = your regulars (/si customers all, /si customers NAME) | /si stats = where, what, when | /si shards 20 = other warlocks' shards | /si worker NAME = one of yours, not a customer | /si workers group | /si why NAME = what it decided about them | /si team = your team and point of contact | /si teamlog = what the copies told each other | /si prices = other sellers and your live price | /si scam NAME = didn't pay, /si scammers (names), /si unscam NAME | /si stop = stasis, /si start | /si preview | /si status = what it hears | /si simcast = test the alert | /si session new | /si collect = who takes the money | /si on | /si off | /si toggle | /si settings | /si theme | /si minimap | /si reset = erase everything (asks first) | /si selftest")
     end
 end
 

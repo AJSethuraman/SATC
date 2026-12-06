@@ -1,14 +1,16 @@
-# Service Inviter: hand-over (5 Dec 2026)
+# Service Inviter: hand-over (6 Dec 2026)
 
-**Version 3.9.34.** The source is in the repository `ajsethuraman/satc`, folder `service-inviter/`,
-on branch `claude/sweet-gauss-htg2pz` (head `2d4fafd1`). That branch is not merged to `main`.
+**Version 1.0.0**, the first official release (versions before it, up to 3.9.34, were its own count). The source
+is in the repository `ajsethuraman/satc`, folder `service-inviter/`, on the branch `addons-release`; how it is
+changed and released is `guild-addons/CLAUDE.md`. What 1.0.0 changed: the last section of `docs/DESIGN.md`.
 
 ## Where things are
 
-- **The addon:** `ServiceInviter/ServiceInviter.lua` (most of it) and `ServiceInviter/Services.lua`.
+- **The addon:** `ServiceInviter/ServiceInviter.lua` (most of it) and `ServiceInviter/Services.lua`, after
+  `ServiceInviter/Kit.lua`, the guild add-ons' shared kit (a copy of `guild-addons/kit/Kit.lua`: change the master).
 - **The installer:** `Install-ServiceInviter.bat` is **built** from the source by `python build.py`.
   Never edit it by hand.
-- **Tests:** `pytest -q`, 448 tests, offline (Lua 5.1 through `lupa`, the game faked in
+- **Tests:** `pytest -q`, 468 tests, offline (Lua 5.1 through `lupa`, the game faked in
   `tests/stubs.lua`).
 - **Layout photos:** `python tools/layout/check.py` draws every window from the real code. Run it
   after any change to a window.

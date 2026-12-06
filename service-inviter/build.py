@@ -16,7 +16,7 @@ HERE = Path(__file__).parent
 ADDON = HERE / "ServiceInviter"
 TEMPLATE = HERE / "installer.template.bat"
 OUT = HERE / "Install-ServiceInviter.bat"
-FILES = ["ServiceInviter.toc", "Services.lua", "ServiceInviter.lua"]
+FILES = ["ServiceInviter.toc", "Kit.lua", "Services.lua", "ServiceInviter.lua"]   # Kit.lua: the shared kit (1.0.0)
 
 
 def build() -> bytes:

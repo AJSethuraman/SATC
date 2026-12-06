@@ -8,6 +8,7 @@ from lupa import lua51
 HERE = Path(__file__).parent
 ADDON = HERE.parent / "ServiceInviter" / "ServiceInviter.lua"
 CORE = HERE.parent / "ServiceInviter" / "Services.lua"
+KIT = HERE.parent / "ServiceInviter" / "Kit.lua"   # the guild add-ons' shared kit, loaded first as in the .toc
 CHANAUTO = True   # see Game.__init__
 
 # Python on Windows sets the C library's character rules to the Windows code page at startup, and
@@ -33,6 +34,8 @@ class Game:
         self.lua.execute((HERE / "stubs.lua").read_text(encoding="utf-8"))
         if before:
             self.lua.execute(before)
+        self.lua.eval("function(src) local f = assert(loadstring(src)) f('ServiceInviter', {}) end")(
+            KIT.read_text(encoding="utf-8"))
         self.lua.execute(CORE.read_text(encoding="utf-8"))
         self.lua.execute(ADDON.read_text(encoding="utf-8"))
         # the tests written before 3.9.26 start their customers from a buyer's line in Trade, which

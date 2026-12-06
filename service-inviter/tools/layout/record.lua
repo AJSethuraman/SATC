@@ -52,7 +52,13 @@ local function New(kind, parent, template, font)
   function m.IsShown(self) return self._shown end
   function m.CreateTexture(self) return New("Texture", self) end
   function m.CreateFontString(self, name, layer, font) return New("FontString", self, nil, font) end
-  return setmetatable(o, { __index = function(_, k) return m[k] or function() end end })
+  function m.SetShown(self, v) if v then self:Show() else self:Hide() end end
+  -- the add-on's own fields (lower case) are nil until set, as on a real frame; the game's methods answer
+  return setmetatable(o, { __index = function(_, k)
+    if m[k] then return m[k] end
+    if type(k) == "string" and k:match("^%l") then return nil end
+    return function() end
+  end })
 end
 function CreateFrame(kind, name, parent, template)
   local f = New(kind, parent, template) f._name = name or ""

@@ -33,6 +33,7 @@ def load(before=""):
     L = lua51.LuaRuntime(unpack_returned_tuples=True)
     L.execute((HERE / "record.lua").read_text())
     L.execute(CHANNELS + "\n" + before)
+    L.eval("function(src) local f = assert(loadstring(src)) f('ServiceInviter', {}) end")((ADDON / "Kit.lua").read_text())
     L.execute((ADDON / "Services.lua").read_text())
     L.execute((ADDON / "ServiceInviter.lua").read_text())
     L.execute('ServiceInviterDB.stats = { start = time() - 7200, summoned = 81, ev = 1860, paid = 0, silver = 0 }')

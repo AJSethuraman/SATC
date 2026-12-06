@@ -15,6 +15,7 @@ local function Stub()
       Show = function(self) self._shown = true if self._scripts.OnShow then self._scripts.OnShow(self) end end,
       Hide = function(self) local was = self._shown self._shown = false if was and self._scripts.OnHide then self._scripts.OnHide(self) end end,
       IsShown = function(self) return self._shown end,
+      SetShown = function(self, v) if v then self:Show() else self:Hide() end end,
       SetText = function(self, s) self._text = s end,
       SetTexture = function(self, t) rawset(self, "_tex", t) end,
       SetAlpha = function(self, a) rawset(self, "_alpha", a) end,
@@ -36,7 +37,11 @@ local function Stub()
       SetFontString = function(self, fs) rawset(self, "_fs", fs) end,
       GetFontString = function(self) local fs = rawget(self, "_fs") if not fs then fs = Stub() rawset(self, "_fs", fs) end return fs end,
     }
-    return m[k] or function() end
+    if m[k] then return m[k] end
+    -- the add-on's own fields (lower case: b.text, fs.boxW) are nil until set, as on a real frame; only the
+    -- game's methods (capitalized) answer when the stub has no copy of them
+    if type(k) == "string" and k:match("^%l") then return nil end
+    return function() end
   end })
 end
 FRAMES = {}

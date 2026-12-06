@@ -679,3 +679,28 @@ the group: *"wait this is why but we can sell we have a lock like what's up"*. T
 warlock by warlock: the game won't say where they are; on your list as a customer; not in "Only
 these sell"; too low; or you're set as "Friend summons". It shows in the Advertise preview, the ad
 button's tooltip, and when you press it.
+
+## 1.0.0 (6 Dec 2026): the first official release, on the guild add-ons' kit
+
+The owner decided on 6 Dec 2026 that every guild add-on starts official versioning at 1.0.0, and that DezzStreak and
+Service Inviter launch once they match Marketwright and Craftwright (`guild-addons/CLAUDE.md`, "Versions" and "One way
+of working across the add-ons"). The versions before this (up to 3.9.34) were Service Inviter's own count. Nothing
+compares version numbers: the team's HI message only shows it.
+
+- **The kit.** `ServiceInviter/Kit.lua` is a byte-for-byte copy of `guild-addons/kit/Kit.lua` (never edit the copy;
+  `guild-addons/tests/test_kit_copies.py` fails if it drifts). It loads first and is packed into the installer.
+- **Themes.** The owner's ten picks of 5 Dec 2026 and Custom, Forge the default. Service Inviter's own colour table
+  (`INK`) keeps its names; the surfaces and the accent ("gold" in the code) follow the theme in use, text and status
+  colours don't. Anything painted through `Fill` or `Text` in a themed colour is repainted in place; the toggles and
+  segments repaint themselves. Saved as `ServiceInviterDB.theme = { name, main, accent }`, the way Marketwright keeps it.
+  The Setup header's Theme button, or `/si theme [name]`.
+- **ON/OFF in the Setup header**: the same switch as `/si on` and `/si off` (and Tools > Selling). New: `/si toggle`.
+  An open Setup window is saved before the switch and read back after, so closing it can't put the old value back.
+- **The minimap button** (new): left click opens the customer list (what `/si` opens), right click turns it on or
+  off, shift-click prints Preview in your chat, drag moves it. General > Minimap button, or `/si minimap`, hides it.
+- **`/si reset` asks first** and says it erases everything and keeps only the key bindings and the SI chat tab.
+  It used to erase at once.
+- `/si settings` opens Setup (it always did); the bare `/si` opens the customer list, the main window.
+- Tests: `tests/test_house.py`. The stubs now return nil for a frame's own unset fields (lower case), as the game
+  does; the layout recorder does the same.
+
