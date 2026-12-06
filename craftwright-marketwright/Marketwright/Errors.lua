@@ -82,11 +82,12 @@ end
 local noticed = {}    -- [key]: said in chat this session
 local pending = {}    -- caught before the saved file was read
 
--- Keep one: a new one, or one more of one kept. kind "error" or "check"; key: what makes it the same one.
-local function Keep(kind, key, msg, stack, t)
+-- Keep one: a new one, or one more of one kept. kind "error" or "check"; key: what makes it the same one. ok: a
+-- check's recipes confirmed against the game, "spell,spell,..." (counted toward /cw check's total).
+local function Keep(kind, key, msg, stack, t, ok)
   local d = DB()
   if not d then
-    if #pending < E.KEEP then pending[#pending + 1] = { kind, key, msg, stack, t } end
+    if #pending < E.KEEP then pending[#pending + 1] = { kind, key, msg, stack, t, ok } end
     return nil
   end
   d.errors = type(d.errors) == "table" and d.errors or {}
@@ -95,7 +96,8 @@ local function Keep(kind, key, msg, stack, t)
       if kind == "check" then
         -- a check sent again only when what it found changed
         local same = e.msg == msg and table.concat(e.stack or {}, "\n") == table.concat(stack or {}, "\n")
-        if same then e.n = (e.n or 1) + 1 else e.msg, e.stack, e.n, e.rev = msg, stack, 1, (e.rev or 1) + 1 end
+          and (e.ok or "") == (ok or "")
+        if same then e.n = (e.n or 1) + 1 else e.msg, e.stack, e.ok, e.n, e.rev = msg, stack, ok, 1, (e.rev or 1) + 1 end
       else
         e.n, e.rev = (e.n or 1) + 1, (e.rev or 1) + 1
       end
@@ -105,7 +107,7 @@ local function Keep(kind, key, msg, stack, t)
   end
   d.errorSeq = (d.errorSeq or 0) + 1
   local e = { id = t .. "-" .. d.errorSeq, kind = kind, key = key, msg = msg, stack = stack, n = 1, first = t, last = t,
-              v = Versions(), rev = 1 }
+              v = Versions(), rev = 1, ok = ok }
   d.errors[#d.errors + 1] = e
   -- past KEEP, the one seen longest ago goes (checks are a handful, one per profession)
   while #d.errors > E.KEEP do
@@ -120,7 +122,7 @@ local function Flush()
   if not (pending[1] and DB()) then return end
   local list = pending
   pending = {}
-  for _, p in ipairs(list) do Keep(p[1], p[2], p[3], p[4], p[5]) end
+  for _, p in ipairs(list) do Keep(p[1], p[2], p[3], p[4], p[5], p[6]) end
 end
 
 -- An error: kept, logged once, and a line in chat only with the notice on.
@@ -144,12 +146,14 @@ function MW.Caught(err, where)
   pcall(Catch, err, { where and ("caught in " .. tostring(where)) or "caught by a guard" })
 end
 
--- Craftwright's check of its book against the game (Book.lua): one per profession, replaced by the next.
-function E.Report(key, msg, lines)
+-- Craftwright's check of its book against the game (Book.lua): one per profession, replaced by the next. ok: the
+-- recipes of that profession this account has confirmed, "spell,spell,...".
+function E.Report(key, msg, lines, ok)
   Flush()
   local out = {}
   for i = 1, math.min(E.STACK_LINES, #(lines or {})) do out[i] = Clean(lines[i]):sub(1, E.LINE_MAX) end
-  return Keep("check", tostring(key), Clean(msg):sub(1, E.MSG_MAX), out, I.Now())
+  ok = type(ok) == "string" and ok:match("^[%d,]+$") and ok or nil
+  return Keep("check", tostring(key), Clean(msg):sub(1, E.MSG_MAX), out, I.Now(), ok)
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -207,11 +211,13 @@ E.Watch()
 local function Collector() return MW.Record and MW.Record.Collector() or false end
 local function Heard() return MW.Record and MW.Record.HeardCollector and MW.Record.HeardCollector() end
 
+E.OK = "#ok "   -- the line that carries a check's confirmed recipes: not a finding, not cut to E.LINE_MAX
 function E.Text(e)
   local head = table.concat({ e.id, MW.Me(), e.v or "", e.kind or "error", e.rev or 1, e.n or 1, e.first or 0,
                               e.last or 0, (tostring(e.msg or ""):gsub("[%c]", " ")) }, "\t")
   local lines = {}
   for i, l in ipairs(e.stack or {}) do lines[i] = (tostring(l):gsub("[%c]", " ")) end
+  if e.ok then lines[#lines + 1] = E.OK .. e.ok end   -- a check's confirmed recipes, last
   return lines[1] and (head .. "\n" .. table.concat(lines, "\n")) or head
 end
 
@@ -246,9 +252,14 @@ local function GotErr(sender, text)
   if not id or (kind ~= "error" and kind ~= "check") then return end
   by = by ~= "" and by or sender
   rev = tonumber(rev)
-  local stack = {}
+  local stack, ok = {}, nil
   for l in (rest or ""):gmatch("[^\n]+") do
-    if #stack < E.STACK_LINES then stack[#stack + 1] = l:sub(1, E.LINE_MAX) end
+    if kind == "check" and l:sub(1, #E.OK) == E.OK then
+      local list = l:sub(#E.OK + 1)
+      if list:match("^[%d,]+$") then ok = list end
+    elseif #stack < E.STACK_LINES then
+      stack[#stack + 1] = l:sub(1, E.LINE_MAX)
+    end
   end
   local d = DB()
   if not d then return end
@@ -265,8 +276,8 @@ local function GotErr(sender, text)
     end
   end
   if rev >= (x.rev or 0) then
-    x.v, x.kind, x.rev, x.n, x.first, x.last, x.msg, x.stack, x.from =
-      v, kind, rev, tonumber(n), tonumber(first), tonumber(last), msg:sub(1, E.MSG_MAX), stack, sender
+    x.v, x.kind, x.rev, x.n, x.first, x.last, x.msg, x.stack, x.from, x.ok =
+      v, kind, rev, tonumber(n), tonumber(first), tonumber(last), msg:sub(1, E.MSG_MAX), stack, sender, ok
   end
   while #d.errorsIn > E.IN_KEEP do
     local old = 1
@@ -277,6 +288,18 @@ local function GotErr(sender, text)
   if S and S.Send then
     S.Send(K_ERR_GOT, Short(by) .. "#" .. id, function() return by .. "\t" .. id .. "\t" .. (x.rev or rev) end)
   end
+end
+
+-- The recipes guildmates' checks confirmed against the game, on the collector: { [spell] = who }.
+function E.Confirmed()
+  local out, d = {}, DB()
+  if not (d and Collector()) then return out end
+  for _, x in ipairs(type(d.errorsIn) == "table" and d.errorsIn or {}) do
+    if x.kind == "check" and type(x.ok) == "string" then
+      for sp in x.ok:gmatch("%d+") do out[tonumber(sp)] = out[tonumber(sp)] or x.by end
+    end
+  end
+  return out
 end
 
 local function GotErrAck(_, text)

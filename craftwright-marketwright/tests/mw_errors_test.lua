@@ -270,6 +270,25 @@ check(line and line:find("just now, 15 times, Jesus Macy, Mate One and 1 more:",
 check(said("   Marketwright/AH.lua:50: in function `Buy'; Marketwright 1.1.1") or said("Marketwright 1.1.2"), "where, and the versions")
 check(said("Third Three: Craftwright/UI.lua:9: something else"), "one person's, under their name")
 check(said("recipe book, ") and said("Mate One: Craftwright Tailoring: 212 checked, 3 differ"), "the recipe book checks, by who")
+-- a check carries the recipes it confirmed: kept apart from what it found, and counted toward Craftwright's total
+HANDLER.E("Other", report("200-9", "Other Two", 1, 1, "Craftwright Mining: 18 checked, all match the book", "check", "#ok 2657,2658"))
+HANDLER.E("Mate", report("100-2", "Mate One", 2, 1, "Craftwright Tailoring: 212 checked, 2 differ", "check", "Bolt (1): not in the book\n#ok 2385,1244431"))
+local conf = E.Confirmed()
+check(conf[2657] == "Other Two" and conf[2658] and conf[2385] == "Mate One" and conf[1244431], "the confirmed recipes, by who")
+local xin
+for _, k in ipairs(got) do if k.id == "100-2" then xin = k end end
+check(xin and xin.ok == "2385,1244431" and #xin.stack == 1 and xin.stack[1] == "Bolt (1): not in the book", "the list isn't a finding")
+HANDLER.E("Other", report("200-8", "Other Two", 1, 1, "Craftwright Cooking: 1 checked", "check", "#ok 12,abc"))
+HANDLER.E("Other", report("200-7", "Other Two", 2, 5, "an error", nil, "#ok 13"))
+check(not E.Confirmed()[12] and not E.Confirmed()[13], "a list that isn't numbers, or on an error: not counted")
+-- this copy's own check: sent with its list, last; sent again only when the list grows
+local mine = E.Report("book:Mining", "Craftwright Mining: 2 checked, all match the book", {}, "2657,2658")
+check(mine and mine.ok == "2657,2658" and E.Text(mine):find("\n#ok 2657,2658$"), "sent with the list (got " .. tostring(mine and E.Text(mine)) .. ")")
+local again = E.Report("book:Mining", "Craftwright Mining: 2 checked, all match the book", {}, "2657,2658")
+check(again.rev == 1 and again.n == 2, "the same list again: not sent again")
+again = E.Report("book:Mining", "Craftwright Mining: 2 checked, all match the book", {}, "2657,2658,2659")
+check(again.rev == 2, "more confirmed: sent again")
+check(E.Report("book:X", "m", {}, "1,x").ok == nil, "not numbers: no list")
 check(not said("waiting to send"), "the collector sends nothing")
 -- at most E.IN_KEEP kept
 for i = 1, E.IN_KEEP + 5 do HANDLER.E("Many", report("9-" .. i, "Many", 1, 1, "x" .. i)) end
