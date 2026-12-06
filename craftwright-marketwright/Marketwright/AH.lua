@@ -192,7 +192,7 @@ local sweep, lastSweep, userBrowse, sending = nil, nil, nil, false
 local swept = {}
 function AH.OnSwept(fn) swept[#swept + 1] = fn end
 function AH.Sweeping() if sweep then return sweep.at, sweep.pages end end
-function AH.LastSweep() if lastSweep then return lastSweep.at, lastSweep.took, lastSweep.seen end end
+function AH.LastSweep() if lastSweep then return lastSweep.at, lastSweep.took, lastSweep.seen, lastSweep.pages end end
 -- seconds before a sweep may use the list again after you browsed yourself, or nil
 function AH.BrowseQuiet()
   if not userBrowse then return nil end
@@ -261,7 +261,7 @@ function AH.SweepEnd(done)
   if not s then return end
   sweep = nil
   if not done then return end
-  lastSweep = { at = GetTime(), took = GetTime() - s.at, seen = s.seen }
+  lastSweep = { at = GetTime(), took = GetTime() - s.at, seen = s.seen, pages = s.pages }
   I.Log("sweep: %d things in %d pages, %.1f s", s.seen, s.pages, lastSweep.took)
   for _, fn in ipairs(swept) do pcall(fn, lastSweep.took, s.seen) end
 end

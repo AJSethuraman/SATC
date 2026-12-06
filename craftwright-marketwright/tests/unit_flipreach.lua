@@ -12,6 +12,9 @@ FireEvent("ADDON_LOADED", "Craftwright")
 CraftwrightDB.autoTravel = false
 CraftwrightDB.autoRefresh = false
 FireEvent("PLAYER_LOGIN")
+-- all under a vendor's price today: what's tested is which of those are watched (only cloth and those are, 0.8.24)
+CraftwrightDB.flipSeen = {}
+for id in pairs(ITEMS) do CraftwrightDB.flipSeen[id] = CW.Now() end
 CraftwrightDB.flipMin, CraftwrightDB.flipMinGear = 100, 1000
 Advance(0.1)
 local fails = 0

@@ -2301,11 +2301,25 @@ end
 -- Watched: stackables whose lowest is under what a vendor pays or near it (a search shows every listing, so how many
 -- are under), and gear under it by at least a click's worth. A stackable whose best case can't make your minimum
 -- isn't watched, until a newer full scan says it could. A sweep finds the rest between.
+-- Only cloth and what was under a vendor's price in the last day: the sweep sees every item's lowest about once a
+-- minute, so a long watch list (223, about 4 minutes round at best) found nothing the sweep didn't. The sweeps take
+-- most of the house's turns (45 s of every 55 on 5 Dec), and the watch has the gaps. The owner chose this, 5 Dec 2026.
+CW.WATCH_RECENT = 24 * 3600
+
+-- An item seen under a vendor's price (a sweep's find, or a check): watched for a day.
+function CW.FlipSeen(id)
+  if not (DB and id) then return end
+  DB.flipSeen = DB.flipSeen or {}
+  DB.flipSeen[id] = CW.Now()
+end
+
 function CW.FlipWatchList()
   local mw = MW()
   if not (mw and mw.I and mw.I.Items and mw.Item) then return {} end
   local ok, items = pcall(mw.I.Items)
   local cand = {}
+  local seen, now = DB.flipSeen or {}, CW.Now()
+  for id, t in pairs(seen) do if now - t > CW.WATCH_RECENT then seen[id] = nil end end
   for id in pairs(ok and items or {}) do
     local low, listed = mw.Item(id)
     local sell = DB.sellPrices and DB.sellPrices[id]
@@ -2314,7 +2328,7 @@ function CW.FlipWatchList()
     if low and (listed or 0) > 0 and sell and sell > 0 and floor
        and ((not single and low < sell * WATCH_NEAR and (CW.FlipReach(id, sell, low) or floor) >= floor)
             or (single and sell - low >= floor)) then
-      cand[#cand + 1] = { id = id, r = low / sell }
+      if seen[id] or CW.IsCloth(id) then cand[#cand + 1] = { id = id, r = low / sell } end
     end
   end
   table.sort(cand, function(a, b) if a.r ~= b.r then return a.r < b.r end return a.id < b.id end)
@@ -2545,6 +2559,7 @@ function CW.FlipLooked(ids)
           local ready
           for _, r in ipairs(S.flips and S.flips.rows or {}) do if r.id == id and CW.FlipIsReady(r) then ready = true end end
           if not ready then S.flipHot[id] = now end
+          CW.FlipSeen(id)
         end
       end
     end
@@ -2686,6 +2701,7 @@ function CW.FlipLive(row, kind, ls, go, quiet)
       or ("None under the vendor price now: " .. CW.ItemName(row.id)), "bad")
   else
     row.live = live
+    CW.FlipSeen(row.id)
     -- the one that makes most is what a click (or the key) buys
     local fr = S.flipReady
     if not (quiet and fr and fr ~= row and fr.live and GetTime() - fr.live.at < FLIP_FRESH and (fr.profit or 0) >= row.profit) then

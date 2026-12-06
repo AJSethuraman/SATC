@@ -3367,9 +3367,9 @@ local function BuildShop()
   sf.status:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     GameTooltip:SetText("Between full scans", 1, 1, 1)
-    Line("The game allows a full scan every 15 minutes. In between, single searches keep the lists here current, one every few seconds while nothing you clicked is waiting:", T.dim)
+    Line("The game allows a full scan every 15 minutes. In between, a sweep of the whole house's list about once a minute finds what's under a vendor's price. Single searches go in the gaps, while nothing you clicked is waiting:", T.dim)
     Line("  The vendor flips listed here, so a press buys: each once a minute.", T.dim)
-    Line("  Likely vendor flips: things listed at or near what a vendor pays, round and round, cloth every other search.", T.dim)
+    Line("  Cloth near a vendor's price, and anything under one in the last day. Cloth every other search.", T.dim)
     Line("  The money list's rows on screen, when it's open: each craft every 2 minutes, its materials every 5.", T.dim)
     Line("They wait a few seconds while you use the auction house's own search.", T.dim)
     local st = self.info
@@ -3504,10 +3504,24 @@ function UI.WatchStatus()
     out.ago = d < 60 and (d .. "s") or (math.floor(d / 60) .. "m")
   end
   local what
+  -- the sweep has most of the house's turns: which page, of how many last time
+  local A0 = mw0 and mw0.AH
+  local okW, sweepAt, page = false, nil, nil
+  if A0 and A0.Sweeping then okW, sweepAt, page = pcall(A0.Sweeping) end
+  local lastAt0, lastPages
+  if A0 and A0.LastSweep then
+    local okL, at, _, _, pages = pcall(A0.LastSweep)
+    if okL then lastAt0, lastPages = at, pages end
+  end
+  local nextIn = lastAt0 and math.max(0, math.ceil(lastAt0 + CW.SWEEP_EVERY - GetTime())) or nil
   if CW.Selling() then
     what = "Paused while you list"
+  elseif okW and sweepAt then
+    what = "Sweeping, page " .. (page or 1) .. (lastPages and lastPages >= (page or 1) and (" of " .. lastPages) or "")
   elseif items + money == 0 then
-    what = not CW.FlipsOn() and "Flips off: nothing watched" or "Nothing to watch yet"
+    if not CW.FlipsOn() then what = "Flips off: nothing watched"
+    elseif nextIn and nextIn > 0 then what = "Next sweep in " .. nextIn .. "s"
+    else what = "Nothing to watch yet" end
   else
     -- what's happening now, so it's plain it moves: the count goes up with each one checked
     local rf = S.refresh

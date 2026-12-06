@@ -2,7 +2,7 @@
 ## Title: Marketwright
 ## Notes: Your own auction house data: a full scan when you open the auction house, every item's prices, how many of each sell a day, shared with guildmates who have it. /mw
 ## Author: AJ
-## Version: 0.7.17
+## Version: 0.7.18
 ## SavedVariables: MarketwrightDB
 
 Marketwright.lua
