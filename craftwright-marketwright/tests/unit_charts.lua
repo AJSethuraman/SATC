@@ -136,7 +136,31 @@ for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text ~=
 txt = table.concat(all, "|")
 check(txt:find("PRICE NOW", 1, true) and txt:find("SOLD EACH 6 HOURS", 1, true), "3 days: the page, with the last 3 days' graphs (got " .. txt:sub(1, 300) .. ")")
 overflow("days")
+-- under each graph: every block's hour, then each day's name across its blocks, a faint line where a day starts. The
+-- owner, 6 Dec 2026, when the day's name stood in for 12a: "the sun has 23, but sat has none?"
+local g1 = MarketwrightCharts.g1
+local hours, dayLabels = 0, {}
+for _, fs in ipairs(g1.labels) do
+  if fs:IsShown() then
+    if fs.text:find("^%d+[ap]$") then hours = hours + 1 else dayLabels[#dayLabels + 1] = fs end
+  end
+end
+local spans = MC.BlockDays(d.blocks)
+check(hours == 12, "an hour under every block (got " .. hours .. ")")
+check(#dayLabels == #spans and #spans >= 3, "a name for each day (got " .. #dayLabels .. " for " .. #spans .. ")")
+local lines = 0
+for _, l in ipairs(g1.days) do if l:IsShown() then lines = lines + 1 end end
+check(lines == #spans - 1, "a line where each day after the first starts (got " .. lines .. ")")
+local first = spans[2]
+check(first and d.blocks[first.first] and os.date("%H", d.blocks[first.first].t) == "00", "a day starts at 12a")
+-- a block scans saw under half of: drawn pale
+check(g1.bars[5]:IsShown() and not g1.bars[5].pale and not g1.bars[7].pale, "half seen or more: drawn as usual")
+m.pairs["Di@1"] = { a = t5 + 5 * B, b = t5 + 5 * B + 3600, enc = "csv", data = "2853:2" }   -- 1 hour of block 10
+CW.UI.ShowChart(rows[1], "days")
+check(g1.bars[10]:IsShown() and g1.bars[10].pale, "1 hour of 6 seen: pale")
+m.pairs["Di@1"] = nil
 CW.UI.ShowChart(rows[1], "week")
+for _, l in ipairs(g1.days) do check(not l:IsShown(), "no day lines on the week") end
 overflow("week again")
 -- any item: its own chart, opened from a right-click at the auction house, Ctrl+right-click anywhere, or /mw price
 ITEMS[3355] = { name = "Wild Steelbloom", icon = 1, stack = 20, sell = 1 }

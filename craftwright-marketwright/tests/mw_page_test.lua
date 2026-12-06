@@ -136,7 +136,7 @@ end
 MC.Show(858, nil, "days")
 local tx, ex = Texts()
 check(ex["SOLD EACH 6 HOURS"] and ex["PRICE EACH"] and not ex["SOLD A DAY"], "the last 3 days: its graphs")
-check(ex["Typical: the middle of the cheapest 15%. Blank blocks had no scan."], "the 3 days' note")
+check(ex["Typical: middle of the cheapest 15%. Blank: no scan. Pale: few scans."], "the 3 days' note")
 check(ex["The last 3 days: none seen sold."], "no stretches between scans: none seen sold, not about 0")
 MC.Show(858, nil, "table")
 tx, ex = Texts()

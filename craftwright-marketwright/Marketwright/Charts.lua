@@ -284,6 +284,8 @@ local CH_W, CH_H = 460, 392
 local CIW = CH_W - 2 * P
 local BAR_H = 96   -- Your sales' bars
 local G_H = 78     -- an item's two graphs
+local LABEL_ROW = 13  -- the 3 days: the second line of labels under a graph (the days), this far under the first
+local FAINT_A = 0.35 -- a pale bar's strength
 local GUT = 44     -- the graphs' left edge: room for the price scale (both graphs, so their days line up)
 local cf
 local shownId, shownOpts, chartMode   -- the item shown and how ("week", "days", "table"); nil id: your sales
@@ -301,25 +303,27 @@ local function MakeChart(parent, y, h, x0)
   c.h, c.x0 = h, x0 or 0
   c.w = CIW - c.x0
   c.bars, c.mine, c.vals, c.labels, c.dots, c.lines, c.marks, c.scale, c.grid = {}, {}, {}, {}, {}, {}, {}, {}, {}
+  c.days = {}   -- faint lines where a day starts (C.Midnights)
   return c
 end
 
-local function Labels(c, list)   -- list: { { x (0-1 across what's drawn), text, width } }
+local function Labels(c, list)   -- list: { { x (0-1 across what's drawn), text, width, row (2: the line under) } }
   for i, l in ipairs(list) do
     local fs = c.labels[i]
     if not fs then fs = Text(c, "GameFontHighlightSmall", 60, "CENTER", T.dim) c.labels[i] = fs end
     fs:SetWidth(l[3] or 56)
     fs.boxW = l[3] or 56
     fs:ClearAllPoints()
-    fs:SetPoint("TOP", c, "BOTTOMLEFT", c.x0 + l[1] * c.w, -2)
+    fs:SetPoint("TOP", c, "BOTTOMLEFT", c.x0 + l[1] * c.w, l[4] == 2 and -LABEL_ROW - 2 or -2)
     Fit(fs, l[2])
     fs:Show()
   end
   for i = #list + 1, #c.labels do c.labels[i]:Hide() end
 end
 
--- Bars: n values (nil: none), labels over them (or none), and a part of each in green (mine).
-local function SetBars(c, values, labels, mine, n)
+-- Bars: n values (nil: none), labels over them (or none), and a part of each in green (mine). faint[i]: a bar
+-- drawn pale, its count too (a block scans saw too little of to go on).
+local function SetBars(c, values, labels, mine, n, faint)
   n = n or #values
   local colw = c.w / n
   local max = 0
@@ -334,6 +338,9 @@ local function SetBars(c, values, labels, mine, n)
     b:ClearAllPoints() m:ClearAllPoints() t:ClearAllPoints()
     local x = c.x0 + (i - 1) * colw
     local v = i <= n and values[i] or nil
+    local pale = faint and faint[i] and true or false
+    b.pale = pale
+    Kit.Paint(b, T.accentD, pale and FAINT_A or 1)
     if v and v > 0 and max > 0 then
       local hh = math.max(1, room * v / max)
       b:SetPoint("BOTTOMLEFT", c, "BOTTOMLEFT", x + gap, 0)
@@ -356,7 +363,7 @@ local function SetBars(c, values, labels, mine, n)
       t:SetWidth(math.min(54, colw - 2))
       t.boxW = math.min(54, colw - 2)
       Fit(t, labels[i] or "")
-      Color(t, v and T.text or T.faint)
+      Color(t, (v and not pale) and T.text or T.faint)
       t:Show()
     else
       t:Hide()
@@ -548,20 +555,51 @@ local function Place(anchor)
   cf:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
 end
 
+local Midnights   -- below
+
 local function DayLabels(c, days)
   local list = {}
   for i, d in ipairs(days) do list[i] = { (i - 0.5) / #days, DayName(d.day), 54 } end
   Labels(c, list)
+  Midnights(c, {}, #days)
 end
 
--- Under each 6-hour block: the day's name where a day starts, the hour otherwise.
-local function BlockLabels(c, blocks)
-  local list = {}
+-- Under each 6-hour block its hour (12a, 6a, 12p, 6p), and under those each day's name across that day's blocks, with
+-- a faint line up the graph where a day starts. Until 6 Dec 2026 the day's name stood in for 12a, so "Sun 23" read as
+-- Sunday's sales when it was midnight to 6am's (the owner: "the sun has 23, but sat has none?").
+function C.BlockDays(blocks)
+  local days = {}
   for k, b in ipairs(blocks) do
-    local h = tonumber(date("%H", b.t))
-    list[k] = { (k - 0.5) / #blocks, h == 0 and date("%a", b.t) or HourName(b.t), 32 }
+    local name = date("%a", b.t)
+    local d = days[#days]
+    if d and d.name == name then d.last = k else days[#days + 1] = { name = name, first = k, last = k } end
+  end
+  return days
+end
+
+function Midnights(c, ks, n)
+  for i, k in ipairs(ks) do
+    local l = c.days[i] or Tex(c, "BORDER", T.line)
+    c.days[i] = l
+    Kit.Paint(l, T.line, 0.9)
+    l:ClearAllPoints()
+    l:SetPoint("BOTTOMLEFT", c, "BOTTOMLEFT", c.x0 + (k - 1) / n * c.w, 0)
+    l:SetSize(1, c.h)
+    l:Show()
+  end
+  for i = #ks + 1, #c.days do c.days[i]:Hide() end
+end
+
+local function BlockLabels(c, blocks)
+  local list, n, starts = {}, #blocks, {}
+  for k, b in ipairs(blocks) do list[k] = { (k - 0.5) / n, HourName(b.t), 32 } end
+  for _, d in ipairs(C.BlockDays(blocks)) do
+    local span = d.last - d.first + 1
+    list[#list + 1] = { (d.first - 1 + span / 2) / n, d.name, math.max(32, span * c.w / n - 4), 2 }
+    if d.first > 1 then starts[#starts + 1] = d.first end
   end
   Labels(c, list)
+  Midnights(c, starts, n)
 end
 
 -- A key: a heading, then a coloured square and its words for each line or bar, one after another. items: { { colour,
@@ -863,7 +901,7 @@ end
 -- ("week") or 6 hours at a time for the last 3 days ("days"). The y under them, and the note to end on.
 function C.ShowGraphs(id, opts, mode, y)
   C.GraphsShown(true)
-  local sold, labels, mine, n = {}, {}, {}, 0
+  local sold, labels, mine, faint, n = {}, {}, {}, {}, 0
   local low, typ, cost = {}, {}, {}
   local sum, xlabels
   if mode == "days" then
@@ -872,6 +910,7 @@ function C.ShowGraphs(id, opts, mode, y)
     for k, b in ipairs(data.blocks) do
       sold[k], mine[k] = b.sold, b.mine
       labels[k] = b.sold and Num(b.sold) or ""
+      faint[k] = b.sold and (b.cover or 0) < b.hours / 2 or nil   -- scans saw under half of it: a guess, drawn pale
     end
     for _, pt in ipairs(data.prices) do
       local k = n
@@ -902,9 +941,10 @@ function C.ShowGraphs(id, opts, mode, y)
   y = y - 16
   cf.g1:ClearAllPoints()
   cf.g1:SetPoint("TOPLEFT", P, y)
-  SetBars(cf.g1, sold, labels, mine, n)
+  SetBars(cf.g1, sold, labels, mine, n, faint)
   xlabels(cf.g1)
-  y = y - G_H - 20
+  local under = mode == "days" and 20 + LABEL_ROW or 20   -- the 3 days: hours, then days, under each graph
+  y = y - G_H - under
   local key = { { T.text, "Lowest" }, { T.blue, "Typical" } }
   if opts.cost then key[3] = { T.bad, "Materials" } end
   Legend(cf.gh2, cf.lg2, y, "PRICE EACH", key)
@@ -913,12 +953,12 @@ function C.ShowGraphs(id, opts, mode, y)
   cf.g2:SetPoint("TOPLEFT", P, y)
   SetLines(cf.g2, { { low, T.text }, { typ, T.blue }, { cost, T.bad } }, { series = 1, every = mode ~= "days", w = cf.g2.w / n - 2 })
   xlabels(cf.g2)
-  y = y - G_H - 20
+  y = y - G_H - under
   cf.gsum:ClearAllPoints()
   cf.gsum:SetPoint("TOPLEFT", P, y)
   Fit(cf.gsum, sum)
   y = y - 16
-  return y, mode == "days" and "Typical: the middle of the cheapest 15%. Blank blocks had no scan."
+  return y, mode == "days" and "Typical: middle of the cheapest 15%. Blank: no scan. Pale: few scans."
     or "Typical: the middle of the cheapest 15%. Blank days had no scan."
 end
 
