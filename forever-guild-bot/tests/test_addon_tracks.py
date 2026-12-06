@@ -137,6 +137,29 @@ def test_the_newest_full_release_is_the_highest_x_y_0_tag_on_the_release_branch(
     assert A.full_release(g, repo, "next").tag == "Gizmo-1.2.0"
 
 
+def test_a_side_branch_merged_after_the_release_does_not_count_as_having_it(tmp_path):
+    """Codex on PR #500: a branch forked before the full-release tag and merged after it brings commits into
+    tag..release that never had the release. Someone holding one of those copies has not got the release; the
+    merge that combines them has it."""
+    repo = tmp_path / "repo"
+    g = _gizmo()
+    _addon_repo(repo, version="1.0.0")
+    fork = _git(repo, "rev-parse", "HEAD")
+    _addon_repo(repo, lua="print(2)", note="Gizmo: a boss", version="1.1.0")
+    _tag(repo, "Gizmo-1.1.0", "A boss")
+    _git(repo, "checkout", "-q", "-b", "side", fork)
+    (repo / "addons-src" / "Gizmo" / "Extra.lua").write_text("print('x')", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "Gizmo: an extra file, started before 1.1.0")
+    side = A.build_of(g, repo, "side")
+    _on(repo, "main")
+    _git(repo, "merge", "-q", "--no-ff", "--no-edit", "side")
+    full = A.full_release(g, repo, "main")
+    assert not A.has_release(full, side, None) and not A.has_release(full, side, "1.0.0")
+    assert A.has_release(full, A.build_of(g, repo, "main"), None)       # the merge: 1.1.0 plus the extra file
+    assert A.has_release(full, A.build_of(g, repo, "Gizmo-1.1.0"), None)
+
+
 # ---- which track a player gets ----------------------------------------------------------------------------------
 
 def test_a_tester_gets_the_test_copy_while_it_is_ahead_and_everyone_else_the_release(tmp_path, monkeypatch):

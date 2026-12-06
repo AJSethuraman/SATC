@@ -281,7 +281,7 @@ class FullRelease:
     tag: str                  # e.g. Marketwright-1.1.0
     version: str              # 1.1.0
     notes: list               # the tag's message, one line each: what's new since the last full release
-    builds: tuple             # the add-on folder's hash at the tag and at every later change on the release branch
+    builds: tuple             # the add-on folder's hash at the tag and at every release commit built on top of it
 
 
 def full_release(addon: Addon, root: Path | None = None, ref: str = "released") -> FullRelease | None:
@@ -295,8 +295,14 @@ def full_release(addon: Addon, root: Path | None = None, ref: str = "released") 
         return None
     tag = best[1]
     commit = _git(root, "rev-parse", f"{tag}^{{commit}}").decode().strip()
-    later = _git(root, "rev-list", f"{commit}..{ref}", "--", addon.folder).decode().split()
-    builds = tuple(_git(root, "rev-parse", *[f"{c}:{addon.folder}" for c in (commit, *later)]).decode().split())
+    # Only commits descended from the tagged one: a side branch forked before the release and merged after it
+    # brings commits into the range that never had the release (Codex, PR #500). Every such commit, not only
+    # those that changed the folder, so a merge's own result is counted whatever git's history simplification does.
+    later = _git(root, "rev-list", "--ancestry-path", f"{commit}..{ref}").decode().split()
+    found = subprocess.run(["git", "-C", str(root), "cat-file", "--batch-check"], capture_output=True, check=True,
+                           timeout=120, input="".join(f"{c}:{addon.folder}\n" for c in (commit, *later)).encode())
+    builds = tuple(dict.fromkeys(line.split()[0] for line in found.stdout.decode().splitlines()
+                                 if line.split()[1:2] == ["tree"]))
     kind, _, text = _git(root, "for-each-ref", "--format=%(objecttype)%00%(contents)",
                          f"refs/tags/{tag}").decode("utf-8", "replace").partition("\0")
     notes = []
