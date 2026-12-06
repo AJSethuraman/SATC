@@ -999,12 +999,13 @@ end
 -- What a route step spends: one line per material, with the made ones' raw materials under them.
 -- { lines = { {id, qty, owned, buy, unit, kind, t, cost, made, crafts, indent} }, buy (total to buy), back (what
 -- the crafts sell back for), crafts }
-function CW.StepBreakdown(st)
+-- held: what earlier steps of the same route already use of what you have (CW.PlanMoney), so it isn't counted twice.
+function CW.StepBreakdown(st, held)
   local r = K.Known.Recipe(st.spell)
   local out = { lines = {}, buy = 0, back = 0, crafts = math.ceil(st.crafts - 1e-9), unpriced = false }
   if not r then return out end
   local n = out.crafts
-  local held = {}
+  held = held or {}
   local function add(id, qty, indent)
     local bags, bank, mail = CW.Held(id)
     local have = (bags + bank + mail) - (held[id] or 0)
@@ -1039,11 +1040,47 @@ function CW.StepBreakdown(st)
   if r.item then
     local made = n * (r.makes or 1)
     local each, how, m, onAH, _, perDay, from = CW.Resale(r.item, made)
+    local vendor = CW.SellPrice(r.item) or 0
+    -- what sells at the AH counts at your share (ahTrust), never under what a vendor pays: as the route is planned
+    local trust = DB.ahTrust or 1
+    if (onAH or 0) > 0 and trust < 1 then
+      local low = (each * made - (made - onAH) * vendor) / onAH
+      each = (onAH * math.max(vendor, low * trust) + (made - onAH) * vendor) / made
+      out.backTrust = trust
+    end
     out.back = math.floor(each * made)
-    out.backHow, out.backMarket, out.backOnAH, out.backMade, out.backVendor = how, m, onAH, made, CW.SellPrice(r.item) or 0
+    out.backHow, out.backMarket, out.backOnAH, out.backMade, out.backVendor = how, m, onAH, made, vendor
     out.backPerDay, out.backFrom = perDay, from
   end
   return out
+end
+
+-- A route's money, step by step in its order, the one set of figures every window shows: whole crafts, what you
+-- have used first (by the first step that needs it), what buying the rest costs now, what the crafts bring back.
+-- Each step gets st.bd (its breakdown, with learn, the recipes to learn, and net = buy + learn - back); the plan gets
+-- plan.money, the totals ({ buy, learn, back, net, unpriced = steps with a price missing }).
+function CW.PlanMoney(plan)
+  if not plan then return nil end
+  local held, tot = {}, { buy = 0, learn = 0, back = 0, net = 0, unpriced = 0 }
+  for _, st in ipairs(plan.steps or {}) do
+    local b = CW.StepBreakdown(st, held)
+    b.learn = st.learnCost or 0
+    b.net = b.buy + b.learn - b.back
+    st.bd = b
+    tot.buy, tot.learn, tot.back, tot.net = tot.buy + b.buy, tot.learn + b.learn, tot.back + b.back, tot.net + b.net
+    if b.unpriced then tot.unpriced = tot.unpriced + 1 end
+  end
+  plan.money = tot
+  return tot
+end
+
+-- One step's figures: from its route's last CW.PlanMoney, else worked out on its own.
+function CW.StepMoney(st)
+  if st.bd then return st.bd end
+  local b = CW.StepBreakdown(st)
+  b.learn = st.learnCost or 0
+  b.net = b.buy + b.learn - b.back
+  return b
 end
 
 -- Runs fn with the plan pricing from CW.LiveUnit, and without the recipes you skipped.

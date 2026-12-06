@@ -300,11 +300,15 @@ finding("step-tooltip-earns-and-net-disagree", function()
     if rawget(f, "st") and f:IsVisible() and f.scripts.OnEnter and f.scripts.OnClick then f.scripts.OnEnter(f) tip = table.concat(TIP, "\n") break end
   end
   need(tip, "a route row's tooltip")
-  local earns = tip:match("Earns ([%dgsc ]-) after")
-  local net = tip:match("Net  |  %-?([%dgsc ]+)")
-  need(earns and net, "both figures in the tooltip:\n" .. tip)
+  -- since Craftwright 0.8.15 the tooltip gives its money once, at the bottom: one Earns or Costs line, and it says
+  -- the AH sales were counted at 3/4
+  local answers = 0
+  for l in (tip .. "\n"):gmatch("([^\n]*)\n") do
+    if l:find("^Earns  |") or l:find("^Costs  |") or l:find("^Net  |") or l:find(" after ") then answers = answers + 1 end
+  end
+  need(answers > 0, "a money answer in the tooltip:\n" .. tip)
   local explains = tip:lower():find("3/4", 1, true) or tip:lower():find("quarter", 1, true)
-  return earns == net or explains ~= nil
+  return answers == 1 and explains ~= nil
 end)
 
 ---------------------------------------------------------------------------------------------------------------------

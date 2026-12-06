@@ -204,7 +204,7 @@ end
 
 -- Every material of a step: how many, what you own, the price each and where it's from, what buying the rest costs.
 function UI.Breakdown(st)
-  local b = CW.StepBreakdown(st)
+  local b = CW.StepMoney(st)
   GameTooltip:AddLine(" ")
   GameTooltip:AddLine("Materials for " .. b.crafts .. " crafts", T.accent[1], T.accent[2], T.accent[3])
   for _, l in ipairs(b.lines) do
@@ -223,6 +223,7 @@ function UI.Breakdown(st)
     end
   end
   Double("To buy", CW.Money(b.buy) .. (b.unpriced and " + unpriced" or ""), T.text, T.text)
+  if (b.learn or 0) > 0 then Double("Recipes", CW.Money(b.learn), T.text, T.text) end
   if b.backHow == "keep" then
     Double("Crafts back: none, you keep them", "0", T.text, T.dim)
   end
@@ -251,9 +252,16 @@ function UI.Breakdown(st)
     else
       text = b.backMade .. " at vendor " .. CW.Money(b.backVendor)
     end
-    Double("Crafts back: " .. text, "-" .. CW.Money(b.back), T.text, T.good)
-    Double("Net", CW.Money(b.buy - b.back), T.text, T.text)
+    if b.backTrust and (b.backOnAH or 0) > 0 then
+      local t = b.backTrust
+      text = text .. ", AH sales counted at " .. (t == 0.75 and "3/4" or t == 0.5 and "1/2" or t == 0.25 and "1/4"
+        or (math.floor(t * 100 + 0.5) .. "%"))
+    end
+    Double("Crafts back: " .. text, CW.Money(b.back), T.text, T.good)
   end
+  local net = b.net or (b.buy + (b.learn or 0) - b.back)
+  Double(net < 0 and "Earns" or "Costs", CW.Money(math.abs(net)) .. (b.unpriced and " + unpriced" or ""), T.text,
+    net < 0 and T.good or T.text)
   Line("Green: searched just now. Yellow: seen in the last 3 hours. Red: an older average. Blue: vendor price.", T.faint)
 end
 
@@ -355,14 +363,7 @@ local function MakeMatRow(i)
   return r
 end
 
--- What the crafts' sales are called, by where they go.
-local function SalesLabel()
-  local m = CW.DB().resale
-  if m == "ah" then return "Sold on the AH for" elseif m == "keep" then return "Kept (counted as nothing)" end
-  return "Vendored for"
-end
-
--- A route step's tooltip. In the planner (self.planned) its figures come apart: materials, recipes, sales, net.
+-- A route step's tooltip: what it takes, then its money, once (UI.Breakdown). self.plan: the route it's a step of.
 local function StepTip(self)
   local st = self.st
   if not st then return end
@@ -381,23 +382,9 @@ local function StepTip(self)
     Double("Crafting them", (measured and "" or "about ") .. CW.Time.Text(sec), T.text, T.text)
     if not measured then Line("From the game's cast time until Craftwright has timed you crafting it.", T.faint) end
   end
-  if self.planned then
-    GameTooltip:AddDoubleLine("Materials", CW.Money(st.spend or 0) .. (st.unpriced and " + unpriced" or ""), T.dim[1], T.dim[2], T.dim[3],
-      T.text[1], T.text[2], T.text[3])
-    if (st.learnCost or 0) > 0 then
-      GameTooltip:AddDoubleLine("Recipes", CW.Money(st.learnCost), T.dim[1], T.dim[2], T.dim[3], T.text[1], T.text[2], T.text[3])
-    end
-    GameTooltip:AddDoubleLine(SalesLabel(), CW.Money(st.back or 0), T.dim[1], T.dim[2], T.dim[3], T.good[1], T.good[2], T.good[3])
-    local net = (st.cost or st.knownCost or 0) + (st.learnCost or 0)
-    local c = net < 0 and T.good or T.text
-    GameTooltip:AddDoubleLine(net < 0 and "Earns" or "Costs", CW.Money(math.abs(net)), T.text[1], T.text[2], T.text[3], c[1], c[2], c[3])
-  elseif st.cost then
-    local trust = CW.DB().ahTrust or 1
-    local part = trust == 0.75 and "3/4" or trust == 0.5 and "1/2" or trust == 0.25 and "1/4" or (math.floor(trust * 100 + 0.5) .. "%")
-    Line((st.cost >= 0 and "Costs " or "Earns ") .. CW.Money(math.abs(st.cost))
-      .. (CW.DB().resale == "ah" and (" after selling the crafts on the AH" .. (trust < 1 and (", their sales counted at " .. part) or ""))
-          or " after vendoring the crafts"), T.text)
-  else Line("Some materials have no price yet", T.bad) end
+  -- its money is worked out once, at the bottom (UI.Breakdown), the same as its row and the totals show
+  if self.plan then CW.PlanMoney(self.plan) end
+  if CW.StepMoney(st).unpriced then Line("Some materials have no price yet", T.bad) end
   for _, m in pairs(st.make or {}) do
     Line("Makes its own " .. CW.RecipeName(m.spell) .. ": " .. (st.subCrafts or 0) .. " crafts, which count for skill", T.accent)
   end
@@ -1299,7 +1286,7 @@ local function RenderBar()
     local a, b = BarX(math.max(st.from, rank)), BarX(st.to)
     if b - a >= 1 then
       local s = Seg(i)
-      s.st = st
+      s.st, s.plan = st, S.plan
       s:ClearAllPoints()
       s:SetPoint("TOPLEFT", bar, "TOPLEFT", a + 1, 0)
       s:SetSize(math.max(1, b - a - 1), 12)
@@ -1347,7 +1334,8 @@ local function RenderNow(c, y0)
   local d = c.difficulty or "trivial"
   nowF.icon:Set(CW.RecipeIcon(st.spell), T.diff[d])
   UI.FitShrink(nowF.name, CW.RecipeName(st.spell), { "GameFontHighlightLarge", "GameFontHighlightMedium", "GameFontHighlight" })
-  local cost = st.cost and ((st.cost >= 0 and "costs " or "earns ") .. CW.Money(math.abs(st.cost))) or "cost unknown"
+  local mo = CW.StepMoney(st)
+  local cost = mo.unpriced and "cost unknown" or ((mo.net >= 0 and "costs " or "earns ") .. CW.Money(math.abs(mo.net)))
   local sc = (st.subCrafts or 0) > 0 and (" + " .. st.subCrafts .. " for materials") or ""
   if st.job then
     local j = CW.Job()
@@ -1427,7 +1415,8 @@ end
 
 -- The route's total: what it costs in all after what its crafts bring back (or what it makes).
 function UI.RouteTotal(plan)
-  local cost = plan and plan.cost or 0
+  local mo = plan and (plan.money or CW.PlanMoney(plan))
+  local cost = mo and mo.net or 0
   if cost < 0 then return "You make " .. CW.Money(-cost) end
   return "Total to spend " .. CW.Money(cost)
 end
@@ -1466,7 +1455,7 @@ local function RenderRoute(top)
     local r = routeRows[i] or (st and MakeRouteRow(i))
     if r then
       if st then
-        r.st = st
+        r.st, r.plan = st, plan
         r:ClearAllPoints()
         r:SetPoint("TOPLEFT", P, -28 - (i - 1) * ROW_H)
         local current = (i + routeOffset) == 1
@@ -1478,8 +1467,9 @@ local function RenderRoute(top)
         UI.Fit(r.name, CW.RecipeName(st.spell))
         UI.Fit(r.range, st.job and "to sell" or (st.from .. "-" .. st.to))
         UI.Fit(r.crafts, "x" .. math.ceil(st.crafts - 1e-9))
-        SetColor(r.cost, st.cost and (st.cost < 0 and T.good or T.text) or T.bad)
-        UI.Fit(r.cost, st.job and "" or (st.cost and CW.Money(st.cost) or "?"))
+        local mo = CW.StepMoney(st)
+        SetColor(r.cost, mo.unpriced and T.bad or (mo.net < 0 and T.good or T.text))
+        UI.Fit(r.cost, st.job and "" or (mo.unpriced and "?" or ((mo.net < 0 and "+" or "") .. CW.Money(math.abs(mo.net)))))
         r:Show()
       else
         r:Hide()
@@ -1547,6 +1537,7 @@ local function RenderNowFrame()
   head.target:SetShown(S.target ~= nil)
   head.fold:SetFolded(db.compact)
 
+  CW.PlanMoney(S.plan)   -- the route's money, once, for its rows, the step on top, the total and their tooltips
   RenderBar()
 
   local a = CW.Action()
@@ -1956,6 +1947,7 @@ function UI.RenderPlanner()
   else
     plan = pv.plan
     steps = plan.steps
+    CW.PlanMoney(plan)
     if #steps == 0 then
       noFigs()
       SetColor(pf.detail, T.warn) UI.Fit(pf.detail, "No recipe gives skill at " .. pv.from .. " with these settings")
@@ -1963,12 +1955,13 @@ function UI.RenderPlanner()
       local db = CW.DB()
       local learns = 0
       for _, st in ipairs(steps) do learns = learns + #CW.StepLearns(st) end
-      SetFig(1, "MATERIALS", CW.Money(plan.spend or 0), (plan.unpricedSteps or 0) > 0 and "some unpriced" or "buy or use yours")
-      SetFig(2, "RECIPES", CW.Money(plan.learn or 0), learns .. " to learn")
+      local mo = plan.money
+      SetFig(1, "MATERIALS", CW.Money(mo.buy), mo.unpriced > 0 and "some unpriced" or "to buy, after yours")
+      SetFig(2, "RECIPES", CW.Money(mo.learn), learns .. " to learn")
       local salesSub = ({ ah = db.listAll and "all listed" or ((CW.DemandInfo() > 0) and "a day's sales" or "AH lowest, less 5%"),
                           keep = "you keep them" })[db.resale] or "vendor price"
-      SetFig(3, db.resale == "keep" and "SALES" or "SALES", CW.Money(plan.back or 0), salesSub, T.good)
-      local net = plan.cost or 0
+      SetFig(3, "SALES", CW.Money(mo.back), salesSub, T.good)
+      local net = mo.net
       SetFig(4, net < 0 and "YOU MAKE" or "YOU SPEND", CW.Money(math.abs(net)), "after sales",
         net < 0 and T.good or T.text)
       local parts = { pv.from .. " to " .. plan.reached, plan.crafts .. " crafts" }
@@ -1987,7 +1980,7 @@ function UI.RenderPlanner()
     local r = planRows[i] or (st and MakePlanRow(i))
     if r then
       if st then
-        r.st = st
+        r.st, r.plan = st, plan
         r:ClearAllPoints()
         r:SetPoint("TOPLEFT", P, -(i - 1) * ROW_H)
         local learn = CW.StepLearns(st)[1] ~= nil
@@ -2000,10 +1993,11 @@ function UI.RenderPlanner()
         local sec, measured = CW.Time.StepCraft(st)
         SetColor(r.time, measured and T.text or T.dim)
         UI.Fit(r.time, sec and CW.Time.Short(sec) or "?")
-        SetColor(r.spend, st.unpriced and T.bad or T.text)
-        UI.Fit(r.spend, CW.Money((st.spend or 0) + (st.learnCost or 0)))
-        UI.Fit(r.back, (st.back or 0) > 0 and CW.Money(st.back) or "-")
-        local net = (st.cost or st.knownCost or 0) + (st.learnCost or 0)
+        local b = st.bd
+        SetColor(r.spend, b.unpriced and T.bad or T.text)
+        UI.Fit(r.spend, CW.Money(b.buy + b.learn))
+        UI.Fit(r.back, b.back > 0 and CW.Money(b.back) or "-")
+        local net = b.net
         SetColor(r.net, net < 0 and T.good or T.text)
         UI.Fit(r.net, (net < 0 and "+" or "-") .. CW.Money(math.abs(net)))
         r:Show()

@@ -6,7 +6,7 @@ the newest Lua lupa has. Needs: pip install lupa
     python3 run_tests.py unit_flips.lua  one test
 
 A test prints a line ending in OK when it passes, and FAIL lines when it doesn't; the adversarial suites print
-FINDING ...: GREEN or RED. Exit code 1 on any failure.
+FINDING ...: GREEN, RED or BROKEN (RED and BROKEN fail). Exit code 1 on any failure.
 """
 import importlib
 import os
@@ -43,7 +43,10 @@ def run(mod, test):
     except Exception as e:  # a Lua error is a failure
         lines.append("ERROR " + str(e).splitlines()[0])
     lines += "".join(written).splitlines()
-    bad = [l for l in lines if "FAIL" in l or ": RED" in l or l.startswith("ERROR") or "OVERFLOW" in l]
+    # a finding whose own setup didn't hold (BROKEN) proves nothing either way, so it isn't a pass: until 6 Dec 2026
+    # it counted as one, and the check that a step's tooltip gives one answer had quietly stopped checking
+    bad = [l for l in lines if "FAIL" in l or ": RED" in l or ": BROKEN" in l or l.startswith("ERROR")
+           or "OVERFLOW" in l]
     return bad, [l for l in lines if l.endswith(" OK") or "DONE" in l]
 
 
