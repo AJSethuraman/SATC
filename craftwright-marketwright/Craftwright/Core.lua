@@ -4239,10 +4239,41 @@ end)
 On("COMMODITY_PURCHASE_FAILED", function()
   if S.quote and S.quote.confirmed then S.quote = nil CW.Msg("That purchase failed. Press to try again.", "bad") end
 end)
+-- Marketwright measures sales at the auction house, a few items in turn (MW.Demand). Craftwright's best crafts and
+-- the materials it buys for them go first, so the crafts that make money get solid sales a day. The owner, 6 Dec
+-- 2026: "CW and MW should still be able to work together in terms of like MW watching for CW gold makers".
+CW.DEMAND_CRAFTS = 8      -- crafts, the most profit each first
+CW.DEMAND_EVERY = 600     -- seconds between telling Marketwright again while at the auction house
+function CW.DemandWants()
+  local ok, rows = pcall(CW.Profit.Find, DB.moneyScope or "mine")
+  if not ok or type(rows) ~= "table" then return {} end
+  local sorted = {}
+  for _, f in ipairs(rows) do if f.item and (f.shown or f.profit or 0) > 0 then sorted[#sorted + 1] = f end end
+  table.sort(sorted, function(a, b) return (a.shown or a.profit or 0) > (b.shown or b.profit or 0) end)
+  local ids, seen = {}, {}
+  local function add(id) if id and not seen[id] then seen[id] = true ids[#ids + 1] = id end end
+  for i = 1, math.min(CW.DEMAND_CRAFTS, #sorted) do
+    local f = sorted[i]
+    add(f.item)
+    for _, m in ipairs(f.mats or {}) do if m.from ~= "make" and m.from ~= "vendor" then add(m.id) end end
+  end
+  return ids
+end
+function CW.FeedDemand()
+  local mw = MW()
+  if not (CW.ready and CW.Profit and mw and mw.Demand and mw.Demand.Want) then return end
+  local ok, ids = pcall(CW.DemandWants)
+  if ok then mw.Demand.Want("craftwright", ids) else CW.Log("measure wants: %s", tostring(ids)) end
+end
+
 On("AUCTION_HOUSE_SHOW", function()
   S.ctx.ah = true
   Arrived("ah")
   CW.Changed()
+  C_Timer.After(2, CW.FeedDemand)
+  if not S.demandTicker and C_Timer.NewTicker then
+    S.demandTicker = C_Timer.NewTicker(CW.DEMAND_EVERY, function() if S.ctx.ah then CW.FeedDemand() end end)
+  end
   C_Timer.After(1, function()
     -- the deposits of the money list's crafts, read while the house is open (kept a week)
     local mw = MW()
