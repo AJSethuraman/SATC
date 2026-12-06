@@ -49,7 +49,7 @@ span several gets one commit per add-on, unless it is the shared kit (see below)
 1. Read the file from disk right before editing it. The owner, or another tool, may have saved since you looked.
 2. Make the change. Run `python guild-addons/run_tests.py <name>` (or with no name for all). Red means it is not
    done. Windows-only test failures are still failures: fix the test harness, never skip the test.
-3. Bump `## Version` in the add-on's `.toc` for anything a player would notice (Service Inviter also keeps it on
+3. Bump `## Version` in the add-on's `.toc` for anything a player would notice, by the rules in "Versions" below (Service Inviter also keeps it on
    line 1 of `ServiceInviter.lua`, and rebuilds its installer with `python build.py`).
 4. Commit at once (other sessions and a full disk lose uncommitted work), on `addons-release`.
 5. **The commit message is what guildies read** under "What's new" and in their update message. Write it for a
@@ -70,6 +70,22 @@ span several gets one commit per add-on, unless it is the shared kit (see below)
 - Something went out broken: fix forward with a new commit and push. Never rewrite or force-push the branch: the
   bot and guildies' "you have the latest" depend on its history.
 - Never push to `main`. `main` catches up from `addons-release` through an ordinary pull request.
+
+## Versions
+
+Decided by the owner on 6 Dec 2026 ("good with it, record"). Every add-on's first official release, its launch, is
+**1.0.0**: Marketwright, Craftwright and All At Once launched at 1.0.0 that day; DezzStreak and Service Inviter launch
+at 1.0.0 once they have been brought in line with Marketwright and Craftwright (design, themes, the kit), not before.
+
+- **Patch, 1.0.1**: fixes and small changes to what's already there. Goes out when the owner says it works, as above.
+- **Full release, 1.1.0**: new features. Tagged in git (an annotated tag, `Marketwright-1.1.0`) whose message is a
+  short what's new since the last full release, written for a player. Push the tag with the branch.
+- **2.0.0**: only when older copies can no longer share with it, or saved settings change. Everyone has to update.
+- Whether a change is a patch or a full release is said when it's made; the owner can overrule it.
+- **Tag names never start with "v"**: in this repository a `v*` tag builds the SATC desktop app
+  (`.github/workflows/build-desktop-app.yml`). Name tags `<Name>-<version>`, the `.toc`'s folder name.
+- The bot shows no version number yet and messages guildies about every change. Still to do, on its own branch: show
+  the version, and send update messages for full releases only.
 
 ## The owner's standing rules
 
