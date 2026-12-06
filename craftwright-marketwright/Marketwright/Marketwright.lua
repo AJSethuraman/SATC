@@ -150,6 +150,7 @@ local function MarketKey()
 end
 
 MW.MarketKey, MW.HomeKey = MarketKey, HomeKey
+MW.FORGE_HRS = 2   -- hours of watching before the tooltip shows the Forge's sales a day
 function MW.Neutral() return S.neutral ~= nil end
 
 local function Market()
@@ -1551,8 +1552,11 @@ local function TooltipLines(tt, id)
   local br = MW.Brain
   local mine = br and type(br.markets) == "table" and br.markets[MarketKey()]
   local b = type(mine) == "table" and mine[id]
-  if type(b) == "table" and tonumber(b.sold) and tonumber(b.days) and b.days > 0 then
-    row("Forge", (b.sold > 0 and aDay(b.sold) or "none sold") .. ", " .. b.days .. (b.days == 1 and " day" or " days"))
+  if type(b) == "table" and tonumber(b.days) and b.days > 0 then
+    -- a day's sales only from enough watching: minutes scaled to a day are noise (20 gone in 6 min is not 4,800 a day)
+    if tonumber(b.sold) and (tonumber(b.hrs) or 0) >= MW.FORGE_HRS then
+      row("Forge", (b.sold > 0 and aDay(b.sold) or "none sold") .. ", " .. b.days .. (b.days == 1 and " day" or " days"))
+    end
     if (tonumber(b.reups) or 0) > 0 then row("Re-posted", b.reups .. (b.reups == 1 and " time" or " times")) end
     if (tonumber(b.takedowns) or 0) > 0 then row("Taken down", b.takedowns .. (b.takedowns == 1 and " time" or " times")) end
   end
