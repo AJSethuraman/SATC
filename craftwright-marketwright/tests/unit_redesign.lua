@@ -59,12 +59,14 @@ for _, want in ipairs({ "CRAFTWRIGHT SETTINGS", "PLAN", "Target skill", "Plan wi
   "Craft my own materials", "CRAFTS", "Crafts go to", "Vendor", "AH", "Keep", "Vendor if under", "listed",
   "On the AH, list", "A day's sales", "All of them", "Count AH sales at", "Half", "3/4", "Your share of sales", "Auto",
   "1/4", "1/2", "Offer to sell my crafts at vendors", "AUCTION HOUSE", "Search prices when the AH opens",
-  "Buy for the next steps too", "Stack flips worth", "Gear flips worth, each", "AUTOMATIC",
+  "Buy for the next steps too", "AUTOMATIC",
   "Open with the profession window", "Point me to the next place", "Learn at trainers on their own",
   "Take what I need from the mailbox", "LOOK", "Theme", "Forge", "Window size", "S", "M", "L", "Show the minimap button",
   "DEBUG", "Print debug lines to chat", "Show debug log", "Bring back", "No skipped recipes" }) do
   check(tx[want], "settings show " .. want)
 end
+-- vendor flips are Marketwright's now (6 Dec 2026): not in Craftwright's settings
+check(not tx["Stack flips worth"] and not tx["Gear flips worth, each"] and not tx["Flip sound"], "no flip settings here")
 check(not cut(), "settings: nothing cut short (" .. tostring((cut())) .. ")")
 check(not overflow(), "settings: nothing past its box (" .. tostring((overflow())) .. ")")
 -- nothing below the window's bottom: every control's top-left offset plus its height inside the window's height
@@ -102,20 +104,24 @@ check(click("All of them", "all", true) and DB.listAll == true, "On the AH, list
 check(click("All", "trust", 1) and DB.ahTrust == 1, "Count AH sales at: all")
 check(click("1/2", "share", 0.5) and DB.marketShare == 0.5, "Your share: 1/2")
 check(click("Auto", "share", false) and DB.marketShare == nil, "Your share: Auto")
--- the flip minimums: typed in
-local function box(key) for _, eb in ipairs(opts.flips) do if eb.key == key then return eb end end end
+-- the flip minimums: typed in, in Marketwright's settings, carried over from this old save's
+local FL = Marketwright.Flips
+Marketwright.Settings.Show()
+local mws = _G.MarketwrightSettings
+local function box(key) return mws[key] end
+check(FL.DB().on and FL.DB().flipMin == 1000, "carried over: flips on, stacks at the saved 10s")
 check(box("flipMin"):GetText() == "10s" and box("flipMinGear"):GetText() == "10s", "the boxes show the saved 10s, and gear's 10s by default")
 local function typeIn(key, text) local eb = box(key) eb:SetText(text) eb.scripts.OnEnterPressed(eb) return eb end
-check(typeIn("flipMinGear", "12s 50c") and DB.flipMinGear == 1250, "gear: 12s 50c typed")
+check(typeIn("flipMinGear", "12s 50c") and FL.DB().flipMinGear == 1250, "gear: 12s 50c typed")
 check(box("flipMinGear"):GetText() == "12s 50c", "and shown (got " .. tostring(box("flipMinGear"):GetText()) .. ")")
-check(typeIn("flipMin", "50c") and DB.flipMin == 50, "stacks: 50c typed")
-check(DB.flipMinGear == 1250, "each kind its own")
+check(typeIn("flipMin", "50c") and FL.DB().flipMin == 50, "stacks: 50c typed")
+check(FL.DB().flipMinGear == 1250, "each kind its own")
 typeIn("flipMin", "lots")
-check(DB.flipMin == 50 and box("flipMin"):GetText() == "50c", "not money: nothing changes, the old one shows again")
-check(typeIn("flipMin", "off") and DB.flipMin == false and box("flipMin"):GetText() == "Off", "off")
-check(CW.FlipsOn(), "gear still on with stacks off")
+check(FL.DB().flipMin == 50 and box("flipMin"):GetText() == "50c", "not money: nothing changes, the old one shows again")
+check(typeIn("flipMin", "off") and FL.DB().flipMin == false and box("flipMin"):GetText() == "Off", "off")
+check(FL.FlipsOn(), "gear still on with stacks off")
 typeIn("flipMin", "1s")
-check(DB.flipMin == 100, "and back: 1s")
+check(FL.DB().flipMin == 100, "and back: 1s")
 typeIn("flipMinGear", "10s")
 for _, t in ipairs({ { "Plan with recipes I can still learn", "learn" }, { "Craft my own materials", "makeOwn" },
   { "Offer to sell my crafts at vendors", "sellCrafts" }, { "Search prices when the AH opens", "autoRefresh" },
@@ -142,6 +148,7 @@ end
 check(table.concat(TIP, " "):find("they give skill too", 1, true), "Craft my own materials: the full wording in its tooltip")
 do local eb = box("flipMinGear") eb.scripts.OnEnter(eb) end
 check(table.concat(TIP, " "):find("a click and a bag slot", 1, true), "gear's box: its tooltip")
+mws:Hide()
 
 -- the theme: the button opens the picker, a pick repaints every window at once
 check(click("Forge"), "the theme button")

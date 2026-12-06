@@ -764,51 +764,8 @@ local function BuildOpts()
     "Search prices when the auction house opens: the route's materials, then the money list's.")
   local aheadT = toggle(2, "Buy for the next steps too", "buyAhead", function() if S.ahList then CW.RebuildAHList() end end,
     "At the AH, buy for the next steps too, not only the one you're on.")
-  -- vendor flips at the auction house: what a buy must make over what a vendor pays, typed in, or off
-  opts.flips = {}
-  local function flipBox(text, key, tip1, tip2)
-    local l = label(2, text, COL_W - 76)
-    local eb = CreateFrame("EditBox", nil, opts)
-    eb:SetSize(70, 20)
-    eb:SetPoint("TOPLEFT", right(2) - 70, Y[2] - 3)
-    eb:SetFontObject(Font("GameFontHighlightSmall"))
-    eb:SetJustifyH("CENTER")
-    eb:SetAutoFocus(false)
-    eb:SetMaxLetters(12)
-    Fill(eb, "BACKGROUND", T.bg)
-    Border(eb, T.line)
-    eb.key = key
-    eb:SetScript("OnEnterPressed", function(self)
-      local v = CW.ParseMoney(self:GetText())
-      self:ClearFocus()
-      if v ~= nil then CW.DB()[key] = v CW.Changed() end
-      UI.SyncOpts()
-    end)
-    eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() UI.SyncOpts() end)
-    eb:SetScript("OnEditFocusLost", function() UI.SyncOpts() end)
-    for _, w in ipairs({ l, eb }) do
-      w:EnableMouse(true)
-      tipOn(w, text, tip1)
-      w:HookScript("OnEnter", function() Line(tip2, T.dim) GameTooltip:Show() end)
-    end
-    opts.flips[#opts.flips + 1] = eb
-    Y[2] = Y[2] - 22
-    return eb
-  end
-  flipBox("Stack flips worth", "flipMin", "A whole buy, one click.", "Type 50c, 2s or 1g, or off.")
-  flipBox("Gear flips worth, each", "flipMinGear", "Each one is a click and a bag slot.", "Type 10s or 1g, or off.")
-  -- the sound when a flip is ready: a click goes to the next and plays it
-  local sndL = label(2, "Flip sound", COL_W - 116)
-  opts.sound = SmallButton(opts, 110, 20, "")
-  opts.sound:SetPoint("TOPLEFT", right(2) - 110, Y[2] - 3)
-  opts.sound:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-  opts.sound:SetScript("OnClick", function(_, button) CW.NextFlipSound(button == "RightButton") UI.SyncOpts() end)
-  sndL:EnableMouse(true)
-  for _, w in ipairs({ sndL, opts.sound }) do
-    tipOn(w, "Flip sound", "Plays when a vendor flip is ready to buy.")
-    w:HookScript("OnEnter", function() Line("Click for the next one. It plays so you hear it.", T.dim) Line("Right-click goes back.", T.dim) GameTooltip:Show() end)
-  end
-  Y[2] = Y[2] - 26
+  -- (vendor flips: Marketwright's since 6 Dec 2026, in its settings, /mw)
+  Y[2] = Y[2] - 6
 
   ---------------------------------------------------------------- right: AUTOMATIC
   section(2, "Automatic")
@@ -899,16 +856,6 @@ function UI.SyncOpts()
   UI.Fit(opts.skipText, n > 0 and ("Skipped recipes: " .. n) or "No skipped recipes")
   opts.reset:SetLive(n > 0)
   for _, b in ipairs(opts.sizes) do b:SetOn(math.abs((CW.DB().scale or 1) - b.scale) < 0.01) end
-  if opts.sound then
-    local _, name = CW.FlipSound()
-    opts.sound:SetLabel(name or "Off")
-  end
-  for _, eb in ipairs(opts.flips) do
-    if not eb:HasFocus() then
-      local v = CW.DB()[eb.key]
-      eb:SetText(v and CW.Money(v) or "Off")
-    end
-  end
   opts.theme:SetLabel((Kit.Current()))
 end
 
@@ -1070,8 +1017,7 @@ function UI.Build()
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     GameTooltip:SetText(CW.On() and "Craftwright is on" or "Craftwright is off", 1, 1, 1)
     Line("Off: the window closes and nothing runs on its own: no opening with the profession window, no price searches, "
-      .. "no pointing the way, no learning at trainers or taking from the mailbox, no list or flip watching at the "
-      .. "auction house, and flips sold to a vendor aren't counted.", T.dim)
+      .. "no pointing the way, no learning at trainers or taking from the mailbox, and no list at the auction house.", T.dim)
     Line("Your plans and saved data stay as they are. /cw and the keys say it's off until you turn it on.", T.dim)
     Line("Click to turn it " .. (CW.On() and "off" or "on") .. ". Also /cw on, /cw off, or right-click the minimap button.", T.accent)
     GameTooltip:Show()
@@ -3233,54 +3179,15 @@ local SW = 320
 local SIW = SW - 2 * P
 local S_TOP, S_BOTTOM = -80, 28
 local S_FIT = 15
-local Q_H = 30   -- the quick buy button over the foot, when there are flips
 -- columns from the row's left: x, width
 local SCOL = { name = { 20, 154 }, n = { 176, 36 }, cost = { 214, 62 } }
 
 local function ShopTip(self)
   local line = self.line
   local row = line and line.row
-  if line and line.flipHead then
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText("Vendor flips", 1, 1, 1)
-    Line("Bought for less than a vendor pays: sold to any vendor, the difference is yours. They come by mail.", T.dim)
-    Line(S.flipRun and "Click to stop buying them one after another."
-      or "Click to buy them one after another: each press of the big button (or your next-step key) does the next.", T.accent)
-    GameTooltip:Show()
-    return
-  end
   if not row then return end
   TipItem(self, row.id)
   GameTooltip:AddLine(" ")
-  if row.kind == "flip" then
-    local sell = row.sell or 0
-    Line("A vendor pays " .. CW.Money(sell) .. " each.", T.text)
-    if CW.StackSize(row.id) == 1 then
-      Line("Gear is a click each: only those that each make " .. CW.Money(CW.FlipFloor(true) or 0) .. " or more count.", T.dim)
-    end
-    if row.done then
-      Line("Bought " .. (row.got or 0) .. " for " .. CW.Money(row.spent or 0) .. ": +" .. CW.Money(sell * (row.got or 0) - (row.spent or 0))
-        .. " at a vendor. They come by mail.", T.good)
-    elseif row.gone then
-      Line("None left under that.", T.dim)
-    elseif row.n then
-      local when = row.src == "live" and "now" or (row.src == "search" and ("in a search " .. CW.Ago(row.t)) or ("in your scan " .. CW.Ago(row.t)))
-      Line(row.n .. " listed under that " .. when .. ", " .. CW.Money(row.cost) .. " in all. A vendor pays "
-        .. CW.Money(sell * row.n) .. " for them: +" .. CW.Money(row.profit) .. ".", T.text)
-    else
-      Line("The lowest is " .. CW.Money(row.low) .. " each, seen " .. CW.Ago(row.t) .. ". A check shows how many are under the vendor price.", T.text)
-    end
-    if not (row.done or row.gone) then
-      local n, pay, _, _, part = CW.FlipOffer(row)
-      if n == 0 then Line("Not enough gold for one.", T.bad)
-      elseif n then
-        Line("Ready: checked just now. Click (or press your Craftwright key) to buy " .. n .. " for " .. CW.Money(pay)
-          .. (part and ", what your gold buys." or "."), T.accent)
-      else Line("Click to check it's still listed, then again to buy. Never for more than a vendor pays.", T.accent) end
-    end
-    GameTooltip:Show()
-    return
-  end
   if row.kind == "list" then
     Line("List " .. row.n .. " of your crafts.", T.text)
   elseif row.kind == "recipe" then
@@ -3318,8 +3225,7 @@ local function MakeShopRow(i)
   r:SetScript("OnLeave", function() GameTooltip:Hide() end)
   r:SetScript("OnClick", function(self)
     local row = self.line and self.line.row
-    if row then GameTooltip:Hide() CW.AHDo(row)
-    elseif self.line and self.line.flipHead then GameTooltip:Hide() CW.FlipRun(not S.flipRun) end
+    if row then GameTooltip:Hide() CW.AHDo(row) end
   end)
   shopRows[i] = r
   return r
@@ -3345,7 +3251,7 @@ local function BuildShop()
   head:EnableMouse(true)
   head:RegisterForDrag("LeftButton")
   head:SetScript("OnDragStart", function() sf:StartMoving() end)
-  head:SetScript("OnDragStop", function() sf:StopMovingOrSizing() ReOpts() end)
+  head:SetScript("OnDragStop", function() sf:StopMovingOrSizing() sf.docked = nil ReOpts() end)
   local title = Text(head, "GameFontHighlight", SW - 60, "LEFT", T.text)
   title:SetPoint("LEFT", P, 0)
   UI.Fit(title, "At the auction house")
@@ -3379,16 +3285,10 @@ local function BuildShop()
   sf.status:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     GameTooltip:SetText("Between full scans", 1, 1, 1)
-    Line("The game allows a full scan every 15 minutes. In between, a sweep of the whole house's list about once a minute finds what's under a vendor's price. Single searches go in the gaps, while nothing you clicked is waiting:", T.dim)
-    Line("  The vendor flips listed here, so a press buys: each once a minute.", T.dim)
-    Line("  Cloth near a vendor's price, and anything under one in the last day. Cloth every other search.", T.dim)
-    Line("  The money list's rows on screen, when it's open: each craft every 2 minutes, its materials every 5.", T.dim)
-    Line("They wait a few seconds while you use the auction house's own search.", T.dim)
+    Line("The game allows a full scan every 15 minutes. In between, the money list's rows on screen are searched, when it's open: each craft every 2 minutes, its materials every 5.", T.dim)
+    Line("They wait while you use the auction house's own search, and for Marketwright's vendor flips.", T.dim)
     local st = self.info
     if st and st.last then Line("Last one: " .. CW.ItemName(st.last) .. ", " .. st.ago .. " ago. " .. st.count .. " searched while you've been here.", T.text) end
-    if st and st.quiet then
-      Line("Sweeps of the whole house wait 2 minutes after you search it yourself: " .. math.ceil(st.quiet) .. "s to go.", T.warn)
-    end
     GameTooltip:Show()
   end)
   sf.status:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -3409,70 +3309,6 @@ local function BuildShop()
   sf.foot = Text(foot, "GameFontHighlightSmall", SIW, "LEFT", T.faint)
   sf.foot:SetPoint("LEFT", P, 0)
   UI.Fit(sf.foot, "Click a row to do just that one.")
-
-  -- quick buy: the next flip, lit the moment the auction house can take it
-  local q = SmallButton(sf, SIW, Q_H - 6, "")
-  q:SetPoint("BOTTOMLEFT", P, S_BOTTOM)
-  q:Hide()
-  q:SetScript("OnClick", function()
-    GameTooltip:Hide()
-    Craftwright_QuickBuy()
-  end)
-  q:SetScript("OnEnter", function(self)
-    local a = self.next
-    if not a then return end
-    GameTooltip:SetOwner(self, "ANCHOR_TOP")
-    GameTooltip:SetText("Quick buy", 1, 1, 1)
-    if a.direct then Line("Asks the game's price for " .. a.n .. " " .. CW.ItemName(a.row.id) .. ".", T.text)
-      Line("Bought only if a vendor still pays more.", T.text)
-    else Line(a.n and a.n > 0 and ("Buys " .. a.n .. " " .. CW.ItemName(a.row.id) .. " for " .. CW.Money(a.pay) .. ".")
-      or ("Checks " .. CW.ItemName(a.row.id) .. " is still listed. Stackables then buy by themselves."), T.text) end
-    Line("The most profit ready first, then down the list. Lit when the auction house can take the next one.", T.dim)
-    if not a.can then
-      Line(a.why == "gold" and "Not enough gold for one." or ("Waiting on " .. a.why .. "."), T.warn)
-      if not a.n and a.why == "the auction house" then Line("A press now checks it once the house is free.", T.dim) end
-    end
-    local k = GetBindingKey and GetBindingKey("CRAFTWRIGHT_QUICKBUY")
-    Line(k and ("Key: " .. k) or "No key yet. Set one in Key Bindings, AddOns.", T.dim)
-    GameTooltip:Show()
-  end)
-  q:SetScript("OnLeave", function() GameTooltip:Hide() end)
-  sf.quick = q
-  -- checked every frame it's shown: the house is ready again a moment after a buy, and there's no event to say so
-  local acc = 0
-  sf:SetScript("OnUpdate", function(_, dt)
-    acc = acc + dt
-    if acc >= 0.05 then acc = 0 UI.QuickSync() end
-  end)
-end
-
--- The quick buy button as things are now: what it does next, lit when a click does it.
-function UI.QuickLabel(a)
-  if not a then return "" end
-  local name = CW.ItemName(a.row.id)
-  if a.n == 0 then return "Not enough gold for " .. name, "Not enough gold" end
-  if not a.n then return "Check " .. name, "Check the next one" end
-  return "Buy " .. a.n .. " " .. name .. "  +" .. CW.Money(a.gain or 0), "Buy " .. a.n .. "  +" .. CW.Money(a.gain or 0)
-end
-
-function UI.QuickSync(force)
-  local q = sf and sf.quick
-  if not (q and q:IsShown()) then return end
-  local a = CW.FlipNext()
-  local long, short = UI.QuickLabel(a)
-  local key = long .. "|" .. tostring(a and a.can)
-  if key == q.key and not force then q.next = a return end
-  q.key, q.next = key, a
-  -- the name goes before the button text is cut
-  local text = long
-  if short and Kit.Width(q.text, long) > q.text.boxW then text = short end
-  q:SetLabel(text)
-  -- lit with something to buy: the sound, so you know to press
-  local buy = a and a.can and a.n and a.n > 0 and not a.direct or false   -- checked: a straight buy isn't, yet
-  if buy and not q.buy then CW.FlipPing(a.row) end
-  q.buy = buy
-  q:SetOn(a and a.can or false)
-  q:SetAlpha(a and a.can and 1 or 0.45)   -- dim while waiting, but its tooltip still says on what
 end
 
 -- The list as lines: a heading before each step's rows.
@@ -3499,59 +3335,35 @@ local function Beside(w)
   end
 end
 
--- What's searched between full scans, for the status line: { text, scan, last, ago, count }.
+-- What's searched between full scans, for the status line: { text, scan, last, ago, count }. Only the money list's
+-- rows now: vendor flips, and the sweeps that find them, are Marketwright's (its own list beside the auction house).
 function UI.WatchStatus()
-  local w, mw2 = S.watch, S.mwatch
-  local mw0 = rawget(_G, "Marketwright")
-  local items = (w and w.list and #w.list or 0)
+  local mw2 = S.mwatch
   local money = mw2 and CW.UI.MoneyShown() and #CW.UI.MoneyOnScreen() or 0
-  local last, lastAt
-  for _, x in ipairs({ w, mw2 }) do
-    if x and x.lastGT and (not lastAt or x.lastGT > lastAt) then last, lastAt = x.lastId, x.lastGT end
-  end
-  local count = (w and w.seen or 0) + (mw2 and mw2.seen or 0)
-  local out = { last = last, count = count }
-  if lastAt then
-    local d = math.max(0, math.floor(GetTime() - lastAt + 0.5))
+  local out = { last = mw2 and mw2.lastId, count = mw2 and mw2.seen or 0 }
+  if mw2 and mw2.lastGT then
+    local d = math.max(0, math.floor(GetTime() - mw2.lastGT + 0.5))
     out.ago = d < 60 and (d .. "s") or (math.floor(d / 60) .. "m")
   end
   local what
-  -- the sweep has most of the house's turns: which page, of how many last time
-  local A0 = mw0 and mw0.AH
-  local okW, sweepAt, page = false, nil, nil
-  if A0 and A0.Sweeping then okW, sweepAt, page = pcall(A0.Sweeping) end
-  local lastAt0, lastPages
-  if A0 and A0.LastSweep then
-    local okL, at, _, _, pages = pcall(A0.LastSweep)
-    if okL then lastAt0, lastPages = at, pages end
-  end
-  local nextIn = lastAt0 and math.max(0, math.ceil(lastAt0 + CW.SWEEP_EVERY - GetTime())) or nil
-  -- your own search took the house's list: the sweep stopped and none starts for 2 minutes (AH.SWEEP_QUIET). It said
-  -- "Watching 18, 74 checked" and the owner, 6 Dec 2026: "i searched for something and the screening stopped?"
-  local quiet = A0 and A0.BrowseQuiet and A0.BrowseQuiet() or nil
   if CW.Selling() then
     what = "Paused while you list"
-  elseif okW and sweepAt then
-    what = "Sweeping, page " .. (page or 1) .. (lastPages and lastPages >= (page or 1) and (" of " .. lastPages) or "")
-  elseif quiet and CW.FlipsOn() then
-    what = "You searched: next sweep in " .. math.max(math.ceil(quiet), nextIn or 0) .. "s"
-  elseif items + money == 0 then
-    if not CW.FlipsOn() then what = "Flips off: nothing watched"
-    elseif nextIn and nextIn > 0 then what = "Next sweep in " .. nextIn .. "s"
-    else what = "Nothing to watch yet" end
+  elseif money == 0 then
+    what = "Nothing watched"
   else
     -- what's happening now, so it's plain it moves: the count goes up with each one checked
     local rf = S.refresh
     if rf then
-      what = "Watching " .. (items + money) .. ", after prices " .. math.min((rf.done or 0) + 1, rf.total or 0) .. " of " .. (rf.total or 0)
-    elseif count > 0 then
-      what = "Watching " .. (items + money) .. ", " .. count .. " checked, " .. (out.ago or "0s") .. " ago"
+      what = "Watching " .. money .. ", after prices " .. math.min((rf.done or 0) + 1, rf.total or 0) .. " of " .. (rf.total or 0)
+    elseif CW.FlipsWaiting() then
+      what = "Watching " .. money .. ", after a vendor flip"
+    elseif out.count > 0 then
+      what = "Watching " .. money .. ", " .. out.count .. " checked, " .. (out.ago or "0s") .. " ago"
     else
-      what = "Watching " .. (items + money) .. ", starting"
+      what = "Watching " .. money .. ", starting"
     end
   end
   out.text = what
-  out.quiet = quiet
   -- the full scan
   local mw = rawget(_G, "Marketwright")
   if mw and mw.ScanState then
@@ -3569,7 +3381,7 @@ end
 function UI.ShopShown() return sf and sf:IsShown() or false end
 
 function UI.RenderShop()
-  -- at the auction house it stays open (until you close it): the list, the flips, and what's being checked
+  -- at the auction house it stays open (until you close it): the list, and what's being checked
   local here = S.ctx.ah and CW.ready and not S.shopClosed and CW.On()
   if not here then
     if sf and sf:IsShown() then sf:Hide() end
@@ -3577,17 +3389,23 @@ function UI.RenderShop()
   end
   local okL, L = pcall(CW.AHList)
   if not okL then CW.Log("ah list error: %s", tostring(L)) L = nil end
-  local F = CW.FlipRows() or {}
   if not sf then BuildShop() end
-  if not sf:IsShown() then
+  -- Marketwright's vendor flip list sits beside the auction house: this goes beside that. It can show after this
+  -- did (both open with the house), so a list placed by itself moves over when it does; one you dragged stays put.
+  local mwf = CW.Flips() and CW.Flips().UI and CW.Flips().UI.Shown and CW.Flips().UI.Shown() and CW.Flips().UI.Frame()
+  local redock = sf:IsShown() and sf.docked and mwf and sf.docked ~= mwf and sf.docked ~= f
+  if not sf:IsShown() or redock then
     sf:SetScale(CW.DB().scale or 1)
     sf:ClearAllPoints()
     local ahf = rawget(_G, "AuctionHouseFrame")
-    if f and f:IsShown() then Beside(f)
-    elseif ahf and ahf.IsShown and ahf:IsShown() then Beside(ahf)
-    else sf:SetPoint("RIGHT", UIParent, "RIGHT", -40, 80) end
-    shopOffset = 0
-    sf:Show()
+    if f and f:IsShown() then Beside(f) sf.docked = f
+    elseif mwf then Beside(mwf) sf.docked = mwf
+    elseif ahf and ahf.IsShown and ahf:IsShown() then Beside(ahf) sf.docked = ahf
+    else sf:SetPoint("RIGHT", UIParent, "RIGHT", -40, 80) sf.docked = UIParent end
+    if not sf:IsShown() then
+      shopOffset = 0
+      sf:Show()
+    end
   end
   local st = UI.WatchStatus()
   sf.status.info = st
@@ -3601,38 +3419,14 @@ function UI.RenderShop()
       if row.kind ~= "list" and row.cost then cost = cost + row.cost * (row.n - (row.got or 0)) / row.n end
     end
   end
-  -- vendor flips after the route's rows: a click on one does it, the big button doesn't go down them
-  local flips, gain = 0, 0
-  for _, row in ipairs(F) do
-    if not (row.done or row.gone) then flips, gain = flips + 1, gain + (row.profit or 0) end
-  end
-  if #F > 0 then
-    lines[#lines + 1] = { flipHead = true, head = "Vendor flips" .. (gain > 0 and ("  ·  +" .. CW.Money(gain)) or "")
-      .. (flips > 0 and (S.flipRun and "  ·  buying: click to stop" or "  ·  click to buy all") or "") }
-    for _, row in ipairs(F) do lines[#lines + 1] = { row = row } end
-  end
-  -- the foot: what flips have made, once there's something to say
-  local book = CW.FlipBook()
-  if book.life.sold > 0 then
-    SetColor(sf.foot, T.good)
-    UI.Fit(sf.foot, "Flips made +" .. CW.Money(CW.FlipMade(S.flipSession)) .. " this session, +" .. CW.Money(CW.FlipMade(book.life)) .. " in all")
-  else
-    SetColor(sf.foot, T.faint)
-    UI.Fit(sf.foot, "Click a row to do just that one.")
-  end
   if L and #L.rows > 0 then
     UI.Fit(sf.sum, todo == 0 and "All done here" or (todo .. " to do" .. (cost > 0 and ("  ·  about " .. CW.Money(cost)) or "")))
-  elseif flips > 0 then
-    UI.Fit(sf.sum, flips .. (flips == 1 and " vendor flip" or " vendor flips") .. "  ·  +" .. CW.Money(gain))
   else
     UI.Fit(sf.sum, "Nothing to buy right now")
   end
   local n = math.min(#lines, S_FIT)
   shopOffset = math.max(0, math.min(shopOffset, #lines - n))
-  local quick = flips > 0
-  sf.quick:SetShown(quick)
-  if quick then UI.QuickSync(true) end
-  sf:SetHeight(-S_TOP + n * ROW_H + S_BOTTOM + (n == 0 and 0 or 4) + (quick and Q_H or 0))
+  sf:SetHeight(-S_TOP + n * ROW_H + S_BOTTOM + (n == 0 and 0 or 4))
   for i = 1, n do
     local line = lines[i + shopOffset]
     local r = shopRows[i] or MakeShopRow(i)
@@ -3641,48 +3435,33 @@ function UI.RenderShop()
     r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
     if line.head then
       r.head:Show()
-      SetColor(r.head, line.flipHead and (S.flipRun and T.accent or T.dim) or T.faint)
+      SetColor(r.head, T.faint)
       UI.Fit(r.head, line.head)
       r.icon:Hide() r.name:Hide() r.n:Hide() r.cost:Hide() r.mark:Hide()
-      r:EnableMouse(line.flipHead and true or false)
+      r:EnableMouse(false)
     else
       local row = line.row
       r.head:Hide()
       r.icon:Show() r.name:Show() r.n:Show() r.cost:Show()
       r:EnableMouse(true)
       r.icon:Set(CW.ItemIcon(row.id))
-      if row.kind == "flip" then
-        local over = row.done or row.gone
-        -- checked just now: a click buys it (green); the one your key buys, in the accent
-        local ready = CW.FlipIsReady and CW.FlipIsReady(row)
-        SetColor(r.name, over and T.dim or (row == S.flipReady and T.accent or (ready and T.good or T.text)))
-        UI.Fit(r.name, CW.ItemName(row.id))
-        SetColor(r.n, over and T.dim or T.text)
-        UI.Fit(r.n, row.done and tostring(row.got or 0) or (row.n and tostring(row.n) or "?"))
-        SetColor(r.cost, row.gone and T.dim or T.good)
-        -- checked, and none left cheap enough to be worth a click: still listed, maybe, just not for less
-        UI.Fit(r.cost, row.gone and "too high"
-          or ("+" .. CW.Money(row.done and ((row.sell or 0) * (row.got or 0) - (row.spent or 0)) or row.profit)))
+      local over = row.done or row.none or row.skip
+      SetColor(r.name, over and T.dim or (row == next and T.accent or T.text))
+      UI.Fit(r.name, CW.ItemName(row.id))
+      SetColor(r.n, row.few and not row.done and T.warn or (over and T.dim or T.text))
+      UI.Fit(r.n, row.none and "" or tostring(row.n))
+      if row.none then
+        SetColor(r.cost, T.bad)
+        UI.Fit(r.cost, "none")
+      elseif row.kind == "list" or row.kind == "sell" then
+        SetColor(r.cost, T.dim)
+        UI.Fit(r.cost, row.skip and "vendor" or "to list")
       else
-        local over = row.done or row.none or row.skip
-        SetColor(r.name, over and T.dim or (row == next and T.accent or T.text))
-        UI.Fit(r.name, CW.ItemName(row.id))
-        SetColor(r.n, row.few and not row.done and T.warn or (over and T.dim or T.text))
-        UI.Fit(r.n, row.none and "" or tostring(row.n))
-        if row.none then
-          SetColor(r.cost, T.bad)
-          UI.Fit(r.cost, "none")
-        elseif row.kind == "list" or row.kind == "sell" then
-          SetColor(r.cost, T.dim)
-          UI.Fit(r.cost, row.skip and "vendor" or "to list")
-        else
-          SetColor(r.cost, over and T.dim or T.text)
-          UI.Fit(r.cost, row.cost and CW.Money(row.cost) or "?")
-        end
+        SetColor(r.cost, over and T.dim or T.text)
+        UI.Fit(r.cost, row.cost and CW.Money(row.cost) or "?")
       end
-      local readyMark = row.kind == "flip" and CW.FlipIsReady and CW.FlipIsReady(row)
-      r.mark:SetShown((row.done or readyMark) and true or false)
-      Paint(r.mark, readyMark and T.good or T.accent)
+      r.mark:SetShown(row.done and true or false)
+      Paint(r.mark, T.accent)
     end
     r:Show()
   end
