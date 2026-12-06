@@ -2314,16 +2314,26 @@ function CW.PumpFlipWatch()
   CW.FlipSweep()
   if w.cur or GetTime() < w.next then return end
   local hot = CW.FlipHotNext()
-  if not hot and #w.list == 0 then return end
+  local rowNext = not hot and CW.FlipRowNext()
+  if not hot and not rowNext and #w.list == 0 then return end
   -- anything you clicked, or the price check, goes first; the money list's watch takes turns with this one
   if S.refresh or S.quote or S.offer or S.checking or S.flipBuy or S.listing or S.selling then return end
   if (S.mwatch and S.mwatch.cur) or GetTime() < (S.bgNext or 0) or CW.BgWait() then return end
   if not AHReady() then return end
-  local id = hot
+  local id = hot or rowNext
   if hot then S.flipHot[hot] = nil
+  elseif rowNext then
+    S.flipAuto = S.flipAuto or {}
+    S.flipAuto[rowNext] = GetTime()
   else
-    w.i = w.i % #w.list + 1
-    id = w.list[w.i]
+    -- round the watch list, past what's ready on the flip list already (checked just now)
+    local ready = {}
+    for _, r in ipairs(S.flips and S.flips.rows or {}) do if CW.FlipIsReady(r) then ready[r.id] = true end end
+    for _ = 1, #w.list do
+      w.i = w.i % #w.list + 1
+      id = w.list[w.i]
+      if not ready[id] then break end
+    end
   end
   w.cur, w.next = { id = id, at = GetTime(), hot = hot and true or nil }, GetTime() + WATCH_EVERY
   S.bgNext = GetTime() + BG_GAP
@@ -2398,6 +2408,20 @@ function CW.FlipWatched(id, ls, kind)
   C_Timer.After(math.max(0, 15 - (CW.Now() - (fl.at or 0))), function()
     if S.flips == fl then fl.key = nil CW.Changed() end
   end)
+end
+
+-- The next row on the flip list to check by itself, so a press buys rather than checks: the top one not ready, not
+-- done or gone, and not checked this way in the last FLIP_FRESH (a ready one that goes stale is checked again). When
+-- is kept by item (S.flipAuto), not on the row: the list is worked out again with new rows.
+-- Ahead of the watch list, after the sweep's finds. On 5 Dec the owner pressed "Check Runecloth": "that is what i'm
+-- trying to skip".
+function CW.FlipRowNext()
+  local now = GetTime()
+  for _, r in ipairs(S.flips and S.flips.rows or {}) do
+    local at = S.flipAuto and S.flipAuto[r.id]
+    if not (r.done or r.gone or CW.FlipIsReady(r)) and (not at or now - at >= FLIP_FRESH) then return r.id end
+  end
+  return nil
 end
 
 -- A row checked within FLIP_FRESH: a click (or the key) buys it.
@@ -5164,6 +5188,7 @@ On("AUCTION_HOUSE_CLOSED", function()
   CW.CancelPurchase()
   S.offer, S.refresh, S.checking, S.listing, S.shop, S.ahList, S.shopClosed = nil, nil, nil, nil, nil, nil, nil
   S.flipBuy, S.flipReady, S.flips, S.flipRun, S.watch = nil, nil, nil, nil, nil
+  S.flipAuto, S.flipWant = nil, nil
   CW.Changed()
 end)
 On("MERCHANT_SHOW", function()
