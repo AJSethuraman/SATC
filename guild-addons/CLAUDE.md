@@ -61,15 +61,33 @@ span several gets one commit per add-on, unless it is the shared kit (see below)
 
 ## Releasing
 
+Two tracks. Everyone gets the add-ons on `addons-release`. Guildies who pressed **Test new versions** under `/addons`
+get each add-on from `addons-test` instead, while that branch has a newer copy of it than release does. The bot
+fetches both branches and the tags every 10 minutes.
+
+**Not live yet (6 Dec 2026).** The test track is merged into the bot's branch `forever-bot-bench` (PR #500, merge
+`d8ff09a0`), which itself waits in PR #489 for `main`. Until the bot on the Forge runs that code, it reads only
+`addons-release` and messages opted-in guildies about every push, as before. Check its running branch before relying
+on anything below that says "testers" or "full releases only" (`forever-guild-bot/docs/OPERATIONS.md`).
+
 - Before a full release, the owner runs the 5-minute check in game: `RELEASE-CHECK.md`.
-- Releasing is `git push origin addons-release`. The bot checks every 10 minutes; guildies who opted in get one
-  message a day at most, listing every change since their download.
-- **Push when the owner says it works in game**: "good", "works", "ship it", "send it to the guild". If they have
-  played it and sound happy but said none of those, ask once: "Send this to the guild?" Never push something they
-  have not tried; never wait for them to type a command.
+- **Testers first: `git push origin addons-release:addons-test`.** When the owner has tried a change in game and wants
+  the guild's testers on it ("send it to the testers", "test it"). The first push makes the branch. Testers who asked
+  get one message a day at most, listing what changed.
+- **Then everyone: `git push origin addons-release`**, when the owner says it works ("good", "works", "ship it",
+  "send it to the guild"). If they sound happy but said none of those, ask once: "Send this to the guild?" Never
+  push to either branch something they have not tried; never wait for them to type a command.
+- **A full release (x.y.0) goes out with its tag:** `git push origin addons-release Marketwright-1.2.0`. Guildies on
+  the release track hear about full releases only, and the tag's message is the what's new they read. A tag
+  pushed with the test branch reaches nobody on release until `addons-release` has it. A patch (x.y.1) needs no tag;
+  it reaches release-track guildies through `/addons`, not a message.
+- Both branches are pushed from this checkout's `addons-release`, so release is always what testers had, or later.
+  A fix that can't wait may go straight to release; testers get the released copy until the next push to
+  `addons-test`, which carries the fix.
 - Several fixes in one sitting: push once at the end, not after each.
-- Something went out broken: fix forward with a new commit and push. Never rewrite or force-push the branch: the
-  bot and guildies' "you have the latest" depend on its history.
+- Something went out broken: fix forward with a new commit and push. Never rewrite or force-push either branch:
+  the bot and guildies' "you have the latest" depend on their history.
+- To stop testing altogether, delete `addons-test` on GitHub; testers get the released copies at the next fetch.
 - Never push to `main`. `main` catches up from `addons-release` through an ordinary pull request.
 
 ## Versions
@@ -100,8 +118,9 @@ change follows the rules below, with no exceptions.**
   - If a change truly can't be made that way, it's a 2.0.0: say so to the owner before building it.
 - **Tag names never start with "v"**: in this repository a `v*` tag builds the SATC desktop app
   (`.github/workflows/build-desktop-app.yml`). Name tags `<Name>-<version>`, the `.toc`'s folder name.
-- The bot shows no version number yet and messages guildies about every change. Still to do, on its own branch: show
-  the version, and send update messages for full releases only.
+- The bot shows each add-on's `## Version` in `/addons` and in its messages (once it runs PR #500's code, above).
+  Release-track guildies are messaged only for a full release, a new `<Name>-x.y.0` tag on `addons-release`; testers
+  for every change on their track. So a full release whose tag isn't pushed reaches nobody's messages.
 
 ## The owner's standing rules
 
