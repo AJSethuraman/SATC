@@ -21,7 +21,7 @@ to the Forge on 5 Dec 2026.
 $py = "C:\Users\ajish\AppData\Local\Programs\Python\Python312\pythonw.exe"
 $forge = "<the folder you cloned to>\craftwright-marketwright\forge"
 $a = New-ScheduledTaskAction -Execute $py -Argument "`"$forge\forge.py`" --inbox C:\Users\ajish\Downloads --data C:\Users\ajish\Marketwright-Forge --send-to desktop-8ea9hst" -WorkingDirectory $forge
-Register-ScheduledTask -TaskName "Marketwright Forge" -Action $a -Trigger (New-ScheduledTaskTrigger -AtLogOn)
+Register-ScheduledTask -TaskName "Marketwright Forge" -Action $a -Trigger (New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME")
 Start-ScheduledTask -TaskName "Marketwright Forge"
 ```
 
@@ -31,7 +31,7 @@ Start-ScheduledTask -TaskName "Marketwright Forge"
 $py = "C:\Users\AJ\AppData\Local\Programs\Python\Python312\pythonw.exe"
 $forge = "C:\Users\AJ\source\repos\SATC\craftwright-marketwright\forge"
 $a = New-ScheduledTaskAction -Execute $py -Argument "`"$forge\gamepc.py`" --wow `"C:\Program Files (x86)\World of Warcraft\_forever_`" --account CARBONAE --forge satc-forge" -WorkingDirectory $forge
-Register-ScheduledTask -TaskName "Marketwright to Forge" -Action $a -Trigger (New-ScheduledTaskTrigger -AtLogOn)
+Register-ScheduledTask -TaskName "Marketwright to Forge" -Action $a -Trigger (New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME")
 Start-ScheduledTask -TaskName "Marketwright to Forge"
 ```
 
@@ -39,7 +39,8 @@ Then `/reload` in game. The starter brain loads and recording starts. From then 
 recorded, and the next /reload after the Forge answers loads its brain.
 
 PowerShell's `Register-ScheduledTask` is used rather than `schtasks /TR`, whose command is cut off at 261
-characters (these are longer).
+characters (these are longer). The trigger names your own Windows account: a logon trigger for any user needs an
+administrator PowerShell, and without `-User` that is what you get ("Access is denied").
 
 ## Checking on it
 
