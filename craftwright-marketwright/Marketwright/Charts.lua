@@ -737,84 +737,74 @@ function C.PageLines(p, opts)
   local out = {}
   local function add(head, text, c) out[#out + 1] = { head, text, c or T.text } end
   local M, C2 = MW.Money, MW.Commas
-  -- price now: the answer first (cheap, about normal, high), then the figures it rests on
+  -- price now: the lowest and what it means, then typical and its range, each its own line
   if p.low then
-    local v
-    if p.verdict == "cheap" then
-      v = "It's cheap right now. The lowest is " .. M(p.low) .. ", " .. math.floor(-p.off * 100 + 0.5) .. "% under its usual " .. M(p.usual) .. "."
-    elseif p.verdict == "high" then
-      v = "It's high right now. The lowest is " .. M(p.low) .. ", " .. math.floor(p.off * 100 + 0.5) .. "% over its usual " .. M(p.usual) .. "."
-    elseif p.verdict then
-      v = "It's about normal. The lowest is " .. M(p.low) .. " and its usual is " .. M(p.usual) .. "."
-    else
-      v = "The lowest is " .. M(p.low) .. "."
-    end
-    add("PRICE NOW", v)
-    if not p.verdict then add(nil, "Not enough days scanned yet to say if that's cheap.", T.dim) end
-    if p.typical and p.typical ~= p.low then
-      add(nil, "The cheapest 15% of what's listed sits around " .. M(p.typical) .. ".", T.dim)
-    end
+    local v = "Lowest " .. M(p.low)
+    if p.verdict == "cheap" then v = v .. ": cheap, " .. math.floor(-p.off * 100 + 0.5) .. "% under its usual " .. M(p.usual)
+    elseif p.verdict == "high" then v = v .. ": high, " .. math.floor(p.off * 100 + 0.5) .. "% over its usual " .. M(p.usual)
+    elseif p.verdict then v = v .. ": about its usual " .. M(p.usual) end
+    add("PRICE NOW", v .. ".")
+    if not p.verdict then add(nil, "Too few days scanned to call it cheap or not.", T.dim) end
+    if p.typical and p.typical ~= p.low then add(nil, "Typical " .. M(p.typical) .. ", the middle of the cheapest 15%.", T.dim) end
   elseif p.at then
     local usual = MW.History and MW.History.Get(p.id)
-    add("PRICE NOW", "None listed right now." .. (usual and (" It usually goes for " .. M(usual) .. ".") or ""))
+    add("PRICE NOW", "None listed." .. (usual and (" Usually " .. M(usual) .. ".") or ""))
   else
-    add("PRICE NOW", "It hasn't been in a scan yet.")
+    add("PRICE NOW", "Not scanned yet.")
   end
   if p.rangeDays > 0 and p.rangeLo and p.rangeHi > p.rangeLo then
-    add(nil, "Over " .. p.rangeDays .. (p.rangeDays == 1 and " day" or " days") .. " scanned, the lowest ran from " .. M(p.rangeLo)
-      .. " to " .. M(p.rangeHi) .. ".", T.dim)
+    add(nil, "Ran " .. M(p.rangeLo) .. " to " .. M(p.rangeHi) .. " over " .. p.rangeDays .. (p.rangeDays == 1 and " day." or " days."), T.dim)
   end
   -- supply
   if p.per then
-    add("SUPPLY", C2(p.listed) .. " listed and about " .. Num(p.per) .. " sell a day"
-      .. (p.through and (", so what's up now would sell out in about " .. C.Span(p.through)) or "") .. ".")
+    add("SUPPLY", C2(p.listed) .. " listed, about " .. Num(p.per) .. " sell a day"
+      .. (p.through and (": sells out in about " .. C.Span(p.through)) or "") .. ".")
   else
     local h = math.floor((p.hours or 0) + 0.5)
-    add("SUPPLY", C2(p.listed) .. " listed. " .. (h >= 1 and ("There are only " .. h .. (h == 1 and " hour" or " hours")
-      .. " of scans so far, which isn't enough to say how many sell.") or "There aren't enough scans yet to say how many sell."))
+    add("SUPPLY", C2(p.listed) .. " listed. " .. (h >= 1 and ("Too few hours scanned to count sales (" .. h .. " so far).")
+      or "No scans yet to count sales from."))
   end
   -- yours
   if p.mine == 0 then
-    add("YOURS", "You have none listed.", T.dim)
+    add("YOURS", "None listed.", T.dim)
   else
     local o, v = p.ours, nil
     if o and o.myEach then
-      v = "In the scan " .. MW.Ago(o.t) .. " yours were at " .. M(o.myEach)
-        .. (o.cheaper == 0 and " and nothing was cheaper."
-          or (", and " .. o.cheaper .. (o.cheaper == 1 and " listing" or " listings") .. " (" .. C2(o.cheaperUnits)
-            .. (o.cheaperUnits == 1 and " item" or " items") .. ") " .. (o.cheaper == 1 and "was" or "were") .. " cheaper."))
-    elseif o and p.mineAt and p.mineAt > o.t then v = "The last scan was before you listed them, so it can't show where they stand."
-    elseif o and not o.named then v = "The last scan didn't record who sells, so it can't show where yours stand."
-    else v = "Yours weren't in the last scan." end
-    add("YOURS", "You have " .. C2(p.mine) .. " listed. " .. v)
+      v = " at " .. M(o.myEach) .. (o.cheaper == 0 and ", the cheapest" or ("; " .. o.cheaper .. " cheaper " .. (o.cheaper == 1 and "listing" or "listings")
+        .. " (" .. C2(o.cheaperUnits) .. (o.cheaperUnits == 1 and " item)" or " items)"))) .. ", as of " .. MW.Ago(o.t) .. "."
+    elseif o and p.mineAt and p.mineAt > o.t then v = ". The last scan was before you listed them."
+    elseif o and not o.named then v = ". The last scan didn't record sellers."
+    else v = ". Not in the last scan." end
+    add("YOURS", C2(p.mine) .. " listed" .. v)
   end
   -- selling
   if p.sellAt then
-    add("TO SELL", p.sellIsMine and ("Keep yours at " .. M(p.sellAt) .. ". You already have the lowest.")
+    add("TO SELL", p.sellIsMine and ("Keep " .. M(p.sellAt) .. ". Yours is the lowest.")
       or ("List at " .. M(p.sellAt) .. ", " .. M(p.low - p.sellAt) .. " under the lowest."))
     if p.sellHours then
       local n = math.floor(1 / p.share + 0.5)
-      local what = p.mine > 0 and ("your " .. C2(p.sellUnits)) or (p.sellUnits > 1 and ("a stack of " .. p.sellUnits) or "one")
-      local who
-      if p.near == 0 then who = "No one else is listed near the lowest, so the sales are yours"
-      elseif p.near then who = "With " .. p.near .. (p.near == 1 and " other seller" or " other sellers") .. " near the lowest, expect about 1 in " .. n .. " sales"
-      else who = "Assuming you get about 1 in " .. n .. " sales" end
-      add(nil, who .. ": " .. what .. " would sell in about " .. C.Span(p.sellHours) .. ".", T.dim)
+      local what = (p.mine > 1 and ("Your " .. C2(p.sellUnits))) or (p.mine == 1 and "Yours")
+        or (p.sellUnits > 1 and ("A stack of " .. p.sellUnits)) or "One"
+      local why
+      if p.near == 0 then why = "; no one else is near the lowest."
+      elseif p.near then why = " at 1 in " .. n .. " sales (" .. p.near .. (p.near == 1 and " other" or " others") .. " near the lowest)."
+      else why = " at an assumed 1 in " .. n .. " sales." end
+      add(nil, what .. (p.mine > 1 and " sell" or " sells") .. " in about " .. C.Span(p.sellHours) .. why, T.dim)
     end
     if (p.vendor or 0) > 0 and p.sellAt * (1 - C.CUT) < p.vendor then
-      add(nil, "A vendor pays " .. M(p.vendor) .. ", more than you'd get here after the 5% cut. Sell it to a vendor instead.", T.warn)
+      add(nil, "A vendor pays " .. M(p.vendor) .. ", more than this nets after the 5% cut.", T.warn)
     end
   else
-    add("TO SELL", "There's nothing listed to price against.", T.dim)
+    add("TO SELL", "Nothing listed to price against.", T.dim)
   end
-  -- buying
-  if #p.buy == 0 then add("TO BUY", "There's nothing to judge a buy by yet. It has no vendor price and too few days scanned.", T.dim) end
+  -- buying: what to buy under, and whether the lowest is under it now
+  if #p.buy == 0 then add("TO BUY", "Nothing to judge by yet: no vendor price, too few days scanned.", T.dim) end
   for k, b in ipairs(p.buy) do
     local v
-    if b.basis == "vendor" then v = "A vendor pays " .. M(b.under) .. ", so anything listed under that is a flip."
-    elseif b.basis == "resell" then v = "To resell, buy under " .. M(b.under) .. ": its usual " .. M(p.usual) .. " less the 5% cut."
-    else v = "Its materials cost " .. M(b.under) .. ", so buying it under that beats crafting it." end
-    if p.low then v = v .. " The lowest is " .. M(p.low) .. (b.now and ", so buy now." or ", so not right now.") end
+    if b.basis == "vendor" then v = "Flip under " .. M(b.under) .. " (vendor price)"
+    elseif b.basis == "resell" then v = "Resell under " .. M(b.under) .. " (usual " .. M(p.usual) .. " less the 5% cut)"
+    else v = "Buy instead of crafting under " .. M(b.under) .. " (materials)" end
+    v = v .. (p.low and ((b.now and ": buy now, lowest " or ": not now, lowest ") .. M(p.low) .. ".") or ".")
     add(k == 1 and "TO BUY" or nil, v, b.now and T.good or T.dim)
   end
   if p.caveat then add("CAUTION", p.caveat, T.warn) end
@@ -905,7 +895,7 @@ function C.ShowGraphs(id, opts, mode, y)
     xlabels = function(c) DayLabels(c, data.days) end
     local h = math.floor(data.hours + 0.5)
     sum = h >= 1 and ("This week: " .. math.floor(data.sold + 0.5) .. " seen sold in " .. h .. (h == 1 and " hour" or " hours") .. " of scans.")
-      or "This week: no scans long enough to count sales yet."
+      or "This week: no scans yet to count sales from."
       .. (data.mine > 0 and (" You sold " .. data.mine .. " for " .. MW.Money(data.net) .. ".") or "")
   end
   Legend(cf.gh1, cf.lg1, y, mode == "days" and "SOLD EACH 6 HOURS" or "SOLD A DAY", { { T.accentD, "Everyone" }, { T.good, "Yours" } })
@@ -928,8 +918,8 @@ function C.ShowGraphs(id, opts, mode, y)
   cf.gsum:SetPoint("TOPLEFT", P, y)
   Fit(cf.gsum, sum)
   y = y - 16
-  return y, mode == "days" and "Typical: the middle of the cheapest 15% listed. Blank blocks had no scan."
-    or "Typical: the middle of the cheapest 15% listed. Blank days had no scan."
+  return y, mode == "days" and "Typical: the middle of the cheapest 15%. Blank blocks had no scan."
+    or "Typical: the middle of the cheapest 15%. Blank days had no scan."
 end
 
 -- An item's days as a table from y down, newest first. The y under it, and the note to end on.
@@ -962,8 +952,8 @@ function C.ShowTable(p, opts, y)
     end
     if d then y = y - 15 end
   end
-  return y, #p.days > 0 and "SOLD is estimated from the hours scanned. YOURS is what you sold."
-    or "No days scanned yet. This fills in as you and your guild scan."
+  return y, #p.days > 0 and "SOLD: estimated from the hours scanned. YOURS: what you sold."
+    or "No days scanned yet. Fills in as you and your guild scan."
 end
 
 -- An item's page: its words, then its graphs (mode "week" or "days") or its days' table ("table"). Without a mode,

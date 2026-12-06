@@ -246,7 +246,7 @@ Test("flat_price_shown_as_a_range", function()
   local said
   for _, t in ipairs(Visible()) do
     if t == "99g 99s" then return false end   -- the widened scale printed as a price
-    if t:match("^The lowest is") then said = t == "The lowest is 100g." end
+    if t:match("^Lowest %d") then said = t == "Lowest 100g." end
   end
   if said == nil then error("no price line") end
   return said

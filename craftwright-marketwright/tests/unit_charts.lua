@@ -165,8 +165,8 @@ local bagSlot = CreateFrame("Button", nil, UIParent)
 MW.S.ahOpen = true
 check(rightClick(ahRow), "right-click an item in the auction house window: its chart")
 local line
-for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text:find("^The lowest is") then line = fs.text end end
-check(line == "The lowest is 12s.", "its price now (got " .. tostring(line) .. ")")
+for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text:find("^Lowest %d") then line = fs.text end end
+check(line == "Lowest 12s.", "its price now (got " .. tostring(line) .. ")")
 local matHead = false
 for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and (fs.text == "MATERIALS" or fs.text == "Materials") then matHead = true end end
 check(not matHead, "no materials column for something not crafted")
