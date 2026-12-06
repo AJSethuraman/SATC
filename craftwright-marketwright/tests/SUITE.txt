@@ -52,5 +52,6 @@ unit_trip.lua
 unit_whotrains.lua
 unit_time.lua
 unit_moneypick.lua
+unit_sellsmark.lua
 mw_saleprofit_test.lua
 mw_page_test.lua

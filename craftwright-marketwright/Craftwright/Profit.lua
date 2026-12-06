@@ -230,11 +230,17 @@ function P.Figures(spell, makers)
     local w = P.Worth(id) or each
     worth = worth and w and worth + w * n or nil
   end
-  local perDay, _, hours = CW.Demand(r.item)
+  local perDay, demandFrom, hours = CW.Demand(r.item)
   local f = {
     spell = spell, item = r.item, skill = r.skill, makes = makes, low = m.lowest, listed = m.listed, lookAt = m.t, sell = sell, vendor = vendor,
     cost = cost / makes, mats = mats, unpriced = unpriced, perDay = perDay, hours = hours,
   }
+  -- SELLS from Marketwright's scans: whether it rests on thin evidence (Marketwright.SalesEvidence)
+  local mwE = MW()
+  if perDay and demandFrom == "scans" and mwE and mwE.SalesEvidence then
+    local okE, ev = pcall(mwE.SalesEvidence, r.item)
+    if okE then f.evidence = ev end
+  end
   f.profit = sell - f.cost
   -- from materials you hold: what it brings over selling them back
   f.profitHeld = worth and (sell - worth / makes) or nil

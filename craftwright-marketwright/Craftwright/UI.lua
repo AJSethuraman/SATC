@@ -2066,6 +2066,27 @@ local MSHORT = { spend = "COST", each = "PROFIT", margin = "MARGIN", sells = "SE
 -- sorts saved by an older version, for columns now gone
 UI.MSORT_WAS = { have = "day", up = "turn", wait = "time" }
 
+-- SELLS on thin evidence (Marketwright.SalesEvidence): "!" at the cell's left edge, the number in the rest of it.
+UI.SELLS_MARK_W = 6
+function UI.SellsMark(r, on)
+  local w = on and (MCOL.sells[2] - UI.SELLS_MARK_W) or MCOL.sells[2]
+  if r.sells.boxW ~= w then
+    r.sells.boxW = w
+    r.sells:SetWidth(w)
+    r.sells:ClearAllPoints()
+    r.sells:SetPoint("LEFT", MCOL.sells[1] + MCOL.sells[2] - w, 0)
+  end
+  if on then UI.Fit(r.sellsMark, "!") r.sellsMark:Show() else r.sellsMark:Hide() end
+end
+
+-- The row's tooltip: why its SELLS figure needs care, one reason a line.
+function UI.EvidenceLines(row)
+  local ev = row.evidence
+  if not ev then return end
+  Line("Sales estimate, use with care:", T.warn)
+  for _, c in ipairs(ev.causes) do Line("  " .. c.text:sub(1, 1):upper() .. c.text:sub(2) .. ".", T.warn) end
+end
+
 -- PROFIT's cell: "12.5g (40%)". Whole gold from 100g up, so a big one still fits.
 function UI.ProfitText(c, margin)
   local text
@@ -2395,6 +2416,7 @@ local function MoneyTip(self)
   if row.perDay then
     local function num(x) return x >= 10 and tostring(math.floor(x + 0.5)) or tostring(math.floor(x * 10 + 0.5) / 10) end
     Line("About " .. num(row.perDay) .. " sell a day" .. (row.hours and (", from " .. math.floor(row.hours + 0.5) .. " hours of scans") or "") .. ".", T.text)
+    UI.EvidenceLines(row)
     local why = row.shareSet and ("Your share, set to " .. (row.share >= 1 and "all" or (row.share >= 0.5 and "half" or "a quarter")))
       or (row.shareMine and ("You sold " .. row.shareMine .. " of about " .. math.floor(row.shareMarket + 0.5)
           .. " while you were selling it: your share " .. math.floor(row.share * 100 + 0.5) .. "%"))
@@ -2452,6 +2474,10 @@ local function MakeMoneyRow(i)
   col("spend", "RIGHT", T.text)
   col("each", "RIGHT", T.good)
   col("sells", "RIGHT", T.text)
+  -- SELLS on thin evidence: a mark at the cell's left edge, the number moved over to make room
+  r.sellsMark = Text(r, "GameFontHighlightSmall", UI.SELLS_MARK_W, "LEFT", T.warn)
+  r.sellsMark:SetPoint("LEFT", MCOL.sells[1], 0)
+  r.sellsMark:Hide()
   col("turn", "RIGHT", T.dim)
   col("time", "RIGHT", T.dim)
   col("gph", "RIGHT", T.text)
@@ -2858,6 +2884,7 @@ function UI.RenderMoney()
         UI.Fit(r.each, UI.ProfitText(row.shown or row.profit, row.margin))
         if thenKey and tiers[i + moneyOffset] % 2 == 0 then r.band:Show() else r.band:Hide() end
         SetColor(r.sells, grey or T.text)
+        UI.SellsMark(r, row.evidence and not grey)
         UI.Fit(r.sells, row.perDay and (row.perDay >= 10 and UI.ShortCount(row.perDay)
           or tostring(math.floor(row.perDay * 10 + 0.5) / 10)) or "?")
         SetColor(r.turn, grey or (row.turn and row.turn < 1 / 3 and T.warn or T.dim))
