@@ -2079,12 +2079,21 @@ function UI.SellsMark(r, on)
   if on then UI.Fit(r.sellsMark, "!") r.sellsMark:Show() else r.sellsMark:Hide() end
 end
 
+-- Whether a SELLS figure gets the "!": a cause about this item. Few scans is the whole market's (every item has it
+-- until about a day's been scanned), so it's said once on the list's line and in the tooltip, not marked on each row.
+-- The owner, 5 Dec 2026, choosing that over marking every row: "Yes, go with A".
+function UI.MarkWorthy(ev)
+  for _, c in ipairs(ev and ev.causes or {}) do if c.key ~= "few" then return true end end
+  return false
+end
+
 -- The row's tooltip: why its SELLS figure needs care, one reason a line.
 function UI.EvidenceLines(row)
   local ev = row.evidence
   if not ev then return end
-  Line("Sales estimate, use with care:", T.warn)
-  for _, c in ipairs(ev.causes) do Line("  " .. c.text:sub(1, 1):upper() .. c.text:sub(2) .. ".", T.warn) end
+  local tone = UI.MarkWorthy(ev) and T.warn or T.dim
+  Line("Sales estimate, use with care:", tone)
+  for _, c in ipairs(ev.causes) do Line("  " .. c.text:sub(1, 1):upper() .. c.text:sub(2) .. ".", tone) end
 end
 
 -- PROFIT's cell: "12.5g (40%)". Whole gold from 100g up, so a big one still fits.
@@ -2826,7 +2835,10 @@ function UI.RenderMoney()
   local parts = { learn and (mf.nowN .. " to learn now" .. (mf.laterN > 0 and (", " .. mf.laterN .. " not yet (grey)") or ""))
     or (#rows .. (#rows == 1 and " craft makes money" or " crafts make money") .. (person and (" for " .. person) or "")) }
   if not person then parts[#parts + 1] = #crafters .. (#crafters == 1 and " crafter" or " crafters") end
-  if hours and hours > 0 then parts[#parts + 1] = math.floor(hours + 0.5) .. " hours of sales" end
+  local firm = mw and mw.EV and mw.EV.FEW_HOURS
+  if hours and hours > 0 then
+    parts[#parts + 1] = math.floor(hours + 0.5) .. " hours of sales" .. ((firm and hours < firm) and (", firm at " .. firm) or "")
+  end
   UI.Fit(mf.detail, table.concat(parts, "  ·  "))
   if guildmate then
     UI.Fit(mf.how, person .. "'s crafts, every material bought: what " .. person .. " holds isn't known here.")
@@ -2884,7 +2896,7 @@ function UI.RenderMoney()
         UI.Fit(r.each, UI.ProfitText(row.shown or row.profit, row.margin))
         if thenKey and tiers[i + moneyOffset] % 2 == 0 then r.band:Show() else r.band:Hide() end
         SetColor(r.sells, grey or T.text)
-        UI.SellsMark(r, row.evidence and not grey)
+        UI.SellsMark(r, UI.MarkWorthy(row.evidence) and not grey)
         UI.Fit(r.sells, row.perDay and (row.perDay >= 10 and UI.ShortCount(row.perDay)
           or tostring(math.floor(row.perDay * 10 + 0.5) / 10)) or "?")
         SetColor(r.turn, grey or (row.turn and row.turn < 1 / 3 and T.warn or T.dim))

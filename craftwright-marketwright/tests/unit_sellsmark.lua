@@ -24,6 +24,9 @@ local EV = {
                         { key = "gone", text = "listings went from 18 to 101 while only 3 sold: gone isn't always sold, and cancelled or expired ones look the same" } },
              line = "Sales estimate, use with care: ..." },
 }
+-- the pants: only the whole market's few hours of scans
+EV[4343] = { causes = { { key = "few", text = "only 8.6 hours of scans so far" } }, line = "Sales estimate, use with care: ..." }
+MW.Status = function() return SERVER - 60, 100, 10, 8.6, 1 end
 local asked = {}
 MW.SalesEvidence = function(id) asked[id] = true return EV[id] end
 FireEvent("ADDON_LOADED", "Craftwright")
@@ -37,9 +40,12 @@ CW.UI.ShowMoney()
 local rb, rp = rowOf(2996), rowOf(4343)
 check(rb and rp, "both on the list")
 check(rb.row.evidence == EV[2996], "the bolts' figure is on thin evidence")
-check(rp.row.evidence == nil, "the pants' isn't")
+check(rp.row.evidence == EV[4343], "the pants': only few scans")
 check(rb.sellsMark:IsShown() and rb.sellsMark.text == "!", "the bolts: marked")
-check(not rp.sellsMark:IsShown(), "the pants: no mark")
+check(not rp.sellsMark:IsShown(), "the pants: no mark for few scans alone (the whole market's)")
+local seen = {}
+for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text then seen[#seen + 1] = fs.text end end
+check(table.concat(seen, " | "):find("9 hours of sales, firm at 20", 1, true), "the list says it once")
 check(rb.sells.text == CW.UI.ShortCount(15400), "the number kept as it is (got " .. tostring(rb.sells.text) .. ")")
 check(rb.sells.boxW + rb.sellsMark.boxW == 36 and rp.sells.boxW == 36, "the mark and the number share SELLS' 36")
 for _, fs in ipairs(FONTSTRINGS) do
@@ -59,7 +65,7 @@ check(tip:find("Sales estimate, use with care:", 1, true), "the tooltip says to 
 check(tip:find("  63 of 66 came from one 18-minute gap (one buyer or a reseller?).", 1, true), "the burst, a line")
 check(tip:find("  Listings went from 18 to 101 while only 3 sold", 1, true), "the pile, a line, capitalised")
 rp.scripts.OnEnter(rp)
-check(not table.concat(TIP, "\n"):find("use with care", 1, true), "the pants' tooltip: nothing")
+check(table.concat(TIP, " | "):find("Only 8.6 hours of scans so far.", 1, true), "the pants' tooltip still says it")
 
 -- a figure from Hammerprice's network: Marketwright's evidence isn't about it
 Hammerprice.Sources = Hammerprice.Sources or {}
