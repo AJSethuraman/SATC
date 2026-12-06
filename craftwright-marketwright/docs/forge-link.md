@@ -82,8 +82,10 @@ MarketwrightBrain = {
   outbox = 1796400000,  -- the outbox it's about (its id)
   acked = 40,           -- every batch of it up to this one is on the Forge
   scans = 312, days = 9, -- what it's from
-  items = {             -- per item, from weeks of sweeps and searches
-    [2589] = { sold = 412.5, days = 9, takedowns = 3, reups = 11, sellers = 14, low = 52, typ = 61 },
+  markets = {           -- by market key (Horde, Alliance and a neutral house are each their own), then by item
+    ["Forever-Horde"] = {
+      [2589] = { sold = 412.5, days = 9, hrs = 31.5, takedowns = 3, reups = 11, sellers = 14, low = 52, typ = 61 },
+    },
   },
 }
 ```

@@ -202,7 +202,11 @@ def items(store, market=None):
             e['low'], e['low_t'] = min(l[0] for l in ls), t_last
 
     # scans: the typical price, and days seen
-    for by, t, i, low, typical in db.execute('SELECT by, t, id, low, typical FROM scan_items'):
+    # a scan's prices are its own market's (Horde, Alliance and a neutral house each have their own)
+    q = 'SELECT si.by, si.t, si.id, si.low, si.typical FROM scan_items si'
+    if market:
+        q += " JOIN scans s ON s.kind = 's' AND s.by = si.by AND s.t = si.t WHERE s.market = ?"
+    for by, t, i, low, typical in db.execute(q, args):
         e = out.get(i)
         days[i].add(t // DAY)
         if e is None:

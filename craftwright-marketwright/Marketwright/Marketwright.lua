@@ -1548,7 +1548,9 @@ local function TooltipLines(tt, id)
     row("Sells", perDay > 0 and aDay(perDay) or "none in your scans", perDay >= 0.05 and VALUE or MUTED)
   end
   -- the Forge's answer, from every sweep and search it has (MW.Record): one fact a line
-  local b = MW.Brain and type(MW.Brain.items) == "table" and MW.Brain.items[id]
+  local br = MW.Brain
+  local mine = br and type(br.markets) == "table" and br.markets[MarketKey()]
+  local b = type(mine) == "table" and mine[id]
   if type(b) == "table" and tonumber(b.sold) and tonumber(b.days) and b.days > 0 then
     row("Forge", (b.sold > 0 and aDay(b.sold) or "none sold") .. ", " .. b.days .. (b.days == 1 and " day" or " days"))
     if (tonumber(b.reups) or 0) > 0 then row("Re-posted", b.reups .. (b.reups == 1 and " time" or " times")) end

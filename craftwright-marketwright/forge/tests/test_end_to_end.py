@@ -54,7 +54,7 @@ def test_game_to_forge_and_back(tmp_path):
     left, b = lua.globals().BrainBack(text)
     assert int(left) == 0, 'the Forge had every batch: the outbox is empty'
     assert b.outbox == oid and int(b.acked) == n
-    items = b['items']
+    items = b['markets'][lua.globals().Marketwright.MarketKey()]
     linen, wool = items[2589], items[2592]
     assert linen is not None and float(linen.sold) > 0, 'linen: 20 fewer listed at the same lowest, sold'
     assert wool is not None and int(wool.takedowns) >= 1 and int(wool.reups) >= 1, 'wool: taken down, then re-posted'

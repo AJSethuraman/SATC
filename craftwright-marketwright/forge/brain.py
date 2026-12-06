@@ -32,16 +32,25 @@ def _lua_value(v):
 def text(store, account, now=None, market=None):
     now = int(now or time.time())
     obid, acked = store.newest_outbox(account)
-    stats = analyze.items(store, market)
+    markets = [market] if market else sorted(
+        {r[0] for r in store.db.execute('SELECT market FROM sweeps UNION SELECT market FROM searches '
+                                        'UNION SELECT market FROM scans') if r[0]})
     scans = store.db.execute('SELECT COUNT(*) FROM scans').fetchone()[0]
     days = store.db.execute("SELECT COUNT(DISTINCT t / 86400) FROM scans").fetchone()[0]
     head = ['v = 1', 'at = %d' % now, 'collector = true', 'scans = %d' % scans, 'days = %d' % days]
     if obid is not None and acked is not None:
         head += ['outbox = %d' % obid, 'acked = %d' % acked]
-    lines = ['MarketwrightBrain = {', '  ' + ', '.join(head) + ',', '  items = {']
-    for i in sorted(stats):
-        e = stats[i]
-        lines.append('    [%d] = { %s },' % (i, ', '.join('%s = %s' % (k, _lua_value(e[k])) for k in sorted(e))))
+    # markets kept apart: the game reads its own (Marketwright.MarketKey(), as each batch's header has it)
+    lines = ['MarketwrightBrain = {', '  ' + ', '.join(head) + ',', '  markets = {']
+    for mk in markets:
+        stats = analyze.items(store, mk)
+        if not stats:
+            continue
+        lines.append('    [%s] = {' % _lua_value(mk))
+        for i in sorted(stats):
+            e = stats[i]
+            lines.append('      [%d] = { %s },' % (i, ', '.join('%s = %s' % (k, _lua_value(e[k])) for k in sorted(e))))
+        lines.append('    },')
     lines += ['  },', '}', '']
     return '\n'.join(lines)
 

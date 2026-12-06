@@ -40,7 +40,7 @@ def test_brain_loads_in_lua(tmp_path):
     assert b.v == 1 and b.collector is True and b.at == 1796500000
     assert b.outbox == 1796400000 and b.acked == 3
     assert b.scans == 1
-    e = b['items'][2589]
+    e = b['markets'][fx.MARKET][2589]
     assert e.sold == round(5 * 86400 / 60, 1) and e.typ == 61 and e.low == 50
     with open(tmp_path / 'MarketwrightBrain' / 'MarketwrightBrain.toc') as f:
         toc = f.read()
@@ -56,7 +56,8 @@ def test_no_outbox_no_ack(tmp_path):
     lua.execute(text)
     assert lua.globals().MarketwrightBrain.collector is True
     # a scan's prices alone the game has already: not sent back
-    assert lua.globals().MarketwrightBrain['items'][5] is None
+    m = lua.globals().MarketwrightBrain['markets']
+    assert m is None or m[fx.MARKET] is None or m[fx.MARKET][5] is None
 
 
 def test_forge_once(tmp_path):
@@ -186,7 +187,7 @@ def test_gamepc_starter_brain_makes_a_collector_and_never_replaces_a_real_one(tm
     lua = lua_runtime()
     lua.execute((addon / 'Brain.lua').read_text())
     b = lua.globals().MarketwrightBrain
-    assert b.collector is True and b.v == 1 and b.at == 1796500000 and b.acked is None and b['items'] is None
+    assert b.collector is True and b.v == 1 and b.at == 1796500000 and b.acked is None and b['markets'] is None
     assert (addon / 'MarketwrightBrain.toc').read_text() == brain.TOC
     # a real one in place: left alone
     fx.write(addon / 'Brain.lua', 'MarketwrightBrain = { v = 1, acked = 9 }\n')
