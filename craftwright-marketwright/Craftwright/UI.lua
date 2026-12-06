@@ -3442,7 +3442,9 @@ function UI.WatchStatus()
     out.ago = d < 60 and (d .. "s") or (math.floor(d / 60) .. "m")
   end
   local what
-  if items + money == 0 then
+  if CW.Selling() then
+    what = "Paused while you list"
+  elseif items + money == 0 then
     what = CW.DB().flipMin == false and "Flips off: nothing watched" or "Nothing to watch yet"
   else
     what = "Watching " .. (items + money) .. (out.ago and (", last " .. out.ago .. " ago") or "")

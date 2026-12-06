@@ -112,6 +112,13 @@ end
 function CW.StackSize(id)
   local n = C_Item.GetItemMaxStackSizeByID and C_Item.GetItemMaxStackSizeByID(id)
   if not n and C_Item.GetItemInfo then n = select(8, C_Item.GetItemInfo(id)) end
+  -- not loaded yet (most gear, until you've seen it): anything worn is one to a bag slot, which the game always knows
+  if not n then
+    local instant = C_Item.GetItemInfoInstant or rawget(_G, "GetItemInfoInstant")
+    local ok, _, _, _, slot = pcall(instant or error, id)
+    if ok and type(slot) == "string" and slot ~= "" and slot ~= "INVTYPE_AMMO" and slot ~= "INVTYPE_THROWN"
+       and slot ~= "INVTYPE_NON_EQUIP_IGNORE" then n = 1 end
+  end
   return n
 end
 
@@ -2210,7 +2217,7 @@ function CW.PumpFlipWatch()
   if not hot and #w.list == 0 then return end
   -- anything you clicked, or the price check, goes first; the money list's watch takes turns with this one
   if S.refresh or S.quote or S.offer or S.checking or S.flipBuy or S.listing or S.selling then return end
-  if (S.mwatch and S.mwatch.cur) or GetTime() < (S.bgNext or 0) or GetTime() < (S.bgQuiet or 0) then return end
+  if (S.mwatch and S.mwatch.cur) or GetTime() < (S.bgNext or 0) or CW.BgWait() then return end
   if not AHReady() then return end
   local id = hot
   if hot then S.flipHot[hot] = nil
@@ -2255,7 +2262,7 @@ function CW.PumpMoneyWatch()
   local w = S.mwatch
   if not w then w = { tried = {}, next = 0 } S.mwatch = w end
   if w.cur and GetTime() - w.cur.at > 8 then w.cur = nil end
-  if w.cur or GetTime() < w.next or GetTime() < (S.bgNext or 0) or GetTime() < (S.bgQuiet or 0) then return end
+  if w.cur or GetTime() < w.next or GetTime() < (S.bgNext or 0) or CW.BgWait() then return end
   if S.refresh or S.quote or S.offer or S.checking or S.flipBuy or S.listing or S.selling then return end
   if S.watch and S.watch.cur then return end
   if not AHReady() then return end
@@ -2323,6 +2330,19 @@ function CW.FlipRows()
   return rows
 end
 
+-- You're listing something (the auction house's Sell tab): our searches and sweeps wait, so the house takes your post
+-- ("You're doing that too fast" when it can't). Also after the game said that, for a few seconds (S.bgQuiet).
+function CW.Selling()
+  local f = rawget(_G, "AuctionHouseFrame")
+  if type(f) ~= "table" then return false end
+  for _, k in ipairs({ "CommoditiesSellFrame", "ItemSellFrame" }) do
+    local s = rawget(f, k)
+    if type(s) == "table" and s.IsVisible and s:IsVisible() then return true end
+  end
+  return false
+end
+function CW.BgWait() return CW.Selling() or GetTime() < (S.bgQuiet or 0) end
+
 -- Sweeps: the whole auction house's list, every CW.SWEEP_EVERY seconds while you're there with flips on. Anything in
 -- it listed under what a vendor pays (by a click's worth) is searched next, ahead of the watch list.
 function CW.FlipSweep()
@@ -2332,6 +2352,10 @@ function CW.FlipSweep()
   if not S.flipLooker and mw.OnLook then
     S.flipLooker = true
     mw.OnLook(function(ids, kind) if kind == "browse" then pcall(CW.FlipLooked, ids) end end)
+  end
+  if CW.BgWait() then
+    if A.Sweeping() and A.SweepEnd then A.SweepEnd(false) end   -- its next pages would take your post's turn
+    return
   end
   if A.Sweeping() then return end
   local last = A.LastSweep()
@@ -4998,6 +5022,13 @@ On("UI_ERROR_MESSAGE", function(_, msg)
   if S.ctx.merchant and (msg == (ERR_VENDOR_DOESNT_BUY or "") or low0:find("want that item", 1, true)) then
     local u = S.lastUse
     if u and GetTime() - u.t < 3 then CW.NoVendor(u.id) end
+  end
+  -- "You're doing that too fast" at the auction house: our searches stop for a bit, so yours goes through
+  if S.ctx.ah and low0:find("too fast", 1, true) then
+    S.bgQuiet = math.max(S.bgQuiet or 0, GetTime() + 10)
+    local A = MW() and MW().AH
+    if A and A.Sweeping and A.Sweeping() and A.SweepEnd then A.SweepEnd(false) end
+    CW.Log("auction house: too fast, searches wait 10 s")
   end
   local full = msg == (ERR_INV_FULL or "") or msg == (ERR_BAG_FULL or "") or msg:lower():find("full") ~= nil
   S.lastError = { msg = msg, t = GetTime(), full = full }

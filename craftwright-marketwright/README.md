@@ -2,14 +2,14 @@
 
 Two WoW Forever addons (Interface 16001, Lua 5.1). These are the exact files installed on 2026-12-05 at 5:14 PM ET.
 
-- **Craftwright 0.8.9**: crafting, leveling and money planner. Only the owner (AJ) uses it. Needs Hammerprice, Hammerprice_Crafting and Marketwright. Loads `Bindings.xml, Core.lua, Time.lua, Movement.lua, Profit.lua, UI.lua, GearSets.lua`. Saved variables: `CraftwrightDB`.
+- **Craftwright 0.8.10**: crafting, leveling and money planner. Only the owner (AJ) uses it. Needs Hammerprice, Hammerprice_Crafting and Marketwright. Loads `Bindings.xml, Core.lua, Time.lua, Movement.lua, Profit.lua, UI.lua, GearSets.lua`. Saved variables: `CraftwrightDB`.
 - **Marketwright 0.7.15**: auction house scans, prices, sales counting, guild sharing. A few guildmates also run it, some on older builds. Loads `Marketwright.lua, Restore.lua, Kit.lua, AH.lua, Inventory.lua, Sync.lua, Recipes.lua, Crafters.lua, History.lua, Repair.lua, Charts.lua, Settings.lua`. Saved variables: `MarketwrightDB`.
 
 Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\`. The owner reloads with `/reload`. Adding a new file to a TOC has also worked with `/reload` on this client.
 
 ## Layout
 - `Craftwright/`, `Marketwright/`: the addons.
-- `tests/`: a fake WoW API (`stubs.lua`) and 63 test files. `tests/SUITE.txt` lists the suite.
+- `tests/`: a fake WoW API (`stubs.lua`) and 64 test files. `tests/SUITE.txt` lists the suite.
 - `run_tests.py`: runs the suite in Lua 5.1 and the newest Lua lupa has. Needs `pip install lupa`. All 52 pass in both, in New York time and in UTC. Run it before and after every change.
 - `docs/redesign-handoff.md` and `../guild-addons/DESIGN-PRINCIPLES.md`: the owner's redesign brief and rulebook. The redesign in them is done (see below).
 
@@ -39,7 +39,7 @@ Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\Ad
   - `Repair.lua`: one-time repairs on every copy (`MW.REPAIRS`, run once each, `MarketwrightDB.repaired`). The first takes the Dec 5 Booty Bay scan (7:47 PM) out of the Horde's market: scan, sales, prices, searches, deposits. Checked against the owner's saved data from before it: every price history entry and the day's sales match. Safe to delete once every copy has run it.
 
 ## Done on 2026-12-05 after the handoff was written
-- Quick buy (Craftwright 0.8.8): a button at the bottom of the "At the auction house" list does the next flip (`CW.FlipNext`, `CW.FlipQuick`): the most profit ready first, else the next on the list, which a click checks. It's checked every frame it's shown and lit the moment the house can take the next one (`AH.Ready`, nothing pending); dim, and a click does nothing, while it can't. Craftwright 0.8.9: a key for it (`CRAFTWRIGHT_QUICKBUY`, `Craftwright_QuickBuy`), and the flip sound (`CW.FlipPing`) plays on the Master channel, also each time the button lights with a buy, at most once a second.
+- Quick buy (Craftwright 0.8.8): a button at the bottom of the "At the auction house" list does the next flip (`CW.FlipNext`, `CW.FlipQuick`): the most profit ready first, else the next on the list, which a click checks. It's checked every frame it's shown and lit the moment the house can take the next one (`AH.Ready`, nothing pending); dim, and a click does nothing, while it can't. Craftwright 0.8.9: a key for it (`CRAFTWRIGHT_QUICKBUY`, `Craftwright_QuickBuy`), and the flip sound (`CW.FlipPing`) plays on the Master channel, also each time the button lights with a buy, at most once a second. Craftwright 0.8.10: sweeps and background searches wait while the auction house's Sell tab is open (`CW.Selling`, `CW.BgWait`) and for 10 s after the game's "You're doing that too fast", so posts go through; and `CW.StackSize` counts anything worn as one to a bag slot when the game hasn't loaded its stack size yet (`GetItemInfoInstant`'s equip slot), so gear at a few copper under a vendor's price no longer adds up into a flip.
 - The "At the auction house" list stays open the whole time you're at the AH, with or without the main window. Its status line shows what's being checked between full scans and the countdown to the next one.
 - Between full scans, single-item searches keep two things current: likely vendor flips, and the money list's on-screen rows. They run one every few seconds and take turns.
 - Vendor flips, fast (Craftwright 0.8.4): a sweep of the whole auction house's list every 10 seconds at the AH; anything under a vendor's price is searched at once, then sits on top of the list marked green, ready, with a sound. Craftwright's next-step key buys the best ready one. Gear: each press bids on the next one without waiting for the last to be confirmed. The watch list has no 40 cap and includes gear. Craftwright's log is kept across sessions (`CraftwrightDB.log`, last 3000 lines).
