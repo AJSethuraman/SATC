@@ -323,12 +323,15 @@ function MW.NoteBrowse(results)
       local each = info and info.isCommodity
       if not each and info then each = C_Item and C_Item.GetItemMaxStackSizeByID and C_Item.GetItemMaxStackSizeByID(id) == 1 end
       if each then
+        -- gear: its exact version ("of the Monkey", its item level) is what a search has to ask for; the cheapest
+        local k = not (info and info.isCommodity) and { itemID = id, itemLevel = key.itemLevel, itemSuffix = key.itemSuffix,
+          battlePetSpeciesID = key.battlePetSpeciesID } or nil
         local e = seen[id]
         if e then
           e.q = e.q + r.totalQuantity
-          if r.minPrice < e.b then e.b = r.minPrice end
+          if r.minPrice < e.b then e.b, e.k = r.minPrice, k end
         else
-          seen[id] = { b = r.minPrice, q = r.totalQuantity }
+          seen[id] = { b = r.minPrice, q = r.totalQuantity, k = k }
           n = n + 1
         end
       end
@@ -336,8 +339,13 @@ function MW.NoteBrowse(results)
   end
   if n == 0 then return end
   m.browsed = m.browsed or {}
+  S.keys = S.keys or {}
   local at = Now()
-  for id, e in pairs(seen) do e.t = at m.browsed[id] = e end
+  for id, e in pairs(seen) do
+    if e.k then S.keys[id] = e.k end
+    e.k, e.t = nil, at
+    m.browsed[id] = e
+  end
   for _, fn in ipairs(S.lookers) do pcall(fn, seen, "browse") end
 end
 -- fn(ids, kind) when prices come in from a look at the auction house: the house's own list ("browse") or a search of

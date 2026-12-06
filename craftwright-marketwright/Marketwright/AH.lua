@@ -94,7 +94,8 @@ end
 
 function AH.Search(itemID)
   if not (MW.S.ahOpen and C_AuctionHouse and C_AuctionHouse.SendSearchQuery) then return false end
-  local key = C_AuctionHouse.MakeItemKey(itemID)
+  -- gear: the version the auction house's list last showed cheapest (a plain item number finds none "of the Monkey")
+  local key = MW.S.keys and MW.S.keys[itemID] or C_AuctionHouse.MakeItemKey(itemID)
   cur = { id = itemID, key = key, count = 0, more = 0, at = GetTime() }
   C_AuctionHouse.SendSearchQuery(key, SORTS, true)
   return true

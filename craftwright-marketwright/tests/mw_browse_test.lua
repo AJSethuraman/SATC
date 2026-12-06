@@ -109,4 +109,30 @@ MW.I.Prune(m)
 b, q = MW.Item(4387)
 check(b == 1260 and q == 300, "a newer scan wins")
 check(not (m.browsed and m.browsed[4387]), "older than the scan: dropped")
+-- gear that comes in versions ("of the Monkey"): one item number, each version listed apart. A search asks for the
+-- version the list showed cheapest; a plain item number finds none of them.
+local asked
+local send = A.SendSearchQuery
+A.SendSearchQuery = function(key, ...) asked = key return send(key, ...) end
+MW.S.ahOpen = true
+BROWSE = { { itemKey = { itemID = 9001, itemLevel = 20, itemSuffix = 0 }, minPrice = 4500, totalQuantity = 2 },
+           { itemKey = { itemID = 9001, itemLevel = 24, itemSuffix = 1017 }, minPrice = 80, totalQuantity = 3 },
+           { itemKey = { itemID = 9001, itemLevel = 22, itemSuffix = 1200 }, minPrice = 300, totalQuantity = 1 },
+           { itemKey = { itemID = 4387, itemLevel = 35, itemSuffix = 0 }, minPrice = 1250, totalQuantity = 428 } }
+FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+MW.AH.Search(9001)
+check(asked and asked.itemID == 9001 and asked.itemSuffix == 1017 and asked.itemLevel == 24,
+  "gear: the cheapest version is searched (got suffix " .. tostring(asked and asked.itemSuffix) .. ")")
+check(m.browsed[9001] and m.browsed[9001].b == 80 and m.browsed[9001].q == 6, "its lowest and how many, all versions")
+check(m.browsed[9001].k == nil and m.browsed[4387].k == nil, "the version isn't saved")
+MW.AH.Search(4387)
+check(asked.itemID == 4387 and asked.itemLevel == 0 and asked.itemSuffix == 0, "a stackable: its plain item number")
+MW.AH.Search(9002)
+check(asked.itemID == 9002 and asked.itemSuffix == 0, "never in the list: its plain item number")
+-- the list moves on: the next cheapest version
+BROWSE = { { itemKey = { itemID = 9001, itemLevel = 22, itemSuffix = 1200 }, minPrice = 300, totalQuantity = 1 } }
+FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+MW.AH.Search(9001)
+check(asked.itemSuffix == 1200, "that one bought: the next version")
+A.SendSearchQuery = send
 print(failures == 0 and "MW BROWSE OK" or ("MW BROWSE FAILS " .. failures))
