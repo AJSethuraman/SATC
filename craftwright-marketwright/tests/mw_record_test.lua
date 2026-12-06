@@ -46,8 +46,14 @@ MarketwrightDB.autoScan = false
 FireEvent("PLAYER_LOGIN")
 Advance(0.1)
 check(R.Collector() and MW.Brain == MarketwrightBrain, "the Forge's add-on: a collector")
-check(HANDLER.K and HANDLER.X and HANDLER.x, "the three new kinds are listened for")
+check(HANDLER.K and HANDLER.X and HANDLER.x and HANDLER.f and HANDLER.F, "the new kinds are listened for")
 local O = MarketwrightDB.outbox
+-- what was sent of one kind
+local function sent(k)
+  local out = {}
+  for _, x in ipairs(SENT) do if x.kind == k then out[#out + 1] = x end end
+  return out
+end
 local function batches(k)
   local out = {}
   for _, b in ipairs(MarketwrightDB.outbox.b) do if not k or b.k == k then out[#out + 1] = b end end
@@ -91,7 +97,7 @@ sweep(100, { { 2589, 50, 400 }, { 2592, 80, 200 }, { 4306, 120, 90 } })
 local w = batches("w")
 check(#w == 1, "a sweep: one batch")
 local head, ls = lines(w[1])
-check(head:find("\tfull\t3$") and #ls == 3 and has(ls, "2589,50,400"), "the first: every item (got " .. tostring(head) .. " / " .. table.concat(ls, " ") .. ")")
+check(head:find("\tfull\t3\t2$") and #ls == 3 and has(ls, "2589,50,400"), "the first: every item (got " .. tostring(head) .. " / " .. table.concat(ls, " ") .. ")")
 sweep(200, { { 2589, 50, 380 }, { 2592, 80, 200 }, { 14047, 60, 30 } })
 w = batches("w")
 head, ls = lines(w[2])
@@ -112,9 +118,9 @@ sweeping = nil
 sweep(400, { { 2589, 50, 380 }, { 2592, 80, 200 }, { 14047, 60, 30 } })
 w = batches("w")
 head, ls = lines(w[#w - 1])
-check(head:find("	part	") and #ls == 1 and ls[1] == "2589,1,1", "a cut sweep: kept as a part sweep (got " .. tostring(head) .. " / " .. table.concat(ls, " ") .. ")")
+check(head:find("\tpart\t") and #ls == 1 and ls[1] == "2589,1,1", "a cut sweep: kept as a part sweep (got " .. tostring(head) .. " / " .. table.concat(ls, " ") .. ")")
 head, ls = lines(w[#w])
-check(head:find("	changes	") and #ls == 1 and ls[1] == "2589,50,380", "the whole sweep after it: compared with what's known (got " .. table.concat(ls, " ") .. ")")
+check(head:find("\tchanges\t") and #ls == 1 and ls[1] == "2589,50,380", "the whole sweep after it: compared with what's known (got " .. table.concat(ls, " ") .. ")")
 -- an item the game hasn't described yet (GetItemKeyInfo nil) is still in the house: recorded, never "gone". On 6 Dec
 -- the sweeps had about 800 of 7,073 items and marked 300 to 580 a sweep gone that the full scan had listed.
 local info = A.GetItemKeyInfo
@@ -129,17 +135,17 @@ A.GetItemKeyInfo = info
 -- a sweep that ended part way (1 page of 62 on 6 Dec): what it reached is kept, what it didn't reach isn't gone
 sweep(700, { { 2589, 50, 370 } })
 head, ls = lines(batches("w")[#batches("w")])
-check(head:find("	part	") and #ls == 1 and ls[1] == "2589,50,370", "a sweep with a third of the items: a part sweep (got " .. tostring(head) .. " / " .. table.concat(ls, " ") .. ")")
+check(head:find("\tpart\t") and #ls == 1 and ls[1] == "2589,50,370", "a sweep with a third of the items: a part sweep (got " .. tostring(head) .. " / " .. table.concat(ls, " ") .. ")")
 sweep(800, { { 2589, 50, 370 }, { 2592, 80, 150 }, { 14047, 60, 30 } })
 head, ls = lines(batches("w")[#batches("w")])
-check(head:find("	changes	") and #ls == 0, "the next whole sweep: nothing changed since (got " .. table.concat(ls, " ") .. ")")
+check(head:find("\tchanges\t") and #ls == 0, "the next whole sweep: nothing changed since (got " .. table.concat(ls, " ") .. ")")
 -- the house closed mid-sweep: what it reached is kept
 sweeping = 900
 MW.NoteBrowse({ { itemKey = key(14047), minPrice = 60, totalQuantity = 25 } })
 FireEvent("AUCTION_HOUSE_CLOSED")
 sweeping = nil
 head, ls = lines(batches("w")[#batches("w")])
-check(head:find("	part	") and #ls == 1 and ls[1] == "14047,60,25", "closed mid-sweep: kept (got " .. tostring(head) .. " / " .. table.concat(ls, " ") .. ")")
+check(head:find("\tpart\t") and #ls == 1 and ls[1] == "14047,60,25", "closed mid-sweep: kept (got " .. tostring(head) .. " / " .. table.concat(ls, " ") .. ")")
 FireEvent("AUCTION_HOUSE_SHOW")
 -- cut off on its last page, with 9 of 10 items reached: the tenth isn't gone
 local ten = {}
@@ -152,7 +158,7 @@ MW.NoteBrowse(nine)
 sweeping = nil
 R.SweepCut()
 head, ls = lines(batches("w")[#batches("w")])
-check(head:find("	part	") and #ls == 9 and not has(ls, "20010,0,0"), "cut off near the end: nothing called gone (got " .. table.concat(ls, " ") .. ")")
+check(head:find("\tpart\t") and #ls == 9 and not has(ls, "20010,0,0"), "cut off near the end: nothing called gone (got " .. table.concat(ls, " ") .. ")")
 
 -- searches: every listing with who sells it and its time left; only when they changed; as one batch
 COMMODITY[2589] = { { 48, 20, { "Abe", "Bo" }, 7200 }, { 50, 100, { "player" }, 172800 } }
@@ -246,15 +252,17 @@ local held = MarketwrightDB.held
 check(#held == 10 and held[1].t == 7003 and held[10].t == 7012, "10 held, the oldest dropped (got " .. #held .. ", first " .. tostring(held[1] and held[1].t) .. ")")
 check(#SENT == 0, "no collector heard: nothing sent")
 HANDLER.K("Boss", MW.MarketKey())
-check(#SENT == 1 and SENT[1].kind == "X" and not SENT[1].urgent and SENT[1].text:find("^[^\n]*\t7003\t"), "a collector: the oldest sent, behind anything else waiting")
+local X = sent("X")
+check(#X == 1 and not X[1].urgent and X[1].text:find("^[^\n]*\t7003\t"), "a collector: the oldest sent, behind anything else waiting")
 HANDLER.K("Boss", "another market")
-check(#SENT == 1, "a collector for another market: not to them")
+check(#sent("X") == 1, "a collector for another market: not to them")
 -- their "got it" for someone else: nothing
 HANDLER.x("Boss", "Someone-Else\t7003")
 check(#MarketwrightDB.held == 10, "another's 'got it': ours stay")
 HANDLER.x("Boss", MW.Me() .. "\t7003")
 check(#MarketwrightDB.held == 9 and MarketwrightDB.held[1].t == 7004, "got it: dropped from ours")
-check(#SENT == 2 and SENT[2].text:find("\t7004\t"), "and the next one goes")
+X = sent("X")
+check(#X == 2 and X[2].text:find("\t7004\t"), "and the next one goes")
 -- the collector gone quiet a long while: not sent
 Advance(R.ANNOUNCE * 2 + 1)
 SENT = {}
@@ -274,5 +282,58 @@ check(#batches("s") == nS + 1 and batches("s")[nS + 1].by == "Mate2-Realm", "a l
 local acked
 for _, x in ipairs(SENT) do if x.kind == "x" and x.text == "Mate2-Realm\t8000" then acked = true end end
 check(acked, "and they're told it's here, so they drop it from what they hold")
+
+-- the Forge's figures, out to guildmates: they say what they have (f), the collector sends its own when newer (F)
+local key = MW.MarketKey()
+local T = SERVER   -- the brain's time, as the Forge wrote it
+MarketwrightBrain = { v = 1, collector = true, at = T, markets = { [key] = {
+  [2589] = { sold = 412.4, hrs = 31.5, est = 0.2 },
+  [3000] = { sold = 10, hrs = 5 },
+  [5555] = { sold = 5000, hrs = 0.5 },     -- half an hour: not sent
+} } }
+MW.Brain = MarketwrightBrain
+R.Reset()
+SENT = {}
+HANDLER.f("Mate", key .. "\t0")
+local F = sent("F")
+check(#F == 1 and not F[1].urgent, "a guildmate with none: the figures go, behind anything else waiting")
+check(F[1] and F[1].text == key .. "\t" .. T .. "\n2589,412.4,32,0.2\n3000,10,5",
+  "the market, the time, and each item watched 2 hours (got " .. tostring(F[1] and F[1].text) .. ")")
+HANDLER.f("Mate", key .. "\t" .. T)
+HANDLER.f("Mate", "another market\t0")
+check(#sent("F") == 1, "a guildmate with these already, or of another market: nothing")
+HANDLER.F("Boss", key .. "\t" .. (T + 500) .. "\n2589,1,40")
+check(MW.ForgeSold(2589) == 412.4 and not (MarketwrightDB.forge and MarketwrightDB.forge[key]), "the collector keeps its own, not what it hears")
+
+-- a guildmate: asks when it hears the collector, keeps what comes
+MarketwrightBrain = nil
+MW.Brain = nil
+R.Reset()
+MarketwrightDB.forge = nil
+SENT = {}
+HANDLER.K("Boss", key)
+local f = sent("f")
+check(#f == 1 and f[1].text == key .. "\t0", "the collector heard: says it has none (got " .. tostring(f[1] and f[1].text) .. ")")
+check(MW.ForgeItems() == nil, "none yet")
+HANDLER.F("Boss", F[1].text)
+local got = MarketwrightDB.forge and MarketwrightDB.forge[key]
+check(got and got.at == T and got.items[2589].sold == 412.4 and got.items[2589].hrs == 32 and got.items[2589].est == 0.2
+  and got.items[3000].sold == 10 and got.items[3000].est == nil and not got.items[5555], "kept, item by item")
+local sold, hrs = MW.ForgeSold(2589)
+check(sold == 412.4 and hrs == 32, "and the tooltip and Craftwright read them (got " .. tostring(sold) .. ")")
+HANDLER.F("Boss", key .. "\t" .. (T - 1000) .. "\n2589,1,40")
+HANDLER.F("Boss", "another market\t" .. (T + 900) .. "\n2589,1,40")
+check(MW.ForgeSold(2589) == 412.4 and not MarketwrightDB.forge["another market"], "older ones, or another market's: not kept")
+SENT = {}
+HANDLER.K("Boss", key)
+f = sent("f")
+check(#f == 1 and f[1].text == key .. "\t" .. T, "the next time: says what it has")
+HANDLER.F("Boss", key .. "\t" .. (T + 900) .. "\n2589,300,40")
+check(MW.ForgeSold(2589) == 300 and MarketwrightDB.forge[key].at == T + 900, "newer ones: kept in their place")
+MarketwrightDB.forge[key].at = SERVER - MW.FORGE_STALE + 60
+check(MW.ForgeSold(2589) == 300, "under 3 days old: used")
+MarketwrightDB.forge[key].at = SERVER - MW.FORGE_STALE - 60
+check(MW.ForgeItems() == nil and MW.ForgeSold(2589) == nil, "over 3 days old (the collector not playing): set aside")
+MarketwrightDB.forge = nil
 
 print(failures == 0 and "RECORD OK" or ("RECORD FAILS " .. failures))

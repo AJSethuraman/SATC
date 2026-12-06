@@ -60,3 +60,55 @@ def test_raw_scan_batch_kept_as_it_came(tmp_path):
     # the same scan again (in a later file): kept once
     st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-2.lua', fx.saved(b + [fx.raw_scan(2, 5000, ['1,1,1,0,4,'])]))), 'ACC')
     assert st.db.execute("SELECT COUNT(*) FROM scans WHERE kind = 'p'").fetchone()[0] == 1
+
+
+def test_sweeps_without_the_version_are_left_out(tmp_path):
+    """Until Marketwright 0.7.21 each sweep had about 800 of 7,073 items and called hundreds gone that the full scan
+    had listed (6 Dec 2026). Those carry no version; the fixed ones end their header with it."""
+    st = Store(str(tmp_path / 'a.sqlite'))
+    b = [fx.batch(1, 'w', 100, fx.sweep(100, [(2589, 50, 20)], full=True, v=None)),
+         fx.batch(2, 'w', 160, fx.sweep(160, [(2589, 50, 15)])),
+         fx.batch(3, 'w', 220, fx.sweep(220, [(2589, 50, 12)], kind='part'))]
+    st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
+    rows = st.db.execute('SELECT t, full FROM sweeps ORDER BY t').fetchall()
+    assert rows == [(160, 0), (220, 2)]   # the untagged one left out; a part sweep kept as one
+
+
+def test_an_archive_from_before_the_version_drops_its_sweeps(tmp_path):
+    import sqlite3
+    path = str(tmp_path / 'a.sqlite')
+    db = sqlite3.connect(path)
+    db.executescript('CREATE TABLE sweeps (market TEXT, t INTEGER, full INTEGER, pages INTEGER, PRIMARY KEY (market, t));'
+                     'CREATE TABLE sweep_rows (market TEXT, t INTEGER, id INTEGER, low INTEGER, listed INTEGER, '
+                     'PRIMARY KEY (market, t, id));'
+                     "INSERT INTO sweeps VALUES ('-Horde', 1, 1, 60); INSERT INTO sweep_rows VALUES ('-Horde', 1, 5, 1, 1);")
+    db.commit()
+    db.close()
+    st = Store(path)
+    assert st.counts()['sweeps'] == 0 and st.counts()['sweep_rows'] == 0
+    st.db.execute("INSERT INTO sweeps VALUES ('-Horde', 2, 0, 60)")
+    st.db.commit()
+    st.close()
+    assert Store(path).counts()['sweeps'] == 1   # once only: new sweeps stay
+
+
+def test_the_archive_made_again_from_the_files_kept(tmp_path):
+    """Nothing received is deleted, so a rule changed later can be applied to everything ever sent. The owner, 6 Dec
+    2026: "so that our data stays in place and we can change or re create sales data if we find more issues later"."""
+    import forge
+    data = tmp_path / 'data'
+    data.mkdir()
+    st = Store(str(data / 'archive.sqlite'))
+    st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-100.lua',
+                           fx.saved([fx.batch(1, 'w', 100, fx.sweep(100, [(2589, 50, 20)], full=True))]))), 'ACC')
+    st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-200.lua',
+                           fx.saved([fx.batch(2, 'w', 160, fx.sweep(160, [(2589, 50, 15)])),
+                                     fx.batch(3, 's', 170, fx.snapshot(170, [(2589, 50, 15, 60)]))]))), 'ACC')
+    before = st.counts()
+    st.db.execute('DELETE FROM sweep_rows')   # as if a rule had thrown these away
+    st.db.commit()
+    st.close()
+    assert forge.rebuild(str(data), log=lambda m: None) == 2
+    again = Store(str(data / 'archive.sqlite'))
+    assert again.counts() == before
+    assert os.path.exists(str(data / 'archive.sqlite.old'))

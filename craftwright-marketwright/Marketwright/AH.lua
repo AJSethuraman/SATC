@@ -234,6 +234,7 @@ function AH.Sweep()
   if sweep then return false, "busy" end
   if userBrowse and GetTime() - userBrowse < AH.SWEEP_QUIET then return false, "browsing" end
   if not AH.Ready() then return false, "busy" end
+  if MW.SweepWork then MW.SweepWork() end   -- the count starts with the sweep, not with your own browsing before it
   sweep = { at = GetTime(), pages = 1, asked = GetTime(), seen = 0 }
   sending = true
   local ok, err = pcall(C_AuctionHouse.SendBrowseQuery, { searchString = "", sorts = SORTS, filters = {}, itemClassFilters = {} })
@@ -267,6 +268,8 @@ function AH.SweepEnd(done)
   local s = sweep
   if not s then return end
   sweep = nil
+  local w = MW.SweepWork and MW.SweepWork()
+  if w then I.Log("%s", w) end
   if not done then return end
   lastSweep = { at = GetTime(), took = GetTime() - s.at, seen = s.seen, pages = s.pages }
   I.Log("sweep: %d things in %d pages, %.1f s", s.seen, s.pages, lastSweep.took)

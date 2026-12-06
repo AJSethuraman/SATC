@@ -48,6 +48,26 @@ administrator PowerShell, and without `-User` that is what you get ("Access is d
 - Forge log: `C:\Users\ajish\Marketwright-Forge\forge.log` (each file read, how many new batches, each brain sent).
 - Try either by hand once: add `--once` to the command.
 
+## Updating the Forge's code
+
+The Forge runs these scripts from a zip sent over Taildrop (`MarketwrightForge.zip`, the eight files above under
+`forge\`). With the new zip in Downloads, in PowerShell on the Forge:
+
+```powershell
+Stop-ScheduledTask -TaskName "Marketwright Forge"
+Expand-Archive "$env:USERPROFILE\Downloads\MarketwrightForge.zip" "$env:USERPROFILE\Marketwright-Forge\code" -Force
+Start-ScheduledTask -TaskName "Marketwright Forge"
+```
+
+## Nothing is deleted
+
+Every file the gaming PC sends stays in `inbox-done\` and, gzipped, in `raw\`. When a rule for reading them changes,
+make the archive again from all of them (the old one is kept as `archive.sqlite.old`):
+
+```powershell
+python "$env:USERPROFILE\Marketwright-Forge\code\forge\forge.py" --data "$env:USERPROFILE\Marketwright-Forge" --rebuild
+```
+
 ## Tests
 
 ```powershell

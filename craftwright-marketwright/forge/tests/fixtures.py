@@ -21,13 +21,16 @@ def raw_scan(n, t, rows):
     return batch(n, 'p', t, csv, h='\t'.join([MARKET, str(t), '4']))
 
 
+SWEEP_V = '2'   # the game's sweep version (store.SWEEP_V); sweeps without it are left out
+
+
 def sweep_header_only(t):
-    return '\t'.join([MARKET, str(t), 'changes', '60'])
+    return '\t'.join([MARKET, str(t), 'changes', '60', SWEEP_V])
 
 
-def sweep(t, rows, full=False, pages=60):
-    return '\t'.join([MARKET, str(t), 'full' if full else 'changes', str(pages)]) + '\n' + '\n'.join(
-        '%d,%d,%d' % r for r in rows)
+def sweep(t, rows, full=False, pages=60, kind=None, v=SWEEP_V):
+    head = [MARKET, str(t), kind or ('full' if full else 'changes'), str(pages)] + ([v] if v else [])
+    return '\t'.join(head) + '\n' + '\n'.join('%d,%d,%d' % r for r in rows)
 
 
 def searches(a, b, rows):

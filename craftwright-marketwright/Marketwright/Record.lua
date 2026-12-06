@@ -25,6 +25,7 @@ Record.Q_EVERY = 300                   -- seconds: searches go into the outbox a
 Record.Q_MAX = 400                     -- or once this many have changed
 Record.ANNOUNCE = 600                  -- seconds between a collector's "I collect"
 local K_COLLECT, K_HELD, K_GOT = "K", "X", "x"
+local K_FORGE_ASK, K_FORGE = "f", "F"   -- "what I have of the Forge's figures", and the figures
 
 local function DB() return I.DB and I.DB() end
 local function Short(name) return (name or ""):gsub("%-.*$", "") end
@@ -116,6 +117,7 @@ local cur, base   -- this sweep's items so far { [id] = { b, q } } (and .at); ev
 -- A sweep with under this share of the items the last whole one had stopped part way: on 6 Dec one ended after 1 page
 -- of 62 (a page that doesn't come in 10 s ends it).
 Record.SWEEP_SHORT = 0.9
+Record.SWEEP_V = 2
 
 local function Count(t) local n = 0 for _ in pairs(t or {}) do n = n + 1 end return n end
 local wholeN   -- how many items the last whole sweep had
@@ -148,7 +150,8 @@ local function Write(c, whole)
   local A, pages = MW.AH, nil
   if A and A.LastSweep then pages = select(4, A.LastSweep()) end   -- not through "and": that keeps only the first
   if not whole then pages = c.pages or pages end
-  Record.Add("w", table.concat({ MW.MarketKey(), I.Now(), kind, pages or 0 }, "	"), lines)
+  -- the last field: the sweep version (2, since 0.7.22: every item in the list). The Forge leaves out sweeps without it.
+  Record.Add("w", table.concat({ MW.MarketKey(), I.Now(), kind, pages or 0, Record.SWEEP_V }, "\t"), lines)
 end
 
 -- a sweep that never reached its end: what it has so far
@@ -285,11 +288,87 @@ function Record.SendHeld()
   I.Log("record: sending a held scan (%d of %d) to %s", 1, #d.held, Short(collector))
 end
 
+---------------------------------------------------------------------------------------------------------------------
+-- The Forge's figures, out to the guild: f "mine are from <time>", F the figures, when the collector's are newer.
+-- A guildmate keeps them in MarketwrightDB.forge[market] = { at, items }, which MW.ForgeItems reads.
+
+-- the time of the Forge's figures this copy has for its market (0 for none)
+function Record.ForgeAt()
+  local d = DB()
+  local f = d and type(d.forge) == "table" and d.forge[MW.MarketKey()]
+  return type(f) == "table" and tonumber(f.at) or 0
+end
+
+function Record.AskForge()
+  local S = MW.Sync
+  if Record.Collector() or not (S and S.Send) then return end
+  local key, at = MW.MarketKey(), Record.ForgeAt()
+  S.Send(K_FORGE_ASK, "f", function() return key .. "\t" .. at end)
+end
+
+-- the collector's figures as text: "market\tat" and then "id,sold,hrs[,est]" for each item watched long enough
+function Record.ForgeText()
+  local br = MW.Brain
+  local key = MW.MarketKey()
+  local items = br and type(br.markets) == "table" and br.markets[key]
+  if not (tonumber(br and br.at) and type(items) == "table") then return nil end
+  local out = { key .. "\t" .. math.floor(br.at) }
+  local ids = {}
+  for id, e in pairs(items) do
+    if type(e) == "table" and tonumber(e.sold) and (tonumber(e.hrs) or 0) >= MW.FORGE_HRS then ids[#ids + 1] = id end
+  end
+  table.sort(ids)
+  for _, id in ipairs(ids) do
+    local e = items[id]
+    local l = ("%d,%s,%d"):format(id, ("%.1f"):format(tonumber(e.sold)):gsub("%.0$", ""), math.floor(tonumber(e.hrs) + 0.5))
+    local est = tonumber(e.est) or 0
+    if est > 0 then l = l .. "," .. ("%.1f"):format(est):gsub("%.0$", "") end
+    out[#out + 1] = l
+  end
+  if #ids == 0 then return nil end
+  return table.concat(out, "\n")
+end
+
+local function GotForgeAsk(sender, text)
+  local S = MW.Sync
+  if not (Record.Collector() and S and S.SendLater) then return end
+  local key, at = text:match("^([^\t]*)\t(%d+)$")
+  if key ~= MW.MarketKey() then return end
+  local br = MW.Brain
+  local mine = br and tonumber(br.at)
+  if not mine or mine <= tonumber(at) then return end
+  local t = Record.ForgeText()
+  if not t then return end
+  -- one on its way per brain: everyone in the guild hears it, so a second asker needs nothing more
+  S.SendLater(K_FORGE, key .. "@" .. math.floor(mine), function() return t end)
+  I.Log("record: the Forge's figures sent to the guild (%s asked)", Short(sender))
+end
+
+local function GotForge(sender, text)
+  if Record.Collector() then return end
+  local head = text:match("^([^\n]*)") or ""
+  local key, at = head:match("^([^\t]*)\t(%d+)$")
+  at = tonumber(at)
+  if key ~= MW.MarketKey() or not at or at <= Record.ForgeAt() then return end
+  local items, n = {}, 0
+  for id, sold, hrs, est in text:gmatch("\n(%d+),([%d%.]+),(%d+),?([%d%.]*)") do
+    items[tonumber(id)] = { sold = tonumber(sold), hrs = tonumber(hrs), est = tonumber(est) }
+    n = n + 1
+  end
+  if n == 0 then return end
+  local d = DB()
+  if not d then return end
+  if type(d.forge) ~= "table" then d.forge = {} end
+  d.forge[key] = { at = at, items = items, from = sender }
+  I.Log("record: the Forge's figures for %d items, from %s", n, Short(sender))
+end
+
 local function GotCollect(sender, text)
   if text ~= MW.MarketKey() then return end
   collector, collectorAt = sender, GetTime()
   sending = nil   -- whatever was on its way may not have reached them: from the oldest again
   Record.SendHeld()
+  Record.AskForge()
 end
 
 local function GotHeld(sender, text)
@@ -330,7 +409,7 @@ function Record.Start()
   MW.Brain = Record.Brain()
   Record.Acked()
   -- every item in the house's list, not only those Marketwright prices (MW.OnLook's): see MW.NoteBrowse
-  if MW.OnBrowseAll then MW.OnBrowseAll(function(ids) pcall(Record.Looked, ids, "browse") end) end
+  if MW.OnBrowseAll then MW.OnBrowseAll(function(ids) pcall(Record.Looked, ids, "browse") end, "record") end
   local A = MW.AH
   if A and A.OnSwept then A.OnSwept(function(took, seen) pcall(Record.Swept, took, seen) end) end
   if A and A.OnResults then A.OnResults(function(kind, id, ls, full) pcall(Record.Searched, kind, id, ls, full) end) end
@@ -339,6 +418,8 @@ function Record.Start()
     S.Register(K_COLLECT, GotCollect)
     S.Register(K_HELD, GotHeld)
     S.Register(K_GOT, GotAck)
+    S.Register(K_FORGE_ASK, GotForgeAsk)
+    S.Register(K_FORGE, GotForge)
   end
   if Record.Collector() then
     I.Log("record: collecting for the Forge (outbox %d batches)", #(Outbox() and Outbox().b or {}))

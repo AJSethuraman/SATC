@@ -75,6 +75,12 @@ local at, took, seen, pages = AH.LastSweep()
 check(at and took > 0 and seen == 5 and pages == 3, "the last sweep: when, how long, 5 things, 3 pages (got " .. tostring(pages) .. ")")
 local b, q = MW.Item(5530)
 check(b == 90 and q == 20, "in Marketwright's prices")
+-- where the sweep's time went, in the log: pages, rows a page (the first is page 1 alone), each listener by name. The
+-- owner, 6 Dec 2026: "I notice some lag and slowdown when I'm doing CW and scans"
+local work
+for _, l in ipairs(MW.LogLines()) do if l:find("sweep work:", 1, true) then work = l end end
+check(work and work:find("3 pages, rows a page 2 to 1", 1, true) and work:find("prices", 1, true) and work:find("?", 1, true),
+  "the sweep's work, logged (got " .. tostring(work) .. ")")
 
 -- you browse yourself: a sweep under way stops, and none starts for a while
 CALLS, done = {}, nil

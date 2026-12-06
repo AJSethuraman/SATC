@@ -27,7 +27,7 @@ local BUDGET = 8                 -- milliseconds of work a frame
 local MARKET_SHARE = 0.15        -- typical price: the median of the cheapest 15% of what's listed
 
 local DB
-local S = { ahOpen = false, reading = false, listeners = {}, lookers = {}, allLookers = {} }
+local S = { ahOpen = false, reading = false, listeners = {}, lookers = {}, allLookers = {}, lookLabel = {} }
 
 -- The typical price of a list of { each, quantity }: the median, by quantity, of the cheapest 15% of what's listed.
 -- Not the median of everything (listings parked at many times the price pull that up), not the lowest (one cheap
@@ -151,6 +151,7 @@ end
 
 MW.MarketKey, MW.HomeKey = MarketKey, HomeKey
 MW.FORGE_HRS = 2   -- hours of watching before the tooltip shows the Forge's sales a day
+MW.FORGE_STALE = 3 * 86400   -- a guildmate's copy of the Forge's figures, set aside after this long
 function MW.Neutral() return S.neutral ~= nil end
 
 local function Market()
@@ -311,10 +312,41 @@ end
 -- What the auction house's own list shows (a name typed in its search box, a category opened): each thing's lowest
 -- price and how many are up, as of now. Only commodities and things that come one to an auction, where that lowest is
 -- a price each. It has none of the listings a search has, so the typical price stays the scan's or the search's.
+-- Where a sweep's time goes, for the log at its end (MW.SweepWork): each page's rows and milliseconds, and each
+-- listener's share. The owner, 6 Dec 2026: "I notice some lag and slowdown when I'm doing CW and scans".
+local clock = rawget(_G, "debugprofilestop") or function() return 0 end
+local work
+local function Work() work = work or { pages = 0, ms = 0, worst = 0, by = {} } return work end
+local function Timed(label, fn, ...)
+  local t = clock()
+  pcall(fn, ...)
+  local w = Work()
+  w.by[label] = (w.by[label] or 0) + clock() - t
+end
+
+-- The log line for a sweep's work, and a fresh count. nil when no page came.
+function MW.SweepWork()
+  local w = work
+  work = nil
+  if not w or w.pages == 0 then return nil end
+  local parts = {}
+  for label, ms in pairs(w.by) do parts[#parts + 1] = { label, ms } end
+  table.sort(parts, function(a, b) return a[2] > b[2] end)
+  local by = {}
+  for _, e in ipairs(parts) do by[#by + 1] = ("%s %d"):format(e[1], math.floor(e[2] + 0.5)) end
+  return ("sweep work: %d pages, rows a page %d to %d, %d ms in all, worst page %d ms (%s)"):format(w.pages,
+    w.first or 0, w.last or 0, math.floor(w.ms + 0.5), math.floor(w.worst + 0.5), table.concat(by, ", "))
+end
+
 function MW.NoteBrowse(results)
   if not MW.On() then return end
   local m = Market()
   if not (m and results) then return end
+  local t0 = clock()
+  local w = Work()
+  w.pages = w.pages + 1
+  w.first = w.first or #results
+  w.last = #results
   local seen, n = {}, 0
   -- every item in the list, as the game gives it, for the Forge's record (MW.OnBrowseAll): the prices below keep only
   -- what the game has told us about, and on 6 Dec that was about 800 of 7,073 items, a different 800 each sweep
@@ -331,7 +363,9 @@ function MW.NoteBrowse(results)
       end
     end
   end
-  if next(all) then for _, fn in ipairs(S.allLookers) do pcall(fn, all) end end
+  w.by.prices = (w.by.prices or 0) + clock() - t0
+  if next(all) then for _, fn in ipairs(S.allLookers) do Timed(S.lookLabel[fn] or "?", fn, all) end end
+  local t1 = clock()
   for _, r in ipairs(results) do
     local key = r.itemKey
     local id = key and key.itemID
@@ -354,7 +388,12 @@ function MW.NoteBrowse(results)
       end
     end
   end
-  if n == 0 then return end
+  if n == 0 then
+    w.by.prices = w.by.prices + clock() - t1
+    local ms = clock() - t0
+    w.ms, w.worst = w.ms + ms, math.max(w.worst, ms)
+    return
+  end
   m.browsed = m.browsed or {}
   S.keys = S.keys or {}
   local at = Now()
@@ -363,14 +402,18 @@ function MW.NoteBrowse(results)
     e.k, e.t = nil, at
     m.browsed[id] = e
   end
-  for _, fn in ipairs(S.lookers) do pcall(fn, seen, "browse") end
+  w.by.prices = w.by.prices + clock() - t1
+  for _, fn in ipairs(S.lookers) do Timed(S.lookLabel[fn] or "?", fn, seen, "browse") end
+  local ms = clock() - t0
+  w.ms, w.worst = w.ms + ms, math.max(w.worst, ms)
 end
 -- fn(ids, kind) when prices come in from a look at the auction house: the house's own list ("browse") or a search of
 -- one item ("search"); ids = { [itemID] = { b, q, t } }
-function MW.OnLook(fn) S.lookers[#S.lookers + 1] = fn end
+-- label: a word for the sweep's work log ("flips", "record")
+function MW.OnLook(fn, label) S.lookers[#S.lookers + 1] = fn S.lookLabel[fn] = label end
 -- fn(ids) with every item in each answer to the house's own list, whatever the game has told us about it:
 -- ids = { [itemID] = { b = lowest, q = listed } }
-function MW.OnBrowseAll(fn) S.allLookers[#S.allLookers + 1] = fn end
+function MW.OnBrowseAll(fn, label) S.allLookers[#S.allLookers + 1] = fn S.lookLabel[fn] = label end
 
 -- A search of one item (MW.AH): its listings { price each, qty }, cheapest first or not. Kept a week.
 function MW.NoteSearch(id, listings)
@@ -405,9 +448,48 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- Sales
 
--- How many of an item sell in a day, over the last `days` days (default 14), and how many hours of scans that's from.
--- nil (and the hours) with under an hour of scans.
+-- The Forge's figures for this auction house: { [id] = { sold, hrs, hrs_close, est, ... } }, from its own answer
+-- (MarketwrightBrain, on the gaming PC) or, on a guildmate's copy, as the collector last sent them (DB.forge, kept by
+-- MW.Record). nil when there are none.
+function MW.ForgeItems()
+  local key = MarketKey()
+  local br = MW.Brain
+  local mine = br and type(br.markets) == "table" and br.markets[key]
+  if type(mine) == "table" and next(mine) then return mine end
+  local f = DB and type(DB.forge) == "table" and DB.forge[key]
+  -- a guildmate's copy: set aside once 3 days old (the collector not playing), rather than used for ever
+  if type(f) == "table" and type(f.items) == "table" and next(f.items) and Now() - (tonumber(f.at) or 0) <= MW.FORGE_STALE then
+    return f.items
+  end
+  return nil
+end
+
+-- One item's Forge figure: sales a day, hours watched, the share from long gaps. nil (and the hours so far) until
+-- MW.FORGE_HRS hours of watching are behind it.
+function MW.ForgeSold(id)
+  local items = MW.ForgeItems()
+  local e = items and items[tonumber(id) or id]
+  if type(e) ~= "table" or not tonumber(e.sold) then return nil, e and tonumber(e.hrs) or 0 end
+  local hrs = tonumber(e.hrs) or 0
+  if hrs < MW.FORGE_HRS then return nil, hrs end
+  return tonumber(e.sold), hrs, tonumber(e.est) or 0
+end
+
+-- How many of an item sell in a day, and how many hours of watching that's from. Once the Forge has figures for this
+-- auction house, only the Forge's (MW.ForgeSold): comparing full scans 15 minutes or more apart counts every listing
+-- cancelled or run out as sold, and on 6 Dec said Blinding Powder sold 9,214 a day. The owner: "I don't want to keep
+-- making these huge sales assumptions when they're clearly not true". Before then, Marketwright's own count from scans.
 function MW.SoldPerDay(id, days)
+  if MW.ForgeItems() then
+    local sold, hrs = MW.ForgeSold(id)
+    return sold, hrs
+  end
+  return MW.ScanSoldPerDay(id, days)
+end
+
+-- Marketwright's own count: over the last `days` days (default 14), from the gaps between full scans, and how many
+-- hours of scans that's from. nil (and the hours) with under an hour of scans.
+function MW.ScanSoldPerDay(id, days)
   local m = Market()
   if not m then return nil, 0 end
   id = tonumber(id) or id
@@ -547,6 +629,7 @@ function MW.SalesEvidence(id, days)
   id = tonumber(id) or id
   if not (m and id) then return nil end
   days = days or 14
+  if MW.ForgeItems() then return nil end   -- the Forge's figure: none of these causes is about it
   local perDay, hours = MW.SoldPerDay(id, days)
   if not perDay then return nil end
   local E = MW.EV
@@ -1564,20 +1647,28 @@ local function TooltipLines(tt, id)
     if n >= 0.05 then return "about " .. (math.floor(n * 10 + 0.5) / 10) .. " a day" end
     return "under 0.1 a day"
   end
-  if perDay then
-    row("Sells", perDay > 0 and aDay(perDay) or "none in your scans", perDay >= 0.05 and VALUE or MUTED)
-  end
-  -- the Forge's answer, from every sweep and search it has (MW.Record): one fact a line
-  local br = MW.Brain
-  local mine = br and type(br.markets) == "table" and br.markets[MarketKey()]
-  local b = type(mine) == "table" and mine[id]
-  if type(b) == "table" and tonumber(b.days) and b.days > 0 then
-    -- a day's sales only from enough watching: minutes scaled to a day are noise (20 gone in 6 min is not 4,800 a day)
-    if tonumber(b.sold) and (tonumber(b.hrs) or 0) >= MW.FORGE_HRS then
-      row("Forge", (b.sold > 0 and aDay(b.sold) or "none sold") .. ", " .. b.days .. (b.days == 1 and " day" or " days"))
+  -- sales: the Forge's once it has figures for this house (MW.SoldPerDay), one fact a line
+  local forge = MW.ForgeItems()
+  if forge then
+    local sold, hrs, est = MW.ForgeSold(id)
+    local function H(h)
+      local s = h >= 10 and tostring(math.floor(h + 0.5)) or ("%.1f"):format(h):gsub("%.0$", "")
+      return s .. (s == "1" and " hour" or " hours")
     end
-    if (tonumber(b.reups) or 0) > 0 then row("Re-posted", b.reups .. (b.reups == 1 and " time" or " times")) end
-    if (tonumber(b.takedowns) or 0) > 0 then row("Taken down", b.takedowns .. (b.takedowns == 1 and " time" or " times")) end
+    if sold then
+      row("Sells", sold > 0 and aDay(sold) or "none seen", sold >= 0.05 and VALUE or MUTED)
+      row("Watched", H(hrs) .. ((est or 0) >= 0.5 and ", mostly estimated" or ""), MUTED)
+    elseif (hrs or 0) > 0 then
+      -- under MW.FORGE_HRS: minutes scaled to a day are noise (20 gone in 6 min is not 4,800 a day)
+      row("Sells", "watched " .. H(hrs) .. " so far", MUTED)
+    end
+    local b = forge[id]
+    if type(b) == "table" then
+      if (tonumber(b.reups) or 0) > 0 then row("Re-posted", b.reups .. (b.reups == 1 and " time" or " times")) end
+      if (tonumber(b.takedowns) or 0) > 0 then row("Taken down", b.takedowns .. (b.takedowns == 1 and " time" or " times")) end
+    end
+  elseif perDay then
+    row("Sells", perDay > 0 and aDay(perDay) or "none in your scans", perDay >= 0.05 and VALUE or MUTED)
   end
 end
 

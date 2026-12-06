@@ -47,7 +47,7 @@ tab-separated fields.
 |---|---|---|---|
 | `s` | A scan's prices: yours, or a guildmate's that came in | market key, scan time, auctions, items, whose scan | `id,lowest,listed,typical` (Marketwright's snapshot lines) |
 | `p` | One of your full scans, listing by listing | in the batch's own `h` field, since the text is stored as the scan kept it (not packed again): market key, scan time, very-long band (3 or 4). The text's first line is the columns' names | `key,count,buyout,minBid,timeLeft,owner` (the scan's own rows, as kept in `m.prev`) |
-| `w` | A sweep of the auction house's list: what changed since the sweep before | market key, sweep end time, `full`, `changes` or `part`, pages | `id,lowest,listed`; listed `0` is gone since the last sweep (only in `full` and `changes`, which reached the end of the list). `full`: every item seen (the first sweep after loading). `part`: a sweep that stopped part way; only the items it reached, nothing gone. No lines: nothing changed, and that time was still watched |
+| `w` | A sweep of the auction house's list: what changed since the sweep before | market key, sweep end time, `full`, `changes` or `part`, pages, version (`2`; the Forge leaves out a sweep without it) | `id,lowest,listed`; listed `0` is gone since the last sweep (only in `full` and `changes`, which reached the end of the list). `full`: every item seen (the first sweep after loading). `part`: a sweep that stopped part way; only the items it reached, nothing gone. No lines: nothing changed, and that time was still watched |
 | `q` | Single searches whose listings changed since that item's last search | market key, first time, last time | `time,id,c` or `i` (commodity or item), then `;`-separated listings `price:qty:owners:left`. `owners` is `/`-joined names (`player` is you); `left` is seconds for a commodity, the game's time-left band 0-3 for an item |
 
 The outbox is capped at `OUTBOX_MAX` bytes (12 MB); past that the oldest batches go. The collector's copy drops
@@ -62,7 +62,7 @@ MarketwrightDB.held = { { t = 1796500000, enc = "deflate+base64", data = "..." }
 
 Each is the same text as a guild sync scan (`S`): header then `id,lowest,listed,typical` lines.
 
-## Guild sync, three new kinds
+## Guild sync, five new kinds
 
 Old copies ignore kinds they don't know.
 
@@ -71,6 +71,12 @@ Old copies ignore kinds they don't know.
 - `x` (collector, small): "got it". Text: `name-realm\tscan time`. The named guildmate drops that held scan.
 
 A guildmate's live scan (`S`) that reaches the collector is recorded in the outbox too, and acknowledged with `x`.
+
+- `f` (guildmate, small): "my Forge figures are from". Sent on hearing `K`. Text: `market key\tbrain time` (0 for none).
+- `F` (collector, behind what's waiting): the Forge's figures, when its brain is newer than the asker's. Text:
+  `market key\tbrain time`, then `id,sold,hrs[,est]` for each item watched `MW.FORGE_HRS` (2) hours or more.
+  Every guildmate who hears it keeps it if newer: `MarketwrightDB.forge[market key] = { at, items, from }`.
+  `MW.ForgeItems` reads it when there is no brain of your own, and sets it aside once 3 days old.
 
 ## `MarketwrightBrain` (the Forge's answer)
 
@@ -84,13 +90,14 @@ MarketwrightBrain = {
   scans = 312, days = 9, -- what it's from
   markets = {           -- by market key (Horde, Alliance and a neutral house are each their own), then by item
     ["Forever-Horde"] = {
-      [2589] = { sold = 412.5, days = 9, hrs = 31.5, takedowns = 3, reups = 11, sellers = 14, low = 52, typ = 61 },
+      [2589] = { sold = 412.5, days = 9, hrs = 31.5, hrs_close = 20, est = 0.3, takedowns = 3, reups = 11,
+                 sellers = 14, low = 52, typ = 61 },
     },
   },
 }
 ```
 
-Marketwright reads it at login (`MW.Brain`). A new add-on folder is picked up on /reload (warcraft.wiki.gg,
+`sold` is sales a day over every watched stretch, weighed by the hour of day; `hrs` the hours watched, `hrs_close` how many of them were stretches under 20 minutes; `est` the share of `sold` that came from long gaps (listings gone before their time ran out, less the item's share of takedowns). Marketwright reads it at login (`MW.Brain`). A new add-on folder is picked up on /reload (warcraft.wiki.gg,
 TOC_format: "Newly created/added files (and even complete addons) are detected when doing a /reload").
 
 ## Taildrop

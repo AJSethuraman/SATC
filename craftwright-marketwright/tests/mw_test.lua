@@ -150,33 +150,35 @@ fakeTip.GetItem = function() return "Bait", "|Hitem:5555::|h[Bait]|h" end
 hook(fakeTip)
 check(tip[3] == "  Price | 1s  (51 listed, lowest 10c)", "typical with the lowest beside it (got " .. tostring(tip[3]) .. ")")
 -- the Forge's answer (MarketwrightBrain): what weeks of sweeps and searches say, one fact a line
-MW.Brain = { markets = { [MW.MarketKey()] = { [2589] = { sold = 412.4, days = 9, hrs = 31.5, reups = 11, takedowns = 1 }, [5555] = { sold = 0.3, days = 1, hrs = 2 } },
+MW.Brain = { markets = { [MW.MarketKey()] = { [2589] = { sold = 412.4, days = 9, hrs = 31.5, est = 0.6, reups = 11, takedowns = 1 }, [5555] = { sold = 0.3, days = 1, hrs = 2 } },
                          ["Elsewhere-Alliance"] = { [5556] = { sold = 9, days = 2 } } } }
 tip = {}
 fakeTip.GetItem = function() return "Linen Cloth", "|Hitem:2589::|h[Linen Cloth]|h" end
 hook(fakeTip)
 local function line(t) for _, l in ipairs(tip) do if l == t then return true end end return false end
-check(line("  Forge | about 412 a day, 9 days"), "the Forge's count (got " .. table.concat(tip, " / ") .. ")")
+-- the Forge's figure is the "Sells" line now (MW.SoldPerDay), how long it watched under it
+check(line("  Sells | about 412 a day") and line("  Watched | 32 hours, mostly estimated"), "the Forge's count (got " .. table.concat(tip, " / ") .. ")")
 check(line("  Re-posted | 11 times") and line("  Taken down | 1 time"), "re-posted and taken down")
 tip = {}
 fakeTip.GetItem = function() return "Bait", "|Hitem:5555::|h[Bait]|h" end
 hook(fakeTip)
-check(line("  Forge | about 0.3 a day, 1 day") and not line("  Re-posted | 0 times"), "a little, a day: no lines for none (got " .. table.concat(tip, " / ") .. ")")
+check(line("  Sells | about 0.3 a day") and line("  Watched | 2 hours") and not line("  Re-posted | 0 times"), "a little, a day: no lines for none (got " .. table.concat(tip, " / ") .. ")")
 MW.Brain = { markets = { [MW.MarketKey()] = { [5555] = { sold = 5, days = 0 } } } }
 tip = {}
 hook(fakeTip)
-for _, l in ipairs(tip) do check(not l:find("^  Forge"), "no days behind it: no line") end
+for _, l in ipairs(tip) do check(not l:find("^  Sells | about"), "no days behind it: no figure") end
 -- six minutes of watching scaled to a day is noise: no sales line, but the counts still show
 MW.Brain = { markets = { [MW.MarketKey()] = { [5555] = { sold = 12755.4, days = 1, hrs = 0.1, reups = 2 } } } }
 tip = {}
 hook(fakeTip)
-for _, l in ipairs(tip) do check(not l:find("^  Forge"), "minutes watched: no sales a day (got " .. l .. ")") end
+for _, l in ipairs(tip) do check(not l:find("^  Sells | about"), "minutes watched: no sales a day (got " .. l .. ")") end
+check(line("  Sells | watched 0.1 hours so far"), "minutes watched: says so (got " .. table.concat(tip, " / ") .. ")")
 check(line("  Re-posted | 2 times"), "minutes watched: the re-posts still show")
 -- another market's figures: not this one's
 MW.Brain = { markets = { ["Elsewhere-Alliance"] = { [5555] = { sold = 9, days = 2 } } } }
 tip = {}
 hook(fakeTip)
-for _, l in ipairs(tip) do check(not l:find("^  Forge"), "another market's count: not shown here") end
+for _, l in ipairs(tip) do check(not l:find("^  Sells | about 9"), "another market's count: not shown here") end
 MW.Brain = nil
 -- the typical price isn't pulled up by listings parked high
 MW.NoteSearch(5556, { { price = 100, qty = 40 }, { price = 110, qty = 20 }, { price = 99999, qty = 200 } })

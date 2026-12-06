@@ -33,6 +33,14 @@ CREATE TABLE IF NOT EXISTS searches (market TEXT, t INTEGER, id INTEGER, kind TE
 """
 
 
+# Sweeps the game recorded before Marketwright 0.7.22 carry no version and are left out: until 0.7.21 each sweep had
+# about 800 of 7,073 items, a different 800 each time, and called hundreds gone that the full scan had listed (6 Dec
+# 2026). The game's sweep header ends with this field.
+SWEEP_V = '2'
+# sweeps.full: 1 the first after loading (every item), 0 what changed, 2 a sweep that stopped part way
+FULL, CHANGES, PART = 1, 0, 2
+
+
 def _int(x):
     try:
         return int(float(x))
@@ -46,6 +54,12 @@ class Store:
         self.raw_dir = os.path.join(os.path.dirname(os.path.abspath(path)), 'raw')
         self.db = sqlite3.connect(path)
         self.db.executescript(SCHEMA)
+        # an archive from before the sweeps were versioned: what sweeps it has are the broken ones
+        if self.db.execute('PRAGMA user_version').fetchone()[0] < 2:
+            with self.db:
+                self.db.execute('DELETE FROM sweeps')
+                self.db.execute('DELETE FROM sweep_rows')
+                self.db.execute('PRAGMA user_version = 2')
 
     def close(self):
         self.db.close()
@@ -118,9 +132,10 @@ class Store:
         f = head.split('\t')
         if k == 'w':
             market, t = f[0], _int(f[1] if len(f) > 1 else b.get('t'))
-            full = 1 if len(f) > 2 and f[2] == 'full' else 0
+            kind = f[2] if len(f) > 2 else ''
+            full = FULL if kind == 'full' else PART if kind == 'part' else CHANGES
             pages = _int(f[3]) if len(f) > 3 else None
-            if t is None:
+            if t is None or len(f) < 5 or f[4] != SWEEP_V:
                 return 0
             self.db.execute('INSERT OR IGNORE INTO sweeps VALUES (?,?,?,?)', (market, t, full, pages))
             rows = []
