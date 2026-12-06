@@ -10,6 +10,7 @@ FireEvent("ADDON_LOADED", "Craftwright")
 CraftwrightDB.autoTravel = false
 CraftwrightDB.autoRefresh = false
 FireEvent("PLAYER_LOGIN")
+CraftwrightDB.flipMinGear = 100   -- gear at 1s each, as these were written for
 Advance(0.1)
 local fails = 0
 local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) end end
@@ -69,7 +70,7 @@ Advance(10)
 check(#AHCALLS == b2, "nothing with both closed")
 -- nothing under a vendor's price at all: the list still shows, saying so
 CW.S.shopClosed = nil
-CraftwrightDB.flipMin = false
+CraftwrightDB.flipMin, CraftwrightDB.flipMinGear = false, false
 CW.UI.Render() Advance(1)
 check(CW.UI.ShopShown(), "at the auction house with nothing to show: still open")
 txt = visibleText()

@@ -11,7 +11,7 @@ local CW = LoadAddon()
 FireEvent("ADDON_LOADED", "Craftwright")
 CraftwrightDB.autoTravel = false
 CraftwrightDB.autoRefresh = false
-CraftwrightDB.flipMin = false
+CraftwrightDB.flipMin, CraftwrightDB.flipMinGear = false, false
 CraftwrightDB.target = { Blacksmithing = 1 }
 FireEvent("PLAYER_LOGIN")
 Advance(0.1)

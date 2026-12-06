@@ -10,7 +10,7 @@ CW.S = S
 
 local DEFAULTS = {
   target = {}, skip = {}, base = {}, learned = {}, made = {}, skillBy = {},
-  learn = true, resale = "vendor", minListed = 20, makeOwn = true, buyAhead = true, ahTrust = 0.75, autoTravel = true, autoLearn = true, autoMail = true, sellCrafts = true, autoRefresh = true, autoOpen = false, flipMin = 100,
+  learn = true, resale = "vendor", minListed = 20, makeOwn = true, buyAhead = true, ahTrust = 0.75, autoTravel = true, autoLearn = true, autoMail = true, sellCrafts = true, autoRefresh = true, autoOpen = false, flipMin = 100, flipMinGear = 1000,
   compact = false, shown = false, scale = 1, debug = false,
 }
 local DB
@@ -2029,7 +2029,7 @@ end
 function CW.FlipKey()
   local _, m = FlipMarket()
   if not m then return nil end
-  return (m.prev and m.prev.t or 0) .. "/" .. (m.scanAt or 0) .. "/" .. tostring(DB.flipMin)
+  return (m.prev and m.prev.t or 0) .. "/" .. (m.scanAt or 0) .. "/" .. tostring(DB.flipMin) .. "/" .. tostring(DB.flipMinGear)
 end
 
 -- Listings { price (each), qty, own } under the vendor price: units, cost.
@@ -2044,9 +2044,31 @@ local function UnderVendor(list, sell, floor)
   return n, cost
 end
 
--- What a flip must make: a whole buy of something that stacks (one click buys it all), or each auction of gear (a
--- click each, so 141 shoulders at 8c apiece aren't worth the clicks however much they add up to).
-function CW.FlipFloor() return math.max(1, DB.flipMin or 1) end
+-- What a flip must make, or nil when that kind is off. Something that stacks: the whole buy, one click (DB.flipMin).
+-- Gear: each one, a click each (DB.flipMinGear), so 141 shoulders at 8c apiece aren't worth it however they add up.
+function CW.FlipFloor(single)
+  local v
+  if single then v = DB.flipMinGear else v = DB.flipMin end
+  return v and math.max(1, v) or nil
+end
+function CW.FlipsOn() return (DB.flipMin or DB.flipMinGear) and true or false end
+
+-- Typed money: "2s", "50c", "1g 5s 3c" -> copper; "off", "0" or nothing -> false; anything else -> nil.
+function CW.ParseMoney(text)
+  local t = (text or ""):lower():gsub(",", ""):gsub("^%s+", ""):gsub("%s+$", "")
+  if t == "" or t == "off" or t == "0" then return false end
+  local total, rest = 0, t
+  for n, u in t:gmatch("(%d+)%s*([gsc])") do total = total + tonumber(n) * (u == "g" and 10000 or u == "s" and 100 or 1) end
+  rest = rest:gsub("%d+%s*[gsc]", ""):gsub("%s", "")
+  if rest ~= "" or not t:find("%d") then return nil end
+  return total > 0 and total or false
+end
+
+-- The minimums in words: "stacks 1s, gear 10s each".
+function CW.FlipFloorText()
+  local s, g = CW.FlipFloor(false), CW.FlipFloor(true)
+  return "stacks " .. (s and CW.Money(s) or "off") .. ", gear " .. (g and (CW.Money(g) .. " each") or "off")
+end
 
 -- Works the list out, a little a frame, then calls done(list):
 -- { key, at, rows, count (rows before the cut to FLIP_ROWS), total (their profit), unknown (items whose vendor price
@@ -2070,16 +2092,15 @@ function CW.FindFlips(done)
   end
   local job = { key = key, done = { done } }
   S.flipJob = job
-  local min = DB.flipMin
   local old = {}
   -- rows you've checked or bought from, as they are; a bought one only until a scan newer than buying it
   for _, r in ipairs(S.flips and S.flips.rows or {}) do
     if r.live or (r.got and not r.done) or (r.done and (m.scanAt or 0) <= (r.doneAt or 0)) then old[r.id] = r end
   end
   local out = { key = key, rows = {}, count = 0, total = 0, unknown = 0, asked = 0, scanAt = m.prev and m.prev.t }
-  local floor = CW.FlipFloor()
+  local gearFloor = CW.FlipFloor(true)
   local function body(yield)
-    if not min then out.off = true return end
+    if not CW.FlipsOn() then out.off = true return end
     local cand, seen, k = {}, {}, 0
     local function consider(id)
       if seen[id] then return end
@@ -2094,7 +2115,8 @@ function CW.FindFlips(done)
         out.asked = out.asked + 1
         CW.WantSellPrice(id, CW.FlipPricesIn)
       elseif sell > 0 and low < sell then
-        cand[id] = { sell = sell, low = low, at = at, single = CW.StackSize(id) == 1 }
+        local single = CW.StackSize(id) == 1
+        if CW.FlipFloor(single) then cand[id] = { sell = sell, low = low, at = at, single = single } end
       end
     end
     local okI, items = pcall(mw.I.Items)
@@ -2112,7 +2134,7 @@ function CW.FindFlips(done)
         local e = cand[tonumber(id)]
         if e then
           c, b = tonumber(c), tonumber(b)
-          if b < e.sell * c and (not e.single or e.sell * c - b >= floor) then
+          if b < e.sell * c and (not e.single or e.sell * c - b >= gearFloor) then
             local l = lots[e]
             if not l then l = { n = 0, cost = 0 } lots[e] = l end
             l.n, l.cost = l.n + c, l.cost + b
@@ -2127,7 +2149,7 @@ function CW.FindFlips(done)
         row = { kind = "flip", id = id, sell = e.sell, low = e.low, t = e.at, src = "low" }
         local b = S.books[id]
         if b and now - b.t < BOOK_FRESH and b.t >= (prev and prev.t or 0) then
-          row.n, row.cost = UnderVendor(b.list, e.sell, e.single and floor)
+          row.n, row.cost = UnderVendor(b.list, e.sell, e.single and gearFloor)
           row.t, row.src = b.t, "search"
         elseif lots[e] then
           row.n, row.cost = lots[e].n, lots[e].cost
@@ -2135,7 +2157,7 @@ function CW.FindFlips(done)
         end
         row.profit = row.n and (e.sell * row.n - row.cost) or (e.sell - e.low)
       end
-      if row.done or row.gone or row.live or ((not row.n or row.n > 0) and row.profit >= math.max(1, min)) then
+      if row.done or row.gone or row.live or ((not row.n or row.n > 0) and row.profit >= CW.FlipFloor(e.single)) then
         out.rows[#out.rows + 1] = row
         if not (row.done or row.gone) then out.total = out.total + (row.profit or 0) end
       end
@@ -2191,8 +2213,9 @@ function CW.FlipWatchList()
     local low, listed = mw.Item(id)
     local sell = DB.sellPrices and DB.sellPrices[id]
     local single = (CW.StackSize(id) or 1) == 1
-    if low and (listed or 0) > 0 and sell and sell > 0
-       and ((not single and low < sell * WATCH_NEAR) or (single and sell - low >= CW.FlipFloor())) then
+    local floor = CW.FlipFloor(single)
+    if low and (listed or 0) > 0 and sell and sell > 0 and floor
+       and ((not single and low < sell * WATCH_NEAR) or (single and sell - low >= floor)) then
       cand[#cand + 1] = { id = id, r = low / sell }
     end
   end
@@ -2204,7 +2227,7 @@ end
 
 function CW.PumpFlipWatch()
   -- at the auction house with flips on: the list there is open (or the main window is)
-  if not (S.ctx.ah and DB and DB.flipMin and (CW.UI.Shown() or (CW.UI.ShopShown and CW.UI.ShopShown()))) then S.watch = nil return end
+  if not (S.ctx.ah and DB and CW.FlipsOn() and (CW.UI.Shown() or (CW.UI.ShopShown and CW.UI.ShopShown()))) then S.watch = nil return end
   local w = S.watch
   if not w or GetTime() - w.built > WATCH_LIST then
     w = { list = CW.FlipWatchList(), i = 0, built = GetTime(), next = (w and w.next) or 0, seen = w and w.seen or 0 }
@@ -2315,7 +2338,7 @@ end
 -- The rows to show at the auction house (worked out again when the data's moved on), or none with flips off. The ones
 -- ready to buy first; the rest keep their places (the most profit first, as worked out; one bought keeps its place).
 function CW.FlipRows()
-  if not (S.ctx.ah and DB.flipMin) then return {} end
+  if not (S.ctx.ah and CW.FlipsOn()) then return {} end
   local key = CW.FlipKey()
   if key and not S.flipJob and not (S.flips and S.flips.key == key) then CW.FindFlips() end
   local rows = S.flips and S.flips.rows or {}
@@ -2348,7 +2371,7 @@ function CW.BgWait() return CW.Selling() or GetTime() < (S.bgQuiet or 0) end
 function CW.FlipSweep()
   local mw = MW()
   local A = mw and mw.AH
-  if not (A and A.Sweep and S.ctx.ah and DB.flipMin) then return end
+  if not (A and A.Sweep and S.ctx.ah and CW.FlipsOn()) then return end
   if not S.flipLooker and mw.OnLook then
     S.flipLooker = true
     mw.OnLook(function(ids, kind) if kind == "browse" then pcall(CW.FlipLooked, ids) end end)
@@ -2367,9 +2390,9 @@ end
 
 -- The auction house's list (a sweep, or you browsing): what's under a vendor's price goes to be searched.
 function CW.FlipLooked(ids)
-  if not (S.ctx.ah and DB and DB.flipMin) then return end
+  if not (S.ctx.ah and DB and CW.FlipsOn()) then return end
   S.flipHot = S.flipHot or {}
-  local floor, now = CW.FlipFloor(), GetTime()
+  local now = GetTime()
   for id, e in pairs(ids or {}) do
     if e.b and (e.q or 0) > 0 then
       local sell = CW.SellPrice(id)
@@ -2377,7 +2400,8 @@ function CW.FlipLooked(ids)
       elseif sell > e.b then
         local single = (CW.StackSize(id) or 1) == 1
         local gain = single and (sell - e.b) or (sell - e.b) * e.q
-        if gain >= floor and not S.flipHot[id] then
+        local floor = CW.FlipFloor(single)
+        if floor and gain >= floor and not S.flipHot[id] then
           local ready
           for _, r in ipairs(S.flips and S.flips.rows or {}) do if r.id == id and CW.FlipIsReady(r) then ready = true end end
           if not ready then S.flipHot[id] = now end
@@ -2412,7 +2436,8 @@ function CW.FlipFound(id, ls, kind, row)
   local was, before = CW.FlipIsReady(row), S.flipReady
   CW.FlipLive(row, kind, ls, false, true)
   if not onList then
-    if not row.live or (row.profit or 0) < math.max(1, DB.flipMin or 1) then S.flipReady = before return end
+    local floor = CW.FlipFloor(kind ~= "commodity")
+    if not (row.live and floor) or (row.profit or 0) < floor then S.flipReady = before return end
     row.ord = 0
     table.insert(fl.rows, 1, row)
     fl.count, fl.total = (fl.count or 0) + 1, (fl.total or 0) + row.profit
@@ -2437,7 +2462,7 @@ function CW.FlipLive(row, kind, ls, go, quiet)
   local sell = CW.SellPrice(row.id) or row.sell
   row.sell = sell
   local live = { at = GetTime(), kind = kind, n = 0, cost = 0, auctions = {}, ladder = {} }
-  local floor, small = CW.FlipFloor(), 0
+  local floor, small = CW.FlipFloor(true) or math.huge, 0   -- gear: each auction a click
   for _, l in ipairs(ls or {}) do
     if not l.own and (l.price or 0) > 0 and l.price < sell then
       if kind == "commodity" then
@@ -2462,7 +2487,7 @@ function CW.FlipLive(row, kind, ls, go, quiet)
     row.gone, row.live = true, nil
     if S.flipReady == row then S.flipReady = nil end
     if quiet then CW.Changed() return end
-    CW.Msg(small > 0 and ("None worth " .. CW.Money(floor) .. " a click now: " .. CW.ItemName(row.id))
+    CW.Msg(small > 0 and floor < math.huge and ("None worth " .. CW.Money(floor) .. " a click now: " .. CW.ItemName(row.id))
       or ("None under the vendor price now: " .. CW.ItemName(row.id)), "bad")
   else
     row.live = live
@@ -2807,14 +2832,14 @@ function CW.SayFlips()
   if S.ctx.ah and S.shopClosed then S.shopClosed = nil CW.Changed() end
   local b = CW.FlipBook()
   if b.life.bought > 0 then CW.Say("vendor flips " .. CW.FlipBookText() .. ".") end
-  if DB.flipMin == false then CW.Say("vendor flips are off. They're in the settings (the cog in /cw).") return end
+  if not CW.FlipsOn() then CW.Say("vendor flips are off. They're in the settings (the cog in /cw).") return end
   CW.FindFlips(function(fl)
     if fl.missing then CW.Say("vendor flips come from Marketwright's scans, and there are none saved yet.") return end
     local from = fl.scanAt and (" (your scan " .. CW.Ago(fl.scanAt) .. ")") or ""
     local later = fl.unknown > 0 and (" " .. (fl.unknown == 1 and "1 item's vendor price isn't" or (fl.unknown .. " items' vendor prices aren't"))
       .. " loaded yet: /cw flips again in a few seconds.") or ""
     if fl.count == 0 then
-      CW.Say("nothing on the auction house under what a vendor pays, by " .. CW.Money(DB.flipMin) .. " or more" .. from .. "." .. later)
+      CW.Say("nothing on the auction house under what a vendor pays by enough (" .. CW.FlipFloorText() .. ")" .. from .. "." .. later)
       return
     end
     CW.Say(fl.count .. (fl.count == 1 and " item" or " items") .. " listed under what a vendor pays, +" .. CW.Money(fl.total)
@@ -4605,6 +4630,8 @@ end
 local function Init()
   CraftwrightDB = CraftwrightDB or {}
   DB = CraftwrightDB
+  -- 0.8.10: gear has a minimum of its own; flips that were off stay off
+  if DB.flipMinGear == nil and DB.flipMin == false then DB.flipMinGear = false end
   for k, v in pairs(DEFAULTS) do
     if DB[k] == nil then DB[k] = type(v) == "table" and {} or v end
   end

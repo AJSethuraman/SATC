@@ -17,11 +17,12 @@ FireEvent("ADDON_LOADED", "Craftwright")
 CraftwrightDB.autoTravel = false
 CraftwrightDB.autoRefresh = false
 FireEvent("PLAYER_LOGIN")
+CraftwrightDB.flipMinGear = 100   -- gear at 1s each, as these were written for
 Advance(0.1)
 local fails = 0
 local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) end end
 local DB = CraftwrightDB
-check(DB.flipMin == 100, "on by default, at 1s")
+check(DB.flipMin == 100, "stacks on by default, at 1s")
 
 -- Marketwright's latest full scan, 10 minutes ago: every listing, and each item's lowest
 local MW = Marketwright
@@ -231,25 +232,25 @@ for _, r in ipairs(CW.S.flips.rows) do if r.id == 101 then keep = r end end
 check(keep and keep ~= linen and not keep.done and keep.n == 40, "a full scan newer than buying, still showing them: a fresh row")
 
 -- the floor: 10s
-DB.flipMin = 1000
+DB.flipMin, DB.flipMinGear = 1000, 1000
 CW.UI.Render() Advance(0.1)
 by = {}
 for _, r in ipairs(CW.S.flips.rows) do by[r.id] = r end
 check(not by[107] and not by[105], "at 10s, the small ones go (an untouched 8s one too)")
 -- off
-DB.flipMin = false
+DB.flipMin, DB.flipMinGear = false, false
 CW.UI.Render() Advance(0.1)
 check(#CW.FlipRows() == 0, "off: none")
 PRINTS = {}
 SlashCmdList.CRAFTWRIGHT("flips")
 check(table.concat(PRINTS, "\n"):find("vendor flips are off"), "/cw flips says they are off")
-DB.flipMin = 100
+DB.flipMin, DB.flipMinGear = 100, 100
 
--- the settings: Off / 1s / 10s / 1g, fitting their row
+-- the settings: a typed-in minimum for each kind
 CW.UI.ShowOpts()
 local labels = {}
-for _, fs in ipairs(FONTSTRINGS) do if fs.text == "Vendor flips worth" and fs:IsVisible() then labels[#labels + 1] = fs end end
-check(#labels == 1, "a settings row for them")
+for _, fs in ipairs(FONTSTRINGS) do if (fs.text == "Stack flips worth" or fs.text == "Gear flips worth, each") and fs:IsVisible() then labels[#labels + 1] = fs end end
+check(#labels == 2, "a settings row for each kind")
 
 -- leaving: gone
 FireEvent("AUCTION_HOUSE_CLOSED") Advance(0.1)

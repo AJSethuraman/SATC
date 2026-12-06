@@ -511,7 +511,7 @@ end
 
 -- Settings: a window of its own beside the main one, two columns of grouped rows. Every control reads and writes
 -- the same saved setting it always has.
-local OPTS_H, COL_W = 420, 282
+local OPTS_H, COL_W = 432, 282
 local function BuildOpts()
   opts = Kit.Window("CraftwrightSettings", OPTS_W, OPTS_H, "Craftwright settings")
   opts:SetFrameStrata("DIALOG")
@@ -765,19 +765,39 @@ local function BuildOpts()
     "Search prices when the auction house opens: the route's materials, then the money list's.")
   local aheadT = toggle(2, "Buy for the next steps too", "buyAhead", function() if S.ahList then CW.RebuildAHList() end end,
     "At the AH, buy for the next steps too, not only the one you're on.")
-  -- vendor flips at the auction house: listings worth this much more to a vendor than they cost, or none
-  label(2, "Vendor flips worth", 120)
-  opts.flips = buttons(2, {
-    { false, "Off", 34, "No vendor flips", "The auction house list doesn't look for listings under the vendor price." },
-    { 100, "1s", 30, "Vendor flips worth 1s or more", "At the auction house, the list beside the window shows what a vendor pays at least 1s more for than it costs: a stackable item's whole buy (one click), or each auction of gear (a click each). /cw flips lists them anywhere." },
-    { 1000, "10s", 34, "Vendor flips worth 10s or more", "A whole buy of a stackable item, or each auction of gear, makes at least 10s." },
-    { 10000, "1g", 30, "Vendor flips worth 1g or more", "A whole buy of a stackable item, or each auction of gear, makes at least 1g." },
-  }, "flipMin", function(v)
-    CW.DB().flipMin = v
-    UI.SyncOpts()
-    CW.Changed()
-  end)
-  Y[2] = Y[2] - 26 - 6
+  -- vendor flips at the auction house: what a buy must make over what a vendor pays, typed in, or off
+  opts.flips = {}
+  local function flipBox(text, key, tip1, tip2)
+    local l = label(2, text, COL_W - 76)
+    local eb = CreateFrame("EditBox", nil, opts)
+    eb:SetSize(70, 20)
+    eb:SetPoint("TOPLEFT", right(2) - 70, Y[2] - 3)
+    eb:SetFontObject(Font("GameFontHighlightSmall"))
+    eb:SetJustifyH("CENTER")
+    eb:SetAutoFocus(false)
+    eb:SetMaxLetters(12)
+    Fill(eb, "BACKGROUND", T.bg)
+    Border(eb, T.line)
+    eb.key = key
+    eb:SetScript("OnEnterPressed", function(self)
+      local v = CW.ParseMoney(self:GetText())
+      self:ClearFocus()
+      if v ~= nil then CW.DB()[key] = v CW.Changed() end
+      UI.SyncOpts()
+    end)
+    eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() UI.SyncOpts() end)
+    eb:SetScript("OnEditFocusLost", function() UI.SyncOpts() end)
+    for _, w in ipairs({ l, eb }) do
+      w:EnableMouse(true)
+      tipOn(w, text, tip1)
+      w:HookScript("OnEnter", function() Line(tip2, T.dim) GameTooltip:Show() end)
+    end
+    opts.flips[#opts.flips + 1] = eb
+    Y[2] = Y[2] - 22
+    return eb
+  end
+  flipBox("Stack flips worth", "flipMin", "A whole buy, one click.", "Type 50c, 2s or 1g, or off.")
+  flipBox("Gear flips worth, each", "flipMinGear", "Each one is a click and a bag slot.", "Type 10s or 1g, or off.")
 
   ---------------------------------------------------------------- right: AUTOMATIC
   section(2, "Automatic")
@@ -868,7 +888,12 @@ function UI.SyncOpts()
   UI.Fit(opts.skipText, n > 0 and ("Skipped recipes: " .. n) or "No skipped recipes")
   opts.reset:SetLive(n > 0)
   for _, b in ipairs(opts.sizes) do b:SetOn(math.abs((CW.DB().scale or 1) - b.scale) < 0.01) end
-  for _, b in ipairs(opts.flips) do b:SetOn(CW.DB().flipMin == b.flipMin) end
+  for _, eb in ipairs(opts.flips) do
+    if not eb:HasFocus() then
+      local v = CW.DB()[eb.key]
+      eb:SetText(v and CW.Money(v) or "Off")
+    end
+  end
   opts.theme:SetLabel((Kit.Current()))
 end
 
@@ -3190,7 +3215,7 @@ local function ShopTip(self)
     local sell = row.sell or 0
     Line("A vendor pays " .. CW.Money(sell) .. " each.", T.text)
     if CW.StackSize(row.id) == 1 then
-      Line("Gear is a click an auction: only those that each make " .. CW.Money(CW.FlipFloor()) .. " or more count.", T.dim)
+      Line("Gear is a click each: only those that each make " .. CW.Money(CW.FlipFloor(true) or 0) .. " or more count.", T.dim)
     end
     if row.done then
       Line("Bought " .. (row.got or 0) .. " for " .. CW.Money(row.spent or 0) .. ": +" .. CW.Money(sell * (row.got or 0) - (row.spent or 0))
@@ -3445,7 +3470,7 @@ function UI.WatchStatus()
   if CW.Selling() then
     what = "Paused while you list"
   elseif items + money == 0 then
-    what = CW.DB().flipMin == false and "Flips off: nothing watched" or "Nothing to watch yet"
+    what = not CW.FlipsOn() and "Flips off: nothing watched" or "Nothing to watch yet"
   else
     what = "Watching " .. (items + money) .. (out.ago and (", last " .. out.ago .. " ago") or "")
   end

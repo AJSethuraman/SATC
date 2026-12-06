@@ -9,6 +9,7 @@ FireEvent("ADDON_LOADED", "Craftwright")
 CraftwrightDB.autoTravel = false
 CraftwrightDB.autoRefresh = false
 FireEvent("PLAYER_LOGIN")
+CraftwrightDB.flipMinGear = 100   -- gear at 1s each, as these were written for
 Advance(0.1)
 local fails = 0
 local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) end end
@@ -67,7 +68,7 @@ CW.CancelPurchase()
 CraftwrightDB.startByClick = nil
 -- the floor at 10s: the 5s bracers go
 FireEvent("AUCTION_HOUSE_CLOSED") Advance(0.1)
-CraftwrightDB.flipMin = 1000
+CraftwrightDB.flipMin, CraftwrightDB.flipMinGear = 1000, 1000
 fl = nil
 CW.FindFlips(function(x) fl = x end)
 Advance(0.1)
