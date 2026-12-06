@@ -11,9 +11,9 @@ H = 3600
 T = 10 * DAY + 20 * H      # 8 pm
 
 
-def _ingest(tmp_path, batches):
+def _ingest(tmp_path, batches, buys=None):
     st = Store(str(tmp_path / 'a.sqlite'))
-    st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(batches))), 'ACC')
+    st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(batches, buys=buys))), 'ACC')
     return st
 
 
@@ -37,6 +37,24 @@ def test_our_scans_15_minutes_apart_read_listing_by_listing(tmp_path):
     e = analyze.items(_ingest(tmp_path, b))[2589]
     assert e['sold'] == round(64 * DAY / 900, 1)
     assert e['hrs'] == round(900 / H, 1) and e['hrs_close'] == e['hrs'] and e['est'] == 0
+
+
+def test_your_own_buys_between_our_scans_are_not_sales(tmp_path):
+    # 80 units gone, 40 of them your own buy: 40 the market's, less a fifth taken down: 32 sold. The owner, 6 Dec
+    # 2026: "some of the spider silk might literally be me flipping". A buy outside the pair, or another item's,
+    # changes nothing.
+    b = _our_scans(T, T + 900) + [_searches_40_sold_10_down(T - H)]
+    buys = [(2589, T + 300, 40), (2589, T + 2000, 500), (2592, T + 300, 40)]
+    e = analyze.items(_ingest(tmp_path, b, buys))[2589]
+    assert e['sold'] == round(32 * DAY / 900, 1)
+
+
+def test_your_own_buy_between_two_searches_is_not_a_sale(tmp_path):
+    # the searches' 40 at the cheapest were your buy: none sold and 10 taken down, so all that left between our scans
+    # is taken to be taken down
+    b = _our_scans(T, T + 900) + [_searches_40_sold_10_down(T - H)]
+    e = analyze.items(_ingest(tmp_path, b, [(2589, T - H - 150, 40)])).get(2589, {})
+    assert not e.get('sold')
 
 
 def test_a_listing_about_to_run_out_isnt_counted(tmp_path):
@@ -64,6 +82,17 @@ def test_a_guildmates_scans_count_at_the_share_learned_from_ours(tmp_path):
     e = analyze.items(_ingest(tmp_path, b))[2589]
     assert e['sold'] == round((32 + 8) * DAY / (15 * H), 1)
     assert e['hrs'] == 15
+
+
+def test_your_own_buys_come_off_guildmates_scans_and_the_share_learned_from_ours(tmp_path):
+    # as above, with your buy of 10 between our scans and of 5 between the guildmate's. Ours: 40 gone that couldn't
+    # have run out, less your 10, less a fifth taken down: 24 sold, of a drop of 70 that wasn't yours (24/70).
+    # The guildmate's: a drop of 20, 5 of it yours: 15 at 24/70.
+    b = _our_scans(T, T + 10 * H) + [_searches_40_sold_10_down(T - H),
+         fx.batch(20, 's', T + 12 * H, fx.snapshot(T + 12 * H, [(2589, 50, 50, 50)])),
+         fx.batch(21, 's', T + 15 * H, fx.snapshot(T + 15 * H, [(2589, 50, 30, 50)]))]
+    e = analyze.items(_ingest(tmp_path, b, [(2589, T + H, 10), (2589, T + 13 * H, 5)]))[2589]
+    assert e['sold'] == round((24 + 15 * 24 / 70) * DAY / (15 * H), 1)
 
 
 def test_with_no_searches_to_learn_from_nothing_is_counted(tmp_path):

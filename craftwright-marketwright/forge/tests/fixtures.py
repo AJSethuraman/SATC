@@ -63,8 +63,20 @@ def snapshot(t, items, by='Friend-Realm'):
     return '\t'.join([MARKET, str(t), '100', str(len(items)), by]) + '\n' + '\n'.join('%d,%d,%d,%d' % r for r in items)
 
 
-def saved(batches, outbox_id=1796400000, items=None, scan_at=None, prev=None):
-    out = ['MarketwrightDB = {', '["autoScan"] = true,', '["markets"] = {', '["%s"] = {' % MARKET]
+def saved(batches, outbox_id=1796400000, items=None, scan_at=None, prev=None, buys=None):
+    """buys: your own auction house buys [(id, t, n)], as Marketwright keeps them (DB.lots)."""
+    out = ['MarketwrightDB = {', '["autoScan"] = true,']
+    if buys:
+        out.append('["lots"] = { ["%s"] = {' % MARKET)
+        per = {}
+        for i, t, n in buys:
+            per.setdefault(i, []).append(
+                '{ ["t"] = %d, ["n"] = %d, ["each"] = 100, ["how"] = "bought", ["direct"] = true }, '
+                '{ ["t"] = %d, ["n"] = 999, ["each"] = 5, ["how"] = "made" },' % (t, n, t))
+        for i, lots in per.items():
+            out.append('[%d] = { %s },' % (i, ' '.join(lots)))
+        out.append('}, },')
+    out += ['["markets"] = {', '["%s"] = {' % MARKET]
     if items and scan_at:
         out.append('["items"] = %s,' % lua_str('\n'.join('%d,%d,%d,%d' % r for r in items)))
         out.append('["scanAt"] = %d,' % scan_at)

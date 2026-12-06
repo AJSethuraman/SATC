@@ -137,6 +137,8 @@ def search_stats(rows):
 #     that item (or all items). Full scans don't name sellers; searches do, which is why the split comes from them.
 #   * Between any other two full scans (a guildmate's: item totals only), the drop counts at the share of drops that
 #     were sales between our own scans, for that item or all.
+#   * Your own auction house buys (Marketwright keeps them; the buys table) leave the house as sales do but are not
+#     the market's: they come off what left between two scans and between two searches.
 #   * With nothing to learn those shares from, nothing is counted.
 #   * Sales a day are weighed by how busy each hour of the day is (from scans SHORT_GAP or less apart), so evening
 #     hours don't speak for the whole day.
@@ -300,8 +302,25 @@ def _listing_gaps(store, mk, pairs, p_times, banded=False):
     return out
 
 
+def own_buys(db, mk):
+    """Your own auction house buys in a market, from the saved files (store.py): { id: [(t, n)] }."""
+    out = defaultdict(list)
+    try:
+        for i, t, n in db.execute('SELECT id, t, n FROM buys WHERE market = ?', (mk,)):
+            out[i].append((t, n))
+    except Exception:      # an archive made before buys were kept
+        pass
+    return out
+
+
 def market_items(store, mk, now=None):
     db = store.db
+    buys = own_buys(db, mk)
+
+    def bought(i, a, b):
+        """Units of i you bought after a, up to b: they left the house as sales do, but aren't the market's."""
+        return sum(n for t, n in buys.get(i, ()) if a < t <= b)
+
     if now is None:
         now = max([r[0] or 0 for r in db.execute(
             'SELECT MAX(t) FROM sweeps WHERE market = ? UNION SELECT MAX(t) FROM scans WHERE market = ?', (mk, mk))]
@@ -339,13 +358,13 @@ def market_items(store, mk, now=None):
     for i, rows in per.items():
         rows.sort()
         s = d = 0
-        prev = None
+        prev = prev_t = None
         for t, kind, text in rows:
             ls = parse_listings(text)
             if prev is not None:
                 a, b = search_units(kind, prev, ls)
-                s, d = s + a, d + b
-            prev = ls
+                s, d = s + max(0, a - bought(i, prev_t, t)), d + b
+            prev, prev_t = ls, t
         sold_all, down_all = sold_all + s, down_all + d
         if s + d >= SHARE_MIN:
             share_item[i] = d / (s + d)
@@ -365,9 +384,10 @@ def market_items(store, mk, now=None):
     if share_all is not None:
         for (a, b), units in own.items():
             for i, at in total.items():
-                drop = at.get(a, 0) - at.get(b, 0)
+                mine = bought(i, a, b)
+                drop = at.get(a, 0) - at.get(b, 0) - mine
                 if drop > 0:
-                    ratio_num[i] += units.get(i, 0) * (1 - down_share(i))
+                    ratio_num[i] += max(0, units.get(i, 0) - mine) * (1 - down_share(i))
                     ratio_den[i] += drop
     rn, rd = sum(ratio_num.values()), sum(ratio_den.values())
     ratio_all = min(1.0, rn / rd) if rd >= GLOBAL_MIN else None
@@ -388,9 +408,9 @@ def market_items(store, mk, now=None):
         measured = estimated = 0.0
         for a, b in usable:
             if (a, b) in own:
-                s = own[(a, b)].get(i, 0) * (1 - down_share(i))
+                s = max(0, own[(a, b)].get(i, 0) - bought(i, a, b)) * (1 - down_share(i))
             else:
-                drop = at.get(a, 0) - at.get(b, 0)
+                drop = at.get(a, 0) - at.get(b, 0) - bought(i, a, b)
                 s = drop * ratio(i) if drop > 0 else 0
             if not s:
                 continue

@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS sweep_rows (market TEXT, t INTEGER, id INTEGER, low I
 CREATE TABLE IF NOT EXISTS search_spans (market TEXT, a INTEGER, b INTEGER, PRIMARY KEY (market, a, b));
 CREATE TABLE IF NOT EXISTS searches (market TEXT, t INTEGER, id INTEGER, kind TEXT, listings TEXT,
   PRIMARY KEY (market, t, id));
+CREATE TABLE IF NOT EXISTS buys (market TEXT, id INTEGER, t INTEGER, n INTEGER, PRIMARY KEY (market, id, t, n));
 """
 
 
@@ -104,6 +105,14 @@ class Store:
                 if isinstance(p, dict) and p.get('t') and p.get('data'):
                     out['scans'] += self._raw_scan(market, _int(p['t']), account, p.get('enc'), p.get('data'),
                                                    _int(p.get('auctions')))
+            # your own auction house buys (Marketwright keeps 30 days of them, for what things cost you): a buy
+            # leaves the house as a sale does, and isn't the market's demand (analyze.own_buys)
+            for market, items in (db.get('lots') or {}).items():
+                for i, lots in (items.items() if isinstance(items, dict) else ()):
+                    for r in (lots.values() if isinstance(lots, dict) else lots or ()):
+                        if isinstance(r, dict) and r.get('how') == 'bought' and _int(r.get('t')) and _int(r.get('n')):
+                            self.db.execute('INSERT OR IGNORE INTO buys VALUES (?,?,?,?)',
+                                            (market, _int(i), _int(r['t']), _int(r['n'])))
             os.makedirs(self.raw_dir, exist_ok=True)
             gz = os.path.join(self.raw_dir, name + '.gz')
             with gzip.open(gz, 'wb') as f:
