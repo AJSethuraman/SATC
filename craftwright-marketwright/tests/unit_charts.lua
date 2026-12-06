@@ -177,6 +177,20 @@ check(rightClick(bagSlot), "Ctrl+right-click in your bags: its chart")
 ALT = true
 check(not rightClick(bagSlot), "Alt with it: no (that's AllAtOnce's)")
 ALT = false
+-- a recipe: its tooltip ends with the item it makes, and GetItem gives that one; the recipe's own chart opens
+ITEMS[6662] = { name = "Recipe: Elixir of Strength", icon = 1, stack = 1, sell = 500 }
+ITEMS[2454] = { name = "Elixir of Lion's Strength", icon = 2, stack = 20, sell = 5 }
+close()
+TIPITEM, TIPOWNER = 2454, ahRow
+GameTooltip.GetPrimaryTooltipData = function() return { type = 0, id = 6662 } end
+GameTooltip:Show()
+FireEvent("GLOBAL_MOUSE_DOWN", "RightButton")
+FireEvent("GLOBAL_MOUSE_UP", "RightButton")
+TIPITEM, TIPOWNER = nil, nil
+check(MC.Shown() and title() == "Recipe: Elixir of Strength", "Ctrl+right-click a recipe: the recipe's chart (got " .. tostring(title()) .. ")")
+GameTooltip.GetPrimaryTooltipData = function() return { type = 2, id = 999 } end   -- not an item: GetItem's
+check(rightClick(bagSlot), "a tooltip that isn't an item's: what GetItem says")
+GameTooltip.GetPrimaryTooltipData = nil
 check(not rightClick(CreateFrame("Button", nil, _G.CraftwrightMoney)), "not over Craftwright's own rows: they open their own")
 CTRL = false
 MW.S.ahOpen = false

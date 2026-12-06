@@ -1082,11 +1082,23 @@ local function Within(frame, list)
   return false
 end
 
+-- The item the tooltip was opened for. A recipe's tooltip ends with the item it makes, and GetItem gives that one
+-- (Ctrl+right-click on "Recipe: Elixir of Strength" opened Elixir of Strength), so the tooltip's own data comes first.
+function C.TooltipItem(tt)
+  if not (tt and tt.IsShown and tt:IsShown()) then return nil end
+  if tt.GetPrimaryTooltipData then
+    local ok, d = pcall(tt.GetPrimaryTooltipData, tt)
+    local item = Enum and Enum.TooltipDataType and Enum.TooltipDataType.Item or 0
+    if ok and type(d) == "table" and d.type == item and type(d.id) == "number" and d.id > 0 then return d.id end
+  end
+  if not tt.GetItem then return nil end
+  local ok, _, link = pcall(tt.GetItem, tt)
+  return ok and type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+end
+
 local function Hovered()
   local tt = GameTooltip
-  if not (tt and tt.IsShown and tt:IsShown() and tt.GetItem) then return nil end
-  local ok, _, link = pcall(tt.GetItem, tt)
-  local id = ok and type(link) == "string" and tonumber(link:match("item:(%d+)"))
+  local id = C.TooltipItem(tt)
   if not id then return nil end
   return id, tt.GetOwner and tt:GetOwner() or nil
 end
