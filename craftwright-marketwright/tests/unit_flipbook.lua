@@ -98,14 +98,15 @@ check(lin and lin.vendor and lin.n == 40 and lin.net == 4000 and lin.profit == 7
 check(sw and sw.vendor and sw.n == 2 and sw.costed == 2 and sw.profit == 5000, "swords: 2 sold for 1g, +50s over the 30s and 20s paid (got "
   .. tostring(sw and sw.profit) .. ", " .. tostring(sw and sw.costed) .. ")")
 check(w.costed == 42 and w.profit == 5700, "the week: all 42 costed, +57s, the same as Craftwright's flips (got " .. w.profit .. ")")
--- the sword's mail is still there for a sale that has no cost of its own: the vendor flips used none of it
+-- the sword the mail is for was the one sold to the vendor: that flip used it up, so it costs no later resale
 local lot = MW.Inventory.Lots()[102]
-check(lot and #lot == 1 and lot[1].n == 1 and lot[1].each == 3000, "the sword's lot from the mail, kept")
+check(lot and #lot == 1 and lot[1].n == 1 and lot[1].each == 3000, "the sword's lot from the mail")
 local AHSALE = { t = GetServerTime(), id = 102, n = 1, net = 4750, name = "Green Sword" }
 local every = MW.Inventory.Sales(MW.Today() - 29, MW.Today(), true, true)
 every[#every + 1] = AHSALE
 local cs = MW.Inventory.SaleCosts(every)
-check(cs[AHSALE] and cs[AHSALE].cost == 3000, "an auction house sale of a sword: costed from that lot")
+check(cs[AHSALE] == nil, "an auction house sale of a sword after: not costed from the sword the vendor got")
+for sale in pairs(cs) do check(not sale.vendor, "a vendor flip keeps its own cost, none from the lots") end
 MW.Charts.ShowMySales()
 local seen = {}
 for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text then seen[#seen + 1] = fs.text end end

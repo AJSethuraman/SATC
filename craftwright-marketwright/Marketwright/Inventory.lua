@@ -9,7 +9,9 @@
 --                                           gross, net, vendor } }, from the auction house's mail (read whenever the
 --                                           mailbox is open); vendor: Craftwright's vendor flips too
 --   Marketwright.Inventory.NoteVendorSale(id, n, got, name)  a vendor flip sold: n to a vendor for `got`
+--   Marketwright.Inventory.NoteVendorSale(..., cost)  with what those cost, when Craftwright knows
 --   Marketwright.Inventory.NoteMade(id, n, each)  you made n of an item, its materials costing `each` apiece then
+--   Marketwright.Inventory.NoteBuy(id, n, total)  you bought a stack of n at the auction house for `total` (AH.lua)
 --   Marketwright.Inventory.SaleCosts(sales)       what each sale cost you: { [sale] = { cost, n (of them costed) } }
 --
 -- The guild bank is read when you're at it, tab by tab, and shared with guildmates who have Marketwright: whoever was
@@ -71,8 +73,9 @@ end
 local SALE_KEEP = 30 * 86400
 
 -- What you paid for things, kept 30 days for every character of yours in a market (one makes, another sells):
--- { [id] = { { t, n, each, how = "bought" or "made" }, ... } }, oldest first. "bought": the auction house's mail for
--- what you won or bought; "made": what Craftwright says the materials of a craft cost when you made it.
+-- { [id] = { { t, n, each, how = "bought" or "made", direct } }, ... } }, oldest first. "bought": a stack as the game
+-- confirmed buying it (direct: it comes straight to your bags, no mail), or the auction house's mail for what you won
+-- or bought; "made": what Craftwright says the materials of a craft cost when you made it.
 local LOTS_MAX = 40
 local function Lots()
   local DB = I.DB()
@@ -84,11 +87,11 @@ local function Lots()
 end
 Inv.Lots = Lots
 
-function Inv.NoteLot(id, n, each, t, how)
+function Inv.NoteLot(id, n, each, t, how, direct)
   local L = Lots()
   if not (L and id and n and n > 0 and each and each >= 0 and t) then return end
   local list = L[id] or {}
-  list[#list + 1] = { t = t, n = n, each = each, how = how }
+  list[#list + 1] = { t = t, n = n, each = each, how = how, direct = direct or nil }
   table.sort(list, function(a, b) return a.t < b.t end)
   local now = I.Now()
   while list[1] and (#list > LOTS_MAX or now - list[1].t > SALE_KEEP) do table.remove(list, 1) end
@@ -96,15 +99,36 @@ function Inv.NoteLot(id, n, each, t, how)
 end
 function Inv.NoteMade(id, n, each) Inv.NoteLot(id, n, each, I.Now(), "made") end
 
+-- A stack bought at the auction house, for the total the game confirmed (AH.lua): a lot, marked as seen there, so a
+-- mail for the same buy (should the server send one) isn't taken for a second.
+function Inv.NoteBuy(id, n, total)
+  if not (id and n and n > 0 and total and total >= 0) then return end
+  Inv.NoteLot(id, n, total / n, I.Now(), "bought", true)
+end
+
+-- A mail for a buy: true when it's one already noted as it went through (the same thing, as many, for the same, to
+-- the copper), which it then marks as mailed.
+function Inv.MailedBuy(id, n, total)
+  local L = Lots()
+  for _, lot in ipairs(L and L[id] or {}) do
+    if lot.direct and not lot.mailed and lot.n == n and math.abs(lot.each * lot.n - total) <= 1 then
+      lot.mailed = true
+      return true
+    end
+  end
+  return false
+end
+
 -- Each sale against what you paid, oldest first (what was bought or made first is sold first): { [sale] = { cost,
 -- n } }, n being how many of the sale's units had a cost (bought or made before it sold, and kept). sales: every one
 -- that could have used up a lot, oldest first doesn't matter (they're sorted here); the tables are only read. A sale
--- that carries its own cost (a vendor flip Craftwright paid for) has it, and uses up no lot.
+-- that carries its own cost (a vendor flip Craftwright paid for) keeps it, and uses up the newest lot before it: a
+-- flip is sold straight after it's bought, and what you bought before to resell is left for the resale.
 function Inv.SaleCosts(sales)
   local L = Lots() or {}
   local byId = {}
   for _, sale in ipairs(sales or {}) do
-    if sale.id and L[sale.id] and not sale.cost then
+    if sale.id and L[sale.id] then
       byId[sale.id] = byId[sale.id] or {}
       table.insert(byId[sale.id], sale)
     end
@@ -114,16 +138,24 @@ function Inv.SaleCosts(sales)
     table.sort(list, function(a, b) return (a.t or 0) < (b.t or 0) end)
     local left = {}
     for i, lot in ipairs(L[id]) do left[i] = lot.n end
+    local lots = L[id]
     for _, sale in ipairs(list) do
       local need, cost, got = sale.n or 1, 0, 0
-      for i, lot in ipairs(L[id]) do
-        if need <= 0 or lot.t > (sale.t or 0) then break end
-        local take = math.min(need, left[i])
-        if take > 0 then
-          left[i], need, got, cost = left[i] - take, need - take, got + take, cost + take * lot.each
+      local from, to, step = 1, #lots, 1
+      if sale.cost then from, to, step = #lots, 1, -1 end
+      for i = from, to, step do
+        local lot = lots[i]
+        if need <= 0 then break end
+        if lot.t <= (sale.t or 0) then
+          local take = math.min(need, left[i])
+          if take > 0 then
+            left[i], need, got, cost = left[i] - take, need - take, got + take, cost + take * lot.each
+          end
+        elseif step == 1 then
+          break
         end
       end
-      if got > 0 then out[sale] = { cost = cost, n = got } end
+      if got > 0 and not sale.cost then out[sale] = { cost = cost, n = got } end
     end
   end
   return out
@@ -192,7 +224,7 @@ local function NoteSales()
     table.sort(e.came)
     local id = C_Item and C_Item.GetItemInfoInstant and C_Item.GetItemInfoInstant(e.name)
     for x = (r.inboxBuy[k] or 0) + 1, n do
-      if id then Inv.NoteLot(id, e.count, e.bid / e.count, e.came[x] or now, "bought") end
+      if id and not Inv.MailedBuy(id, e.count, e.bid) then Inv.NoteLot(id, e.count, e.bid / e.count, e.came[x] or now, "bought") end
     end
   end
   -- the mailbox seen whole: what's in it now; still loading, or more on the server than it shows: what's gone from

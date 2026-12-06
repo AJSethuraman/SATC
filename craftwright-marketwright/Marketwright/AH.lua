@@ -8,6 +8,10 @@
 --   Marketwright.AH.StartCommodityPurchase(itemID, n) / ConfirmCommodityPurchase(itemID, n) / CancelCommodityPurchase()
 --   Marketwright.AH.BuyAuction(auctionID, buyout)
 --   Marketwright.AH.OnBought(fn)               fn(auctionID) when an item auction is bought
+-- A stack bought here (a commodity, by anyone: you in the auction house window, Craftwright) comes straight to your
+-- bags and sends no mail to say what it cost, so it's noted as it goes through (Marketwright.Inventory.NoteBuy): the
+-- game is asked for a price for n (StartCommoditiesPurchase), says the total (COMMODITY_PRICE_UPDATED), and says when
+-- it's bought (COMMODITY_PURCHASE_SUCCEEDED).
 -- Every full answer also goes into Marketwright's prices (MW.NoteSearch).
 --
 -- A sweep: the auction house's own list of everything (one browse, then a page at a time), each thing's lowest price
@@ -41,6 +45,7 @@ local TIMEOUT = 8        -- seconds: answer with what came
 
 local results, bought = {}, {}
 local cur   -- the search in flight: { id, key, kind, count, more, waiting, at }
+local buying   -- a stack being bought: { id, n, total (nil until the game says it) }
 
 function AH.OnResults(fn) results[#results + 1] = fn end
 function AH.OnBought(fn) bought[#bought + 1] = fn end
@@ -135,6 +140,15 @@ local handlers = {
   ITEM_SEARCH_RESULTS_UPDATED = function(key) if key then Answer("item", key.itemID, key, false) end end,
   ITEM_SEARCH_RESULTS_ADDED = function(key) if key then Answer("item", key.itemID, key, true) end end,
   AUCTION_HOUSE_THROTTLED_SYSTEM_READY = function() if cur and cur.waiting then AskMore() end AH.SweepMore() end,
+  COMMODITY_PRICE_UPDATED = function(_, total) if buying then buying.total = total end end,
+  COMMODITY_PURCHASE_SUCCEEDED = function()
+    local b = buying
+    buying = nil
+    if not (b and b.total and (b.n or 0) > 0) then I.Log("bought a stack: no price seen for it, no cost kept") return end
+    I.Log("bought %d x %d for %s", b.n, b.id, MW.Money(b.total))
+    if MW.Inventory and MW.Inventory.NoteBuy then MW.Inventory.NoteBuy(b.id, b.n, b.total) end
+  end,
+  COMMODITY_PURCHASE_FAILED = function() buying = nil end,
   AUCTION_HOUSE_PURCHASE_COMPLETED = function(auctionID)
     for _, fn in ipairs(bought) do pcall(fn, auctionID) end
   end,
@@ -178,6 +192,18 @@ local swept = {}
 function AH.OnSwept(fn) swept[#swept + 1] = fn end
 function AH.Sweeping() if sweep then return sweep.at, sweep.pages end end
 function AH.LastSweep() if lastSweep then return lastSweep.at, lastSweep.took, lastSweep.seen end end
+
+-- a stack being bought (see the top): whoever asks the game for its price
+if hooksecurefunc and C_AuctionHouse and C_AuctionHouse.StartCommoditiesPurchase then
+  pcall(hooksecurefunc, C_AuctionHouse, "StartCommoditiesPurchase", function(itemID, n)
+    buying = { id = itemID, n = n }
+  end)
+end
+if hooksecurefunc and C_AuctionHouse and C_AuctionHouse.ConfirmCommoditiesPurchase then
+  pcall(hooksecurefunc, C_AuctionHouse, "ConfirmCommoditiesPurchase", function(itemID, n)
+    if buying and buying.id == itemID and n then buying.n = n end
+  end)
+end
 
 -- a browse that isn't ours: you, in the auction house window
 if hooksecurefunc and C_AuctionHouse and C_AuctionHouse.SendBrowseQuery then
