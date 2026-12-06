@@ -52,7 +52,7 @@ CW.UI.Hide() Advance(2)
 check(CW.UI.ShopShown(), "the auction house list stays open without the main window")
 local function visibleText() local t = {} for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text then t[#t + 1] = fs.text end end return table.concat(t, " | ") end
 local txt = visibleText()
-check(txt:find("Watching 2, last %d+s ago"), "it says what's being checked between scans (got " .. txt .. ")")
+check(txt:find("Watching 2, %d+ checked, %d+s ago"), "it says what's being checked between scans, counting up (got " .. txt .. ")")
 check(txt:find("scan in %d+m") or txt:find("scan ready") or txt:find("scan starting"), "and when the next full scan is")
 local cut = false
 for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text:find("%.%.%.$") then cut = true print("  cut: " .. fs.text) end end

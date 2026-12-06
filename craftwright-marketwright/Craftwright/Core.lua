@@ -2323,12 +2323,26 @@ function CW.FlipWatchList()
   return out
 end
 
+-- Cloth (item class 7, Trade Goods; subclass 5, Cloth: GetItemInfoInstant's 6th and 7th answers, warcraft.wiki.gg
+-- ItemType) is watched more often: every other search from the watch list is the next cloth. The owner, 5 Dec 2026:
+-- "i think cloth needs a more frequent check than the rest to try and jump on it".
+function CW.IsCloth(id)
+  local instant = C_Item and C_Item.GetItemInfoInstant or rawget(_G, "GetItemInfoInstant")
+  if not instant then return false end
+  local ok, _, _, _, _, _, class, sub = pcall(instant, id)
+  return ok and class == 7 and sub == 5 or false
+end
+
 function CW.PumpFlipWatch()
   -- at the auction house with flips on: the list there is open (or the main window is)
   if not (S.ctx.ah and DB and CW.FlipsOn() and (CW.UI.Shown() or (CW.UI.ShopShown and CW.UI.ShopShown()))) then S.watch = nil return end
   local w = S.watch
   if not w or GetTime() - w.built > WATCH_LIST then
-    w = { list = CW.FlipWatchList(), i = 0, built = GetTime(), next = (w and w.next) or 0, seen = w and w.seen or 0 }
+    -- worked out again each minute, carrying on from where it was: from the top each time, a long list's end was never
+    -- reached (224 watched, about one search a second)
+    w = { list = CW.FlipWatchList(), i = w and w.i or 0, built = GetTime(), next = (w and w.next) or 0, seen = w and w.seen or 0,
+          fast = {}, isFast = {}, fi = w and w.fi or 0 }
+    for _, id in ipairs(w.list) do if CW.IsCloth(id) then w.fast[#w.fast + 1], w.isFast[id] = id, true end end
     S.watch = w
   end
   if w.cur and GetTime() - w.cur.at > 8 then w.cur = nil end
@@ -2347,13 +2361,17 @@ function CW.PumpFlipWatch()
     S.flipAuto = S.flipAuto or {}
     S.flipAuto[rowNext] = GetTime()
   else
-    -- round the watch list, past what's ready on the flip list already (checked just now)
+    -- round the watch list, past what's ready on the flip list already (checked just now); every other one cloth
     local ready = {}
     for _, r in ipairs(S.flips and S.flips.rows or {}) do if CW.FlipIsReady(r) then ready[r.id] = true end end
-    for _ = 1, #w.list do
-      w.i = w.i % #w.list + 1
-      id = w.list[w.i]
-      if not ready[id] then break end
+    w.alt = not w.alt
+    local list, at = w.list, "i"
+    if w.alt and #w.fast > 0 then list, at = w.fast, "fi" end
+    for _ = 1, #list do
+      w[at] = w[at] % #list + 1
+      id = list[w[at]]
+      -- cloth has its own turns: not again in the others'
+      if not (ready[id] or (at == "i" and w.isFast[id] and #w.fast < #w.list)) then break end
     end
   end
   w.cur, w.next = { id = id, at = GetTime(), hot = hot and true or nil }, GetTime() + WATCH_EVERY

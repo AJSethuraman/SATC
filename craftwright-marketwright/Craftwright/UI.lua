@@ -3368,11 +3368,15 @@ local function BuildShop()
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     GameTooltip:SetText("Between full scans", 1, 1, 1)
     Line("The game allows a full scan every 15 minutes. In between, single searches keep the lists here current, one every few seconds while nothing you clicked is waiting:", T.dim)
-    Line("  Likely vendor flips: things that stack, listed at or near what a vendor pays (up to 40), round and round.", T.dim)
+    Line("  The vendor flips listed here, so a press buys: each once a minute.", T.dim)
+    Line("  Likely vendor flips: things listed at or near what a vendor pays, round and round, cloth every other search.", T.dim)
     Line("  The money list's rows on screen, when it's open: each craft every 2 minutes, its materials every 5.", T.dim)
     Line("They wait a few seconds while you use the auction house's own search.", T.dim)
     local st = self.info
     if st and st.last then Line("Last one: " .. CW.ItemName(st.last) .. ", " .. st.ago .. " ago. " .. st.count .. " searched while you've been here.", T.text) end
+    if st and st.quiet then
+      Line("Sweeps of the whole house wait 2 minutes after you search it yourself: " .. math.ceil(st.quiet) .. "s to go.", T.warn)
+    end
     GameTooltip:Show()
   end)
   sf.status:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -3484,6 +3488,7 @@ end
 -- What's searched between full scans, for the status line: { text, scan, last, ago, count }.
 function UI.WatchStatus()
   local w, mw2 = S.watch, S.mwatch
+  local mw0 = rawget(_G, "Marketwright")
   local items = (w and w.list and #w.list or 0)
   local money = mw2 and CW.UI.MoneyShown() and #CW.UI.MoneyOnScreen() or 0
   local last, lastAt
@@ -3502,9 +3507,19 @@ function UI.WatchStatus()
   elseif items + money == 0 then
     what = not CW.FlipsOn() and "Flips off: nothing watched" or "Nothing to watch yet"
   else
-    what = "Watching " .. (items + money) .. (out.ago and (", last " .. out.ago .. " ago") or "")
+    -- what's happening now, so it's plain it moves: the count goes up with each one checked
+    local rf = S.refresh
+    if rf then
+      what = "Watching " .. (items + money) .. ", after prices " .. math.min((rf.done or 0) + 1, rf.total or 0) .. " of " .. (rf.total or 0)
+    elseif count > 0 then
+      what = "Watching " .. (items + money) .. ", " .. count .. " checked, " .. (out.ago or "0s") .. " ago"
+    else
+      what = "Watching " .. (items + money) .. ", starting"
+    end
   end
   out.text = what
+  local A = mw0 and mw0.AH
+  out.quiet = A and A.BrowseQuiet and A.BrowseQuiet() or nil
   -- the full scan
   local mw = rawget(_G, "Marketwright")
   if mw and mw.ScanState then

@@ -193,6 +193,12 @@ local swept = {}
 function AH.OnSwept(fn) swept[#swept + 1] = fn end
 function AH.Sweeping() if sweep then return sweep.at, sweep.pages end end
 function AH.LastSweep() if lastSweep then return lastSweep.at, lastSweep.took, lastSweep.seen end end
+-- seconds before a sweep may use the list again after you browsed yourself, or nil
+function AH.BrowseQuiet()
+  if not userBrowse then return nil end
+  local left = AH.SWEEP_QUIET - (GetTime() - userBrowse)
+  return left > 0 and left or nil
+end
 
 -- a stack being bought (see the top): whoever asks the game for its price
 if hooksecurefunc and C_AuctionHouse and C_AuctionHouse.StartCommoditiesPurchase then

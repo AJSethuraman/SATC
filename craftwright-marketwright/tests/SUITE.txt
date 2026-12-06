@@ -39,6 +39,7 @@ unit_flipsound.lua
 unit_flipwait.lua
 unit_flipauto.lua
 unit_idle.lua
+unit_watchcloth.lua
 unit_flipfast.lua
 unit_gearsets.lua
 unit_job.lua
