@@ -1,0 +1,70 @@
+"""End to end: the game's own recorder (Marketwright/Record.lua, run in Lua as the game tests are) writes a saved
+file; the Forge reads it, works out sales, takedowns and re-ups, and writes a brain; the game loads that brain and
+drops what the Forge has. The scenario is tests/e2e_forge.lua."""
+import os
+
+import pytest
+
+import forge
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))          # craftwright-marketwright
+TESTS = os.path.join(ROOT, 'tests')
+
+
+def runtimes():
+    out = []
+    for name in ('lupa.lua51', 'lupa'):
+        try:
+            out.append(__import__(name, fromlist=['LuaRuntime']))
+        except ImportError:
+            pass
+    if not out:
+        pytest.skip('needs lupa, as run_tests.py does')
+    return out
+
+
+def game():
+    lua = runtimes()[0].LuaRuntime()
+    lua.execute('TEST_ROOT = %r ADDON_ROOT = %r MW_ROOT = %r' % (
+        TESTS, os.path.join(ROOT, 'Craftwright'), os.path.join(ROOT, 'Marketwright')))
+    lua.globals().print = lambda *a: None
+    lua.execute('dofile(%r)' % os.path.join(TESTS, 'e2e_forge.lua'))
+    return lua
+
+
+def test_game_to_forge_and_back(tmp_path):
+    lua = game()
+    g = lua.globals()
+    n, oid = int(g.OUTBOX_N), int(g.OUTBOX_ID)
+    assert n >= 5   # two sweeps, a batch of searches, a scan's prices, its listings
+    inbox, data = tmp_path / 'inbox', tmp_path / 'data'
+    inbox.mkdir()
+    saved = inbox / 'Marketwright-ACC-1796500000.lua'
+    saved.write_text(g.DUMP, encoding='utf-8')
+    os.utime(saved, (1, 1))   # not still arriving
+    sent = []
+    got = forge.once(str(inbox), str(data), 'desktop', send=lambda p, d, log=None: sent.append(p) or True,
+                     log=lambda m: None)
+    assert got == ['ACC']
+    brain_lua = [p for p in sent if p.endswith('.lua')][0]
+    with open(brain_lua, encoding='utf-8') as f:
+        text = f.read()
+
+    left, b = lua.globals().BrainBack(text)
+    assert int(left) == 0, 'the Forge had every batch: the outbox is empty'
+    assert b.outbox == oid and int(b.acked) == n
+    items = b['items']
+    linen, wool = items[2589], items[2592]
+    assert linen is not None and float(linen.sold) > 0, 'linen: 20 fewer listed at the same lowest, sold'
+    assert wool is not None and int(wool.takedowns) >= 1 and int(wool.reups) >= 1, 'wool: taken down, then re-posted'
+    assert int(wool.sellers) == 2
+
+    # the same saved file again changes nothing, and a newer one with nothing new keeps the acknowledgement
+    again = inbox / 'Marketwright-ACC-1796500001.lua'
+    again.write_text(g.DUMP, encoding='utf-8')
+    os.utime(again, (1, 1))
+    sent.clear()
+    forge.once(str(inbox), str(data), 'desktop', send=lambda p, d, log=None: sent.append(p) or True, log=lambda m: None)
+    with open([p for p in sent if p.endswith('.lua')][0], encoding='utf-8') as f:
+        assert 'acked = %d' % n in f.read()
