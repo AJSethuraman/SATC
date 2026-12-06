@@ -3411,6 +3411,7 @@ local function BuildShop()
     Line("The most profit ready first, then down the list. Lit when the auction house can take the next one.", T.dim)
     if not a.can then
       Line(a.why == "gold" and "Not enough gold for one." or ("Waiting on " .. a.why .. "."), T.warn)
+      if not a.n and a.why == "the auction house" then Line("A press now checks it once the house is free.", T.dim) end
     end
     local k = GetBindingKey and GetBindingKey("CRAFTWRIGHT_QUICKBUY")
     Line(k and ("Key: " .. k) or "No key yet. Set one in Key Bindings, AddOns.", T.dim)

@@ -2453,8 +2453,8 @@ function CW.FlipSweep()
     S.flipLooker = true
     mw.OnLook(function(ids, kind) if kind == "browse" then pcall(CW.FlipLooked, ids) end end)
   end
-  if CW.BgWait() then
-    if A.Sweeping() and A.SweepEnd then A.SweepEnd(false) end   -- its next pages would take your post's turn
+  if CW.BgWait() or S.flipWant then
+    if A.Sweeping() and A.SweepEnd then A.SweepEnd(false) end   -- its next pages would take your post's (or check's) turn
     return
   end
   if A.Sweeping() then return end
@@ -2662,11 +2662,15 @@ function CW.FlipDo(row)
   local n, pay, _, a, part = CW.FlipOffer(row)
   if not n and more then CW.Msg("Waiting for the auction house on the ones bid on.", "warn") return end
   if not n then
-    if not AHReady() then CW.Msg("The auction house is busy. Click again in a moment.", "warn") return end
-    if S.flipReady == row then S.flipReady = nil end
-    S.checking = { id = row.id, at = GetTime(), flip = row, go = true }
-    MW().AH.Search(row.id)
-    CW.Changed()
+    if not AHReady() then
+      -- busy: the check waits and goes as soon as the house is free (CW.PumpFlipWant), ahead of anything in the
+      -- background. It used to say "Click again in a moment", 26 times in 30 seconds on 5 Dec.
+      S.flipWant = { row = row, at = GetTime() }
+      CW.Msg("Checking " .. CW.ItemName(row.id) .. " when the auction house is free.", "dim")
+      CW.Changed()
+      return
+    end
+    CW.FlipCheck(row)
     return
   end
   if n == 0 then CW.Msg("Not enough gold for one.", "bad") return end
@@ -2685,6 +2689,32 @@ function CW.FlipDo(row)
     MW().AH.BuyAuction(a.auctionID, a.pay)
   end
   CW.Changed()
+end
+
+-- A flip's check: is it still there, at what. waited: it waited for the house, so its answer plays the flip sound when
+-- there's something to buy (you may have looked away).
+function CW.FlipCheck(row, waited)
+  if S.flipReady == row then S.flipReady = nil end
+  S.checking = { id = row.id, at = GetTime(), flip = row, go = true, waited = waited }
+  MW().AH.Search(row.id)
+  CW.Changed()
+end
+
+-- A check that waited for a busy house: sent the moment it's free, before any search in the background. Dropped after
+-- 20 seconds, when you leave, or when the row's done.
+local WANT_KEEP = 20
+function CW.PumpFlipWant()
+  local w = S.flipWant
+  if not w then return end
+  if not S.ctx.ah or GetTime() - w.at > WANT_KEEP or w.row.done or w.row.gone then
+    S.flipWant = nil
+    if S.ctx.ah and not (w.row.done or w.row.gone) then CW.Msg("The auction house stayed busy. Press again to check.", "warn") end
+    CW.Changed()
+    return
+  end
+  if S.quote or S.offer or S.listing or S.checking or S.flipBuy or not AHReady() then return end
+  S.flipWant = nil
+  CW.FlipCheck(w.row, true)
 end
 
 -- An item auction bought (or the answer that it was).
@@ -2753,8 +2783,10 @@ end
 
 function CW.FlipQuick()
   local a = CW.FlipNext()
-  if not (a and a.can) then return false end
-  CW.Log("quick buy: %s %d", a.n and "buy" or "check", a.row.id)
+  -- a check can wait for a busy house (CW.FlipDo queues it); a buy can't, the game wants the press for that
+  local wait = a and not a.n and a.why == "the auction house"
+  if not (a and (a.can or wait)) then return false end
+  CW.Log("quick buy: %s %d", a.n and "buy" or (wait and "check when free" or "check"), a.row.id)
   CW.FlipDo(a.row)
   return true
 end
@@ -4934,7 +4966,10 @@ On("PLAYER_LOGIN", function()
         end
         SetBook(id, ls, kind == "commodity")
         if full then PriceIn(id) end
-        if flip then CW.FlipLive(flip, kind, ls, chk.go) end
+        if flip then
+          CW.FlipLive(flip, kind, ls, chk.go)
+          if chk.waited and flip.live then CW.FlipPing() end
+        end
         if full then CW.FlipWatched(id, ls, kind) end
         local o = S.offer
         if kind == "item" and o and not o.l and id == o.id then
@@ -5363,6 +5398,7 @@ C_Timer.NewTicker(0.2, function()
   if not CW.ready or (DB and DB.off) then return end
   tick = tick + 1
   CW.PumpSellPrices()
+  CW.PumpFlipWant()
   CW.PumpFlipWatch()
   if tick % 5 == 2 then CW.PumpMoneyWatch() end
   -- the list at the auction house: its "last checked" and scan countdown move on
