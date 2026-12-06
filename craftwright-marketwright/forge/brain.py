@@ -1,0 +1,58 @@
+"""Writes the Forge's answer as a small add-on the game loads: MarketwrightBrain.toc and Brain.lua.
+
+    write(folder, store, account, now)  -> the Brain.lua path
+
+What it holds is in docs/forge-link.md. `outbox` and `acked` tell the game which of its outbox batches the Forge has
+(only the outbox with that id: a wiped saved file starts a new one).
+"""
+import os
+import time
+
+import analyze
+
+TOC = """## Interface: 16001
+## Title: MarketwrightBrain
+## Notes: The Forge's answer for Marketwright. Written by the Forge; don't edit.
+
+Brain.lua
+"""
+
+
+def _lua_value(v):
+    if isinstance(v, bool):
+        return 'true' if v else 'false'
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, float):
+        return ('%.1f' % v).rstrip('0').rstrip('.') if v == v and abs(v) < 1e15 else '0'
+    s = str(v).replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n').replace('\r', '\\r')
+    return '"' + s + '"'
+
+
+def text(store, account, now=None, market=None):
+    now = int(now or time.time())
+    obid, acked = store.newest_outbox(account)
+    stats = analyze.items(store, market)
+    scans = store.db.execute('SELECT COUNT(*) FROM scans').fetchone()[0]
+    days = store.db.execute("SELECT COUNT(DISTINCT t / 86400) FROM scans").fetchone()[0]
+    head = ['v = 1', 'at = %d' % now, 'collector = true', 'scans = %d' % scans, 'days = %d' % days]
+    if obid is not None and acked is not None:
+        head += ['outbox = %d' % obid, 'acked = %d' % acked]
+    lines = ['MarketwrightBrain = {', '  ' + ', '.join(head) + ',', '  items = {']
+    for i in sorted(stats):
+        e = stats[i]
+        lines.append('    [%d] = { %s },' % (i, ', '.join('%s = %s' % (k, _lua_value(e[k])) for k in sorted(e))))
+    lines += ['  },', '}', '']
+    return '\n'.join(lines)
+
+
+def write(folder, store, account, now=None, market=None):
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, 'MarketwrightBrain.toc'), 'w', newline='\n') as f:
+        f.write(TOC)
+    path = os.path.join(folder, 'Brain.lua')
+    tmp = path + '.tmp'
+    with open(tmp, 'w', newline='\n', encoding='utf-8') as f:
+        f.write(text(store, account, now, market))
+    os.replace(tmp, path)
+    return path
