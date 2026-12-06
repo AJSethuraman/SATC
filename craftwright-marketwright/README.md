@@ -3,7 +3,7 @@
 Two WoW Forever addons (Interface 16001, Lua 5.1). These are the exact files installed on 2026-12-05 at 5:14 PM ET.
 
 - **Craftwright 0.8.5**: crafting, leveling and money planner. Only the owner (AJ) uses it. Needs Hammerprice, Hammerprice_Crafting and Marketwright. Loads `Bindings.xml, Core.lua, Time.lua, Movement.lua, Profit.lua, UI.lua, GearSets.lua`. Saved variables: `CraftwrightDB`.
-- **Marketwright 0.7.9**: auction house scans, prices, sales counting, guild sharing. A few guildmates also run it, some on older builds. Loads `Marketwright.lua, Restore.lua, Kit.lua, AH.lua, Inventory.lua, Sync.lua, Recipes.lua, Crafters.lua, History.lua, Charts.lua, Settings.lua`. Saved variables: `MarketwrightDB`.
+- **Marketwright 0.7.10**: auction house scans, prices, sales counting, guild sharing. A few guildmates also run it, some on older builds. Loads `Marketwright.lua, Restore.lua, Kit.lua, AH.lua, Inventory.lua, Sync.lua, Recipes.lua, Crafters.lua, History.lua, Charts.lua, Settings.lua`. Saved variables: `MarketwrightDB`.
 
 Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\`. The owner reloads with `/reload`. Adding a new file to a TOC has also worked with `/reload` on this client.
 
@@ -29,7 +29,7 @@ Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\Ad
 - **Marketwright**:
   - `Marketwright.lua`: scans and sales counting (`Sold`, long-gap rules), prices (`MW.Item`, `MW.NoteBrowse`, `MW.OnLook`), how far a sales figure can be trusted (`MW.SalesEvidence`), the scan bar, the master switch (`MW.SetOn`) and `/mw`. The log is kept across sessions (`MarketwrightDB.log`, last 2000 lines).
   - `AH.lua`: one item's search, buying, posting, and sweeps of the whole auction house's list (`AH.Sweep`), a page at a time, paused while you browse yourself.
-  - `Charts.lua`: an item's page (price now, supply, yours, to sell, to buy, by day, the sales caveat) and Your sales.
+  - `Charts.lua`: an item's page (price now, supply, yours, to sell, to buy, the sales caveat), then its graphs (the week or the last 3 days, each labeled with a key, a price scale and each day's lowest) or its days as a table; and Your sales.
   - `Settings.lua`: the `/mw` window and the minimap button.
   - `Inventory.lua`: bank, mailbox, guild bank, your sales from the auction house's mail, and what you paid
     (`Inventory.Lots`: purchases from the mail, and crafts Craftwright reports), matched to sales oldest first for

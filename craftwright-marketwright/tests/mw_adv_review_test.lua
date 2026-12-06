@@ -243,10 +243,13 @@ Test("flat_price_shown_as_a_range", function()
   local m = MW.Market()
   m.items, m.scanAt = "100,1000000,3,1000000", SERVER - 60
   MW.Charts.Show(100, nil, "week")
+  local said
   for _, t in ipairs(Visible()) do
-    if t:match("^Lowest") then return t == "Lowest 100g." end
+    if t == "99g 99s" then return false end   -- the widened scale printed as a price
+    if t:match("^The lowest is") then said = t == "The lowest is 100g." end
   end
-  error("no price line")
+  if said == nil then error("no price line") end
+  return said
 end)
 
 ---------------------------------------------------------------------------------------------------------------------

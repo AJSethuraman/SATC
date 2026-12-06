@@ -75,8 +75,8 @@ check(CW.UI.ChartsShown(), "the chart opens")
 local all = {}
 for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text ~= "" then all[#all + 1] = fs.text end end
 local txt = table.concat(all, "|")
-check(txt:find("PRICE NOW", 1, true) and txt:find("Profit each", 1, true) and txt:find("MATERIALS", 1, true),
-  "the craft's page: its price, Craftwright's profit line, the materials column (got " .. txt:sub(1, 200) .. ")")
+check(txt:find("PRICE NOW", 1, true) and txt:find("Profit each", 1, true) and txt:find("|Materials|", 1, true),
+  "the craft's page: its price, Craftwright's profit line, materials in the price graph's key (got " .. txt:sub(1, 200) .. ")")
 local pg = MW.Charts.shown
 check(pg and pg.days[1] and pg.days[1].mine == 2, "the days' table: today first, 2 of yours sold")
 overflow("chart")
@@ -134,7 +134,7 @@ CW.UI.ShowChart(rows[1], "days")
 all = {}
 for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text ~= "" then all[#all + 1] = fs.text end end
 txt = table.concat(all, "|")
-check(txt:find("PRICE NOW", 1, true) and not txt:find("SOLD EACH 6 HOURS", 1, true), "the old 3 days' view opens the same page (got " .. txt:sub(1, 300) .. ")")
+check(txt:find("PRICE NOW", 1, true) and txt:find("SOLD EACH 6 HOURS", 1, true), "3 days: the page, with the last 3 days' graphs (got " .. txt:sub(1, 300) .. ")")
 overflow("days")
 CW.UI.ShowChart(rows[1], "week")
 overflow("week again")
@@ -165,10 +165,10 @@ local bagSlot = CreateFrame("Button", nil, UIParent)
 MW.S.ahOpen = true
 check(rightClick(ahRow), "right-click an item in the auction house window: its chart")
 local line
-for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text:find("^Lowest") then line = fs.text end end
-check(line == "Lowest 12s, typical 13s.", "its price now (got " .. tostring(line) .. ")")
+for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text:find("^The lowest is") then line = fs.text end end
+check(line == "The lowest is 12s.", "its price now (got " .. tostring(line) .. ")")
 local matHead = false
-for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text == "MATERIALS" then matHead = true end end
+for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and (fs.text == "MATERIALS" or fs.text == "Materials") then matHead = true end end
 check(not matHead, "no materials column for something not crafted")
 overflow("any item")
 check(not rightClick(bagSlot), "a plain right-click in your bags: no chart (it puts it up for sale)")
