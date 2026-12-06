@@ -7,6 +7,9 @@ Every 30 seconds: each Marketwright-<account>-<time>.lua in the inbox is moved i
 <data>\\archive.sqlite (a copy kept gzipped in <data>\\raw), and then MarketwrightBrain.toc and
 MarketwrightBrain-Brain.lua are written to <data>\\brain and sent to the gaming PC. Logs to <data>\\forge.log.
 
+A copy named Marketwright-<account>~<pc>-<time>.lua says which gaming PC sent it, and its brain goes back to that
+PC, so more than one PC can play (gamepc.py --me names them so). One that doesn't say goes to --send-to.
+
 Nothing received is ever deleted: the files stay in <data>\\inbox-done and <data>\\raw. When a rule for reading them
 changes, the archive is made again from them all:
 
@@ -40,7 +43,7 @@ import link  # noqa: E402
 import signing  # noqa: E402
 from store import Store  # noqa: E402
 
-NAME = re.compile(r'^Marketwright-(?:(?P<acct>.+)-)?(?P<t>\d+)\.lua$')
+NAME = re.compile(r'^Marketwright-(?:(?P<acct>[^~]+?)(?:~(?P<pc>[A-Za-z0-9-]+))?-)?(?P<t>\d+)\.lua$')
 UPDATE = re.compile(r'^MarketwrightForge-(?P<t>\d+)\.zip$')
 REQUEST = re.compile(r'^Marketwright-request-(?P<t>\d+)\.txt$')
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -53,12 +56,13 @@ def pending(inbox):
     for path in glob.glob(os.path.join(inbox, 'Marketwright-*.lua')):
         m = NAME.match(os.path.basename(path))
         if m:
-            out.append((int(m.group('t')), m.group('acct') or 'default', path))
+            out.append((int(m.group('t')), m.group('acct') or 'default', path, m.group('pc') or ''))
     return sorted(out)
 
 
 def once(inbox, data, send_to, send=None, log=print, now=None):
-    """One pass. Returns the accounts whose brain was sent."""
+    """One pass. Returns the accounts whose brain was sent. Each goes to the gaming PCs its copies came from, or to
+    send_to for a copy that doesn't say."""
     send = send or link.send
     todo = pending(inbox)
     if not todo:
@@ -67,9 +71,9 @@ def once(inbox, data, send_to, send=None, log=print, now=None):
     done_dir = os.path.join(data, 'inbox-done')
     os.makedirs(done_dir, exist_ok=True)
     st = Store(os.path.join(data, 'archive.sqlite'))
-    accounts = []
+    accounts, to = [], {}
     try:
-        for t, acct, path in todo:
+        for t, acct, path, pc in todo:
             # a file still being written by Taildrop isn't touched yet
             try:
                 if time.time() - os.path.getmtime(path) < 3:
@@ -86,16 +90,26 @@ def once(inbox, data, send_to, send=None, log=print, now=None):
             log('%s: %d new batches, %d new scans' % (os.path.basename(kept), got['batches'], got['scans']))
             if acct not in accounts:
                 accounts.append(acct)
+            # (the PC named in the file, the PC to send to): one without a name goes to send_to
+            dest = (pc, pc) if pc else ('', send_to)
+            if dest[1] and dest not in to.setdefault(acct, []):
+                to[acct].append(dest)
         sent = []
         for acct in accounts:
-            folder = os.path.join(data, 'brain', acct)
-            brain.write(folder, st, acct, now)
-            toc = os.path.join(folder, 'MarketwrightBrain.toc')
-            lua = os.path.join(folder, 'MarketwrightBrain-Brain.lua')
-            shutil.copyfile(os.path.join(folder, 'Brain.lua'), lua)
-            if send(toc, send_to, log) and send(lua, send_to, log):
-                sent.append(acct)
-                log('brain for %s sent to %s (%s)' % (acct, send_to, ', '.join('%s %d' % kv for kv in st.counts().items())))
+            if not to.get(acct):
+                brain.write(os.path.join(data, 'brain', acct), st, acct, now)
+                log('brain for %s kept, not sent: no gaming PC named (--send-to)' % acct)
+            # each PC its own brain: the same prices, but the receipt for its own saved file's outbox
+            for named, pc in to.get(acct, []):
+                folder = os.path.join(data, 'brain', acct + ('~' + named if named else ''))
+                brain.write(folder, st, acct, now, pc=named or None)
+                toc = os.path.join(folder, 'MarketwrightBrain.toc')
+                lua = os.path.join(folder, 'MarketwrightBrain-Brain.lua')
+                shutil.copyfile(os.path.join(folder, 'Brain.lua'), lua)
+                if send(toc, pc, log) and send(lua, pc, log):
+                    if acct not in sent:
+                        sent.append(acct)
+                    log('brain for %s sent to %s (%s)' % (acct, pc, ', '.join('%s %d' % kv for kv in st.counts().items())))
         return sent
     finally:
         st.close()
@@ -319,7 +333,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--inbox', default=link.downloads())
     ap.add_argument('--data', required=True)
-    ap.add_argument('--send-to', help='the gaming PC as Tailscale names it')
+    ap.add_argument('--send-to', help="the gaming PC as Tailscale names it, for copies that don't say which sent them")
     ap.add_argument('--once', action='store_true')
     ap.add_argument('--rebuild', action='store_true', help='make the archive again from every file kept, then stop')
     a = ap.parse_args(argv)
@@ -328,8 +342,6 @@ def main(argv=None):
     if a.rebuild:
         rebuild(a.data, log)
         return 0
-    if not a.send_to:
-        ap.error('--send-to is needed')
     log('watching %s' % a.inbox)
     mod = sys.modules[__name__]
     while True:

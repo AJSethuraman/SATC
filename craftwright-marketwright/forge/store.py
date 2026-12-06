@@ -209,11 +209,18 @@ class Store:
         return 1 if cur.rowcount else 0
 
     # ---------------------------------------------------------------------------------------------------------
-    def newest_outbox(self, account):
+    def newest_outbox(self, account, pc=None):
         """The outbox id in the newest saved file from this account, and the highest batch number stored for it:
-        everything the game numbered up to it that it still had is here (what it dropped for room never comes)."""
-        row = self.db.execute('SELECT outbox FROM files WHERE account = ? AND outbox IS NOT NULL '
-                              'ORDER BY mtime DESC LIMIT 1', (account,)).fetchone()
+        everything the game numbered up to it that it still had is here (what it dropped for room never comes).
+        With pc, the newest from that gaming PC (Marketwright-<account>~<pc>-<time>.lua): one account played on two
+        PCs has two saved files, each its own outbox, and each PC is told only about its own."""
+        rows = self.db.execute('SELECT outbox, name FROM files WHERE account = ? AND outbox IS NOT NULL '
+                               'ORDER BY mtime DESC', (account,)).fetchall()
+        if pc:
+            rows = [r for r in rows if r[1].startswith('Marketwright-%s~%s-' % (account, pc))]
+        else:   # a PC that doesn't name itself: only the files that don't name one
+            rows = [r for r in rows if '~' not in r[1]]
+        row = rows[0] if rows else None
         if not row:
             return None, None
         top = self.db.execute('SELECT MAX(seq) FROM batches WHERE account = ? AND outbox = ?',

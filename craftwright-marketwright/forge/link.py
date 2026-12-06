@@ -48,3 +48,57 @@ def logger(path):
         except OSError:
             pass
     return log
+
+
+def status(run=None):
+    """`tailscale status --json` as a dict, or None when Tailscale isn't installed or isn't running."""
+    import json
+    run = run or subprocess.run
+    try:
+        r = run([tailscale(), 'status', '--json'], capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    try:
+        return json.loads(r.stdout or '')
+    except ValueError:
+        return None
+
+
+def short(peer):
+    """A device's Tailscale name as `tailscale file cp` takes it: the first part of its MagicDNS name."""
+    name = (peer or {}).get('DNSName') or (peer or {}).get('HostName') or ''
+    return name.split('.')[0].lower()
+
+
+def me(st):
+    """This PC's Tailscale name, or None when it isn't signed in."""
+    if not st or st.get('BackendState') != 'Running':
+        return None
+    return short(st.get('Self')) or None
+
+
+def peer(st, name):
+    """The device called `name` on this tailnet, or None."""
+    for p in ((st or {}).get('Peer') or {}).values():
+        if short(p) == name.lower():
+            return p
+    return None
+
+
+def targets(run=None):
+    """The devices Taildrop can send to, {name: '' when online, else why not}. None when it can't be asked. A device
+    missing here can't be sent files: "Send Files" is off for it, or it isn't this account's."""
+    run = run or subprocess.run
+    try:
+        r = run([tailscale(), 'file', 'cp', '--targets'], capture_output=True, text=True, timeout=30,
+                creationflags=NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return None
+    out = {}
+    for line in (r.stdout or '').splitlines():
+        parts = line.split('\t')
+        if len(parts) >= 2 and parts[1].strip():
+            out[parts[1].strip().lower()] = parts[2].strip() if len(parts) > 2 else ''
+    return out

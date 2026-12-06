@@ -193,3 +193,121 @@ def test_gamepc_starter_brain_makes_a_collector_and_never_replaces_a_real_one(tm
     fx.write(addon / 'Brain.lua', 'MarketwrightBrain = { v = 1, acked = 9 }\n')
     assert g.starter() is False
     assert (addon / 'Brain.lua').read_text() == 'MarketwrightBrain = { v = 1, acked = 9 }\n'
+
+
+def test_forge_answers_the_pc_that_sent_it(tmp_path):
+    # more than one gaming PC: a copy named for its PC gets its brain back there; one that isn't goes to --send-to
+    inbox, data = tmp_path / 'inbox', tmp_path / 'data'
+    inbox.mkdir()
+    old = time.time() - 60
+    for ob, name in enumerate(('Marketwright-ACC~new-pc-1796500000.lua', 'Marketwright-ACC~desktop-8ea9hst-1796500001.lua',
+                               'Marketwright-OTHER-1796500002.lua')):
+        f = fx.write(inbox / name, fx.saved([fx.batch(1, 'w', 1000, fx.sweep(1000, [(2589, 50, 20)], full=True))],
+                                            outbox_id=ob + 1))
+        os.utime(f, (old, old))
+    assert [(a, pc) for _, a, _, pc in forge.pending(str(inbox))] == [('ACC', 'new-pc'), ('ACC', 'desktop-8ea9hst'),
+                                                                     ('OTHER', '')]
+    sent = []
+    got = forge.once(str(inbox), str(data), 'gamingpc', send=lambda p, d, log=None: sent.append((os.path.basename(p), d)) or True,
+                     log=lambda m: None, now=5)
+    assert got == ['ACC', 'OTHER']
+    to = [d for n, d in sent if n.endswith('.lua')]
+    assert to == ['new-pc', 'desktop-8ea9hst', 'gamingpc']
+    # both of ACC's copies went into the one account, and each PC got its own brain
+    st = Store(str(data / 'archive.sqlite'))
+    try:
+        assert {r[0] for r in st.db.execute('SELECT DISTINCT account FROM files')} == {'ACC', 'OTHER'}
+    finally:
+        st.close()
+    assert os.path.exists(data / 'brain' / 'ACC~new-pc' / 'Brain.lua')
+    assert os.path.exists(data / 'brain' / 'ACC~desktop-8ea9hst' / 'Brain.lua')
+
+
+def test_one_account_on_two_pcs_each_gets_its_own_receipt(tmp_path):
+    # the same WoW account played on two PCs: two saved files, each with its own outbox. Each PC's brain acks its
+    # own outbox; the prices in both are the same, from both
+    inbox, data = tmp_path / 'inbox', tmp_path / 'data'
+    inbox.mkdir()
+    old = time.time() - 60
+    for name, ob, n in (('Marketwright-ACC~pc-a-1796500000.lua', 111, 3), ('Marketwright-ACC~pc-b-1796500005.lua', 222, 7),
+                        ('Marketwright-ACC-1796499990.lua', 333, 2)):
+        batches = [fx.batch(i, 'w', 1000 + i, fx.sweep(1000 + i, [(2589, 50, 20)], full=True)) for i in range(1, n + 1)]
+        f = fx.write(inbox / name, fx.saved(batches, outbox_id=ob))
+        os.utime(f, (old, old))
+    sent = {}
+    def send(p, d, log=None):
+        if p.endswith('.lua'):
+            sent[d] = open(p, encoding='utf-8').read()
+        return True
+    forge.once(str(inbox), str(data), 'old-pc', send=send, log=lambda m: None, now=5)
+    assert 'outbox = 111, acked = 3' in sent['pc-a']
+    assert 'outbox = 222, acked = 7' in sent['pc-b']
+    assert 'outbox = 333, acked = 2' in sent['old-pc'], "a PC that doesn't name itself: only its own files"
+    body = lambda t: t.split('markets', 1)[1]
+    assert body(sent['pc-a']) == body(sent['pc-b']) == body(sent['old-pc'])
+
+
+def test_forge_with_no_pc_to_send_to_keeps_the_brain(tmp_path):
+    inbox, data = tmp_path / 'inbox', tmp_path / 'data'
+    inbox.mkdir()
+    f = fx.write(inbox / 'Marketwright-ACC-1796500000.lua', fx.saved([]))
+    old = time.time() - 60
+    os.utime(f, (old, old))
+    said = []
+    assert forge.once(str(inbox), str(data), None, send=lambda *a, **k: 1 / 0, log=said.append) == []
+    assert any('no gaming PC' in m for m in said) and os.path.exists(data / 'brain' / 'ACC' / 'Brain.lua')
+
+
+def test_gamepc_names_its_pc(tmp_path):
+    wow, saved = make_wow(tmp_path)
+    fx.write(saved, fx.saved([]))
+    old = time.time() - 60
+    os.utime(saved, (old, old))
+    sent = []
+    g = GamePC(str(wow), 'ACC', 'satc-forge', downloads=str(tmp_path / 'dl'), state=str(tmp_path / 's.txt'),
+               send=lambda p, d, log=None: sent.append(os.path.basename(p)) or True, log=lambda m: None, me='new-pc')
+    assert g.push() is True
+    assert sent == ['Marketwright-ACC~new-pc-%d.lua' % int(old)]
+    m = forge.NAME.match(sent[0])
+    assert m.group('acct') == 'ACC' and m.group('pc') == 'new-pc', "the Forge reads back what it sent"
+
+
+def test_gamepc_watches_every_account(tmp_path, monkeypatch):
+    import gamepc
+    wow = tmp_path / 'wow'
+    (wow / 'Interface' / 'AddOns').mkdir(parents=True)
+    monkeypatch.setattr(gamepc.tempfile, 'gettempdir', lambda: str(tmp_path))
+    sent = []
+    args = ['--wow', str(wow), '--forge', 'satc-forge', '--me', 'new-pc', '--once']
+    kw = dict(send=lambda p, d, log=None: sent.append((os.path.basename(p), d)) or True,
+              downloads=str(tmp_path / 'dl'), log=lambda m: None)
+    # a fresh install: no account yet. The starter brain still goes in
+    assert gamepc.main(args, **kw) == 0
+    assert (wow / 'Interface' / 'AddOns' / 'MarketwrightBrain' / 'Brain.lua').exists() and sent == []
+    # two accounts, made by the game later, each sent
+    old = time.time() - 60
+    for acct in ('ONE', 'TWO'):
+        sv = wow / 'WTF' / 'Account' / acct / 'SavedVariables'
+        sv.mkdir(parents=True)
+        fx.write(sv / 'Marketwright.lua', fx.saved([]))
+        os.utime(sv / 'Marketwright.lua', (old, old))
+    (wow / 'WTF' / 'Account' / 'stray.txt').write_text('x')
+    assert gamepc.main(args, **kw) == 0
+    assert sorted(sent) == [('Marketwright-ONE~new-pc-%d.lua' % int(old), 'satc-forge'),
+                            ('Marketwright-TWO~new-pc-%d.lua' % int(old), 'satc-forge')]
+    # and the brain the Forge sends back is put in
+    dl = tmp_path / 'dl'
+    dl.mkdir()
+    (dl / 'MarketwrightBrain.toc').write_text('## Interface: 16001\nBrain.lua\n')
+    (dl / 'MarketwrightBrain-Brain.lua').write_text('MarketwrightBrain = { v = 1, at = 9 }\n')
+    assert gamepc.main(args, **kw) == 0
+    assert 'at = 9' in (wow / 'Interface' / 'AddOns' / 'MarketwrightBrain' / 'Brain.lua').read_text()
+
+
+def test_tailscale_names():
+    import link
+    st = {'BackendState': 'Running', 'Self': {'DNSName': 'New-PC.tail1234.ts.net.', 'HostName': 'New PC'},
+          'Peer': {'k': {'DNSName': 'satc-forge.tail1234.ts.net.', 'HostName': 'SATC-FORGE', 'Online': True}}}
+    assert link.me(st) == 'new-pc'
+    assert link.peer(st, 'satc-forge')['Online'] is True and link.peer(st, 'other') is None
+    assert link.me({'BackendState': 'NeedsLogin', 'Self': {'DNSName': 'x.'}}) is None and link.me(None) is None

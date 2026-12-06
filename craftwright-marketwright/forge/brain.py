@@ -29,9 +29,9 @@ def _lua_value(v):
     return '"' + s + '"'
 
 
-def text(store, account, now=None, market=None):
+def text(store, account, now=None, market=None, pc=None):
     now = int(now or time.time())
-    obid, acked = store.newest_outbox(account)
+    obid, acked = store.newest_outbox(account, pc)
     markets = [market] if market else sorted(
         {r[0] for r in store.db.execute('SELECT market FROM sweeps UNION SELECT market FROM searches '
                                         'UNION SELECT market FROM scans') if r[0]})
@@ -55,13 +55,13 @@ def text(store, account, now=None, market=None):
     return '\n'.join(lines)
 
 
-def write(folder, store, account, now=None, market=None):
+def write(folder, store, account, now=None, market=None, pc=None):
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, 'MarketwrightBrain.toc'), 'w', newline='\n') as f:
         f.write(TOC)
     path = os.path.join(folder, 'Brain.lua')
     tmp = path + '.tmp'
     with open(tmp, 'w', newline='\n', encoding='utf-8') as f:
-        f.write(text(store, account, now, market))
+        f.write(text(store, account, now, market, pc))
     os.replace(tmp, path)
     return path

@@ -43,6 +43,23 @@ PowerShell's `Register-ScheduledTask` is used rather than `schtasks /TR`, whose 
 characters (these are longer). The trigger names your own Windows account: a logon trigger for any user needs an
 administrator PowerShell, and without `-User` that is what you get ("Access is denied").
 
+## Another gaming PC
+
+Build the package on the owner's PC, from what is committed:
+
+```powershell
+python guild-addons\setup\make_setup.py --out MarketwrightSetup.zip
+```
+
+On the other PC, unzip it and double-click `Setup.bat`. It installs Python and Tailscale if they're missing (Windows
+asks first), waits while you sign in to Tailscale, then puts in every guild add-on, the Forge link and the starter
+brain, and registers "Marketwright to Forge" for every WoW account on that PC (`guild-addons/setup/setup_gamepc.py`
+says each step). Then log in to WoW and /reload once. Running it again updates everything.
+
+That PC's copies are named for it (`Marketwright-<account>~<pc>-<time>.lua`), and the Forge sends each PC its own
+brain: the same prices, from every PC, but a receipt only for that PC's own saved file. One account played on two
+PCs has two saved files, each with its own outbox. A copy with no PC in its name goes to `--send-to`, as before.
+
 ## Checking on it
 
 - Gaming PC log: `%TEMP%\marketwright-gamepc.log` (each copy sent, each brain installed).

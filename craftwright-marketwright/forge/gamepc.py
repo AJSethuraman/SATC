@@ -3,6 +3,10 @@ brain the Forge sends back where the game loads it.
 
     python gamepc.py --wow "C:\\Program Files (x86)\\World of Warcraft\\_forever_" --account CARBONAE --forge satc-forge
 
+With no --account it watches every account in WTF\\Account, a new one as soon as the game makes it. With --me (this
+PC's Tailscale name) each copy says which PC sent it, Marketwright-<account>~<me>-<time>.lua, and the Forge sends the
+brain back to this PC rather than the one it was set up with. guild-addons/setup sets it up this way.
+
 Every 15 seconds:
   * WTF\\Account\\<account>\\SavedVariables\\Marketwright.lua: when it has changed (and not for 5 seconds, so the
     game has finished writing it), a copy is made in a temp folder as Marketwright-<account>-<time>.lua and sent.
@@ -26,10 +30,10 @@ STABLE = 5
 
 
 class GamePC:
-    def __init__(self, wow, account, forge, downloads=None, send=None, log=print, state=None):
+    def __init__(self, wow, account, forge, downloads=None, send=None, log=print, state=None, me=None):
         self.saved = os.path.join(wow, 'WTF', 'Account', account, 'SavedVariables', 'Marketwright.lua')
         self.addon = os.path.join(wow, 'Interface', 'AddOns', 'MarketwrightBrain')
-        self.account, self.forge = account, forge
+        self.account, self.forge, self.me = account, forge, me
         self.downloads = downloads or link.downloads()
         self.send = send or link.send
         self.log = log
@@ -62,7 +66,8 @@ class GamePC:
             return False
         tmp = tempfile.mkdtemp(prefix='mw-forge-')
         try:
-            copy = os.path.join(tmp, 'Marketwright-%s-%d.lua' % (self.account, mtime))
+            who = '%s~%s' % (self.account, self.me) if self.me else self.account
+            copy = os.path.join(tmp, 'Marketwright-%s-%d.lua' % (who, mtime))
             shutil.copyfile(self.saved, copy)          # read only: the game's file is never written
             if int(os.path.getmtime(self.saved)) != mtime:
                 return False                           # saved again while copying: next time
@@ -125,20 +130,38 @@ class GamePC:
         return a, b
 
 
-def main(argv=None):
+def accounts(wow):
+    """The account folders the game has made, in WTF\\Account."""
+    root = os.path.join(wow, 'WTF', 'Account')
+    try:
+        return sorted(n for n in os.listdir(root) if os.path.isdir(os.path.join(root, n)) and '~' not in n)
+    except OSError:
+        return []
+
+
+def main(argv=None, send=None, downloads=None, log=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--wow', required=True, help='the _forever_ folder')
-    ap.add_argument('--account', required=True)
+    ap.add_argument('--account', help='one account; without it, every account the game has made')
     ap.add_argument('--forge', default='satc-forge')
+    ap.add_argument('--me', help="this PC's Tailscale name, so the Forge answers this PC")
     ap.add_argument('--once', action='store_true')
     a = ap.parse_args(argv)
-    log = link.logger(os.path.join(tempfile.gettempdir(), 'marketwright-gamepc.log'))
-    g = GamePC(a.wow, a.account, a.forge, log=log)
-    g.starter()
-    log('watching %s' % g.saved)
+    log = log or link.logger(os.path.join(tempfile.gettempdir(), 'marketwright-gamepc.log'))
+    watching = {}
     while True:
         try:
-            g.tick()
+            for acct in [a.account] if a.account else accounts(a.wow):
+                if acct not in watching:
+                    watching[acct] = GamePC(a.wow, acct, a.forge, downloads=downloads, send=send, log=log, me=a.me)
+                    log('watching %s' % watching[acct].saved)
+            # the brain belongs to the game, not to an account: put in and taken in once a pass
+            g = next(iter(watching.values()), None) or GamePC(a.wow, '', a.forge, downloads=downloads, send=send,
+                                                              log=log, me=a.me)
+            g.starter()
+            for w in watching.values():
+                w.push()
+            g.pull()
         except Exception as e:
             log('error: %s' % e)
         if a.once:
