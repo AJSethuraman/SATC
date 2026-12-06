@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS buys (market TEXT, id INTEGER, t INTEGER, n INTEGER, 
 # about 800 of 7,073 items, a different 800 each time, and called hundreds gone that the full scan had listed (6 Dec
 # 2026). The game's sweep header ends with this field.
 SWEEP_V = '2'
+SAME = '='   # a search line whose listings hadn't changed since that item's last search (the game's Record.lua)
 # sweeps.full: 1 the first after loading (every item), 0 what changed, 2 a sweep that stopped part way
 FULL, CHANGES, PART = 1, 0, 2
 
@@ -158,14 +159,25 @@ class Store:
             market, a, z = f[0], _int(f[1] if len(f) > 1 else None), _int(f[2] if len(f) > 2 else None)
             if a is not None and z is not None:
                 self.db.execute('INSERT OR IGNORE INTO search_spans VALUES (?,?,?)', (market, a, z))
-            rows = []
+            rows, last = [], {}
             for line in rest.split('\n'):
                 p = line.split(',', 3)
                 if len(p) == 4 and _int(p[0]) is not None and _int(p[1]) is not None:
-                    rows.append((market, _int(p[0]), _int(p[1]), p[2], p[3]))
+                    t, i, listings = _int(p[0]), _int(p[1]), p[3]
+                    if listings == SAME:
+                        listings = last.get(i) or self._listings_before(market, i, t)
+                        if listings is None:
+                            continue   # what it was the same as never came: nothing to go on
+                    last[i] = listings
+                    rows.append((market, t, i, p[2], listings))
             self.db.executemany('INSERT OR REPLACE INTO searches VALUES (?,?,?,?,?)', rows)
             return 0
         return 0
+
+    def _listings_before(self, market, i, t):
+        r = self.db.execute('SELECT listings FROM searches WHERE market = ? AND id = ? AND t < ? ORDER BY t DESC LIMIT 1',
+                            (market, i, t)).fetchone()
+        return r[0] if r else None
 
     def _snapshot(self, text, enc, data):
         head, _, items = text.partition('\n')
