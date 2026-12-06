@@ -611,7 +611,11 @@ local function NoteWait(due, w)
 end
 
 function F.PumpFlipWatch()
-  if not (AHOpen() and DB() and F.FlipsOn()) then S.watch, S.waitFrom, S.waitLogged = nil, nil, nil return end
+  if not (AHOpen() and DB() and F.FlipsOn()) then
+    S.watch, S.waitFrom, S.waitLogged = nil, nil, nil
+    F.FlipSweep()   -- flips off: the sweeps still go, for measuring
+    return
+  end
   F.FlipRows()   -- the list worked out again when the data's moved on
   local w = S.watch
   if not w or GetTime() - w.built > WATCH_LIST then
@@ -724,11 +728,17 @@ function F.FlipRows()
   return rows
 end
 
--- Sweeps: the whole auction house's list, every F.SWEEP_EVERY seconds while you're there with flips on. Anything in
--- it listed under what a vendor pays (by a click's worth) is searched next, ahead of the watch list.
+-- Sweeps: the whole auction house's list, every F.SWEEP_EVERY seconds while you're there with flips on, or measuring
+-- sales on (as it is unless turned off): the owner, 6 Dec 2026, "i thought we talked about doing some background
+-- sweeping on all clients but the actual flip module is not on by default - data collection is good". With flips on,
+-- anything in it listed under what a vendor pays (by a click's worth) is searched next, ahead of the watch list.
+function F.SweepsOn()
+  return F.FlipsOn() or (MW.Demand and MW.Demand.On and MW.Demand.On()) and true or false
+end
 function F.FlipSweep()
   local A = MW.AH
-  if not (A and A.Sweep and AHOpen() and F.FlipsOn()) then return end
+  if not (A and A.Sweep and AHOpen() and DB() and F.SweepsOn()) then return end
+  if MW.ScanFirst and MW.ScanFirst() then return end   -- a full scan is due: it goes first (MW.AH.Sweep says so too)
   if F.BgWait() or S.flipWant then
     if A.Sweeping() and A.SweepEnd then A.SweepEnd(false) end   -- its next pages would take your post's (or check's) turn
     return

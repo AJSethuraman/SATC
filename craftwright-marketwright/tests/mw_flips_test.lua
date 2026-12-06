@@ -74,6 +74,16 @@ CHAT = {}
 SlashCmdList.MARKETWRIGHT("flips")
 check(table.concat(CHAT, "\n"):find("vendor flips are off", 1, true), "/mw flips says they're off")
 check(not Marketwright_FlipBuy(), "off: the key does nothing")
+-- flips off, measuring sales on (as it is by default): the sweeps still go, and nothing is bought or listed
+MarketwrightDB.measure = nil
+SWEEPS = 0
+Advance(2)
+check(SWEEPS > 0, "flips off, measuring on: sweeps for the data (got " .. SWEEPS .. ")")
+check(not FL.FlipsOn() and not (rawget(_G, "MarketwrightFlips") and MarketwrightFlips:IsShown()), "and flips stay off")
+MarketwrightDB.measure = false
+SWEEPS = 0
+Advance(2)
+check(SWEEPS == 0, "both off: no sweeps (got " .. SWEEPS .. ")")
 
 -- on
 CHAT = {}
