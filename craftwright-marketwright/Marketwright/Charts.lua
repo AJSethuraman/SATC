@@ -535,7 +535,11 @@ local function Build()
   cf.g2 = MakeChart(cf, 0, G_H, GUT)
   cf.gh1 = Text(cf, "GameFontNormalSmall", 140, "LEFT", T.faint)
   cf.gh2 = Text(cf, "GameFontNormalSmall", 140, "LEFT", T.faint)
-  cf.lg1, cf.lg2 = {}, {}
+  cf.g3 = MakeChart(cf, 0, G_H, GUT)
+  cf.gh3 = Text(cf, "GameFontNormalSmall", 160, "LEFT", T.faint)
+  cf.lsum1 = Text(cf, "GameFontHighlightSmall", CIW, "LEFT", T.text)
+  cf.lsum2 = Text(cf, "GameFontHighlightSmall", CIW, "LEFT", T.dim)
+  cf.lg1, cf.lg2, cf.lg3 = {}, {}, {}
   cf.gsum = Text(cf, "GameFontHighlightSmall", CIW, "LEFT", T.text)
 end
 
@@ -660,16 +664,17 @@ end
 -- Your listings of an item in the latest full scan, and what others had up cheaper: { t (the scan's time), named
 -- (the scan says who sells), myEach (your cheapest, each; nil: none of yours in it), cheaper (others' listings under
 -- it), cheaperUnits }. nil with no scan kept.
-local ownCache = {}
-function C.Ours(id)
+-- An item's listings in the latest full scan: { t, named (the scan says who sells), lots = { { n, each, mine } } }, or
+-- nil with no scan kept. The last one asked for is kept.
+local lotCache = {}
+local function ScanLots(id)
   local m = I.Market()
   local pv = m and m.prev
   if not (pv and pv.t) then return nil end
   local key = pv.t .. ":" .. id
-  if ownCache.key == key then return ownCache.v end
-  local out = { t = pv.t, named = false }
+  if lotCache.key == key then return lotCache.v end
+  local out = { t = pv.t, named = false, lots = {} }
   local text = I.Unpack(pv.enc, pv.data)
-  local lots = {}
   if text then
     local me = (MW.Me():gsub("%-.*$", ""))
     for _, pat in ipairs({ "\n" .. id .. ",(%d+),(%d+),%d*,%d,([^\n]*)", "\n" .. id .. "[:%-][%d:%-]*,(%d+),(%d+),%d*,%d,([^\n]*)" }) do
@@ -677,10 +682,22 @@ function C.Ours(id)
         local n, buyout = tonumber(ns), tonumber(bs)
         local owner = os:gsub("[%s\r]+$", ""):gsub("%-.*$", "")
         if owner ~= "" then out.named = true end
-        if n > 0 and buyout > 0 then lots[#lots + 1] = { n = n, each = buyout / n, mine = owner ~= "" and owner == me } end
+        if n > 0 and buyout > 0 then out.lots[#out.lots + 1] = { n = n, each = buyout / n, mine = owner ~= "" and owner == me } end
       end
     end
   end
+  lotCache = { key = key, v = out }
+  return out
+end
+
+local ownCache = {}
+function C.Ours(id)
+  local sc = ScanLots(id)
+  if not sc then return nil end
+  local key = sc.t .. ":" .. id
+  if ownCache.key == key then return ownCache.v end
+  local out = { t = sc.t, named = sc.named }
+  local lots = sc.lots
   for _, l in ipairs(lots) do if l.mine and (not out.myEach or l.each < out.myEach) then out.myEach = l.each end end
   if out.myEach then
     out.cheaper, out.cheaperUnits = 0, 0
@@ -689,6 +706,64 @@ function C.Ours(id)
     end
   end
   ownCache = { key = key, v = out }
+  return out
+end
+
+-- What's listed of an item now, the newest seen: this session's own search of it (MW.Flips keeps the last), or the
+-- latest full scan. { t, from ("search" or "scan"), lots = { { n, each, mine } } }, or nil with neither.
+function C.Listed(id)
+  local sc = ScanLots(id)
+  local F = MW.Flips
+  local b = F and F.S and F.S.books and F.S.books[id]
+  if b and b.t and (not sc or b.t >= sc.t) then
+    local lots = {}
+    for _, l in ipairs(b.list or {}) do
+      if (l.price or 0) > 0 and (l.qty or 0) > 0 then lots[#lots + 1] = { n = l.qty, each = l.price, mine = l.own and true or false } end
+    end
+    if #lots > 0 then return { t = b.t, from = "search", lots = lots } end
+  end
+  if sc and #sc.lots > 0 then return { t = sc.t, from = "scan", lots = sc.lots } end
+  return nil
+end
+
+C.LADDER_BANDS = 12   -- bars on the graph of what's listed at each price
+C.LADDER_TOP = 0.9    -- the graph runs to the price under which this share of what's listed sits (the rest: "higher")
+-- Listings into price bands, cheapest first: { lo, hi, bands = { { from, to, n, mine } }, total, middle (half of
+-- what's listed is at this or cheaper, by count, not by listing), over (how many are dearer than hi), top (the
+-- dearest) }. A few parked at many times the price would squash the rest into one bar, so the graph stops at the
+-- price under which C.LADDER_TOP of what's listed sits, and says how many are dearer.
+function C.Ladder(lots)
+  local list = {}
+  for _, l in ipairs(lots or {}) do if (l.n or 0) > 0 and (l.each or 0) > 0 then list[#list + 1] = l end end
+  if #list == 0 then return nil end
+  table.sort(list, function(a, b) return a.each < b.each end)
+  local total = 0
+  for _, l in ipairs(list) do total = total + l.n end
+  local function at(share)
+    local run = 0
+    for _, l in ipairs(list) do
+      run = run + l.n
+      if run >= total * share then return l.each end
+    end
+    return list[#list].each
+  end
+  local lo, top = list[1].each, list[#list].each
+  local hi = at(C.LADDER_TOP)
+  if hi <= lo then hi = math.min(top, lo * 1.5) end
+  local out = { lo = lo, hi = hi, total = total, middle = at(0.5), over = 0, top = top, bands = {} }
+  local n = hi > lo and C.LADDER_BANDS or 1
+  local w = (hi - lo) / n
+  for k = 1, n do out.bands[k] = { from = lo + (k - 1) * w, to = lo + k * w, n = 0, mine = 0 } end
+  for _, l in ipairs(list) do
+    if l.each > hi * (1 + 1e-9) then
+      out.over = out.over + l.n
+    else
+      local k = w > 0 and math.min(n, math.floor((l.each - lo) / w) + 1) or 1
+      local b = out.bands[k]
+      b.n = b.n + l.n
+      if l.mine then b.mine = b.mine + l.n end
+    end
+  end
   return out
 end
 
@@ -865,7 +940,8 @@ function C.GraphsShown(on)
   if not cf then return end
   for _, x in ipairs({ cf.g1, cf.g2, cf.gh1, cf.gh2, cf.gsum }) do x:SetShown(on) end
   if not on then
-    for _, pool in ipairs({ cf.lg1, cf.lg2 }) do for _, e in ipairs(pool) do e.sq:Hide() e.fs:Hide() end end
+    for _, x in ipairs({ cf.g3, cf.gh3, cf.lsum1, cf.lsum2 }) do x:Hide() end
+    for _, pool in ipairs({ cf.lg1, cf.lg2, cf.lg3 }) do for _, e in ipairs(pool) do e.sq:Hide() e.fs:Hide() end end
   end
 end
 
@@ -954,12 +1030,73 @@ function C.ShowGraphs(id, opts, mode, y)
   SetLines(cf.g2, { { low, T.text }, { typ, T.blue }, { cost, T.bad } }, { series = 1, every = mode ~= "days", w = cf.g2.w / n - 2 })
   xlabels(cf.g2)
   y = y - G_H - under
+  y = C.ShowListed(id, y)
   cf.gsum:ClearAllPoints()
   cf.gsum:SetPoint("TOPLEFT", P, y)
   Fit(cf.gsum, sum)
   y = y - 16
   return y, mode == "days" and "Typical: middle of the cheapest 15%. Blank: no scan. Pale: few scans."
     or "Typical: the middle of the cheapest 15%. Blank days had no scan."
+end
+
+local function Short(n)
+  if n >= 10000 then return math.floor(n / 1000 + 0.5) .. "k" end
+  if n >= 1000 then return (math.floor(n / 100 + 0.5) / 10) .. "k" end
+  return tostring(math.floor(n + 0.5))
+end
+
+-- What's listed now at each price, from y down: bars of how many at each price (yours in green), a line where half of
+-- them are cheaper, and that in words. The owner, 6 Dec 2026: "show where the prices are centered and somehow take
+-- into account the supply at that price". None seen: nothing drawn. The y under it.
+function C.ShowListed(id, y)
+  local g = cf.g3
+  local L = C.Listed(id)
+  local lad = L and C.Ladder(L.lots)
+  if not lad then
+    for _, x in ipairs({ g, cf.gh3, cf.lsum1, cf.lsum2 }) do x:Hide() end
+    for _, e in ipairs(cf.lg3) do e.sq:Hide() e.fs:Hide() end
+    return y
+  end
+  for _, x in ipairs({ g, cf.gh3, cf.lsum1, cf.lsum2 }) do x:Show() end
+  local mineAny = false
+  for _, b in ipairs(lad.bands) do if b.mine > 0 then mineAny = true end end
+  local key = { { T.accentD, "Everyone" } }
+  if mineAny then key[#key + 1] = { T.good, "Yours" } end
+  key[#key + 1] = { T.blue, "Half are cheaper" }
+  Legend(cf.gh3, cf.lg3, y, "LISTED AT EACH PRICE", key)
+  y = y - 16
+  g:ClearAllPoints()
+  g:SetPoint("TOPLEFT", P, y)
+  local vals, labels, mine = {}, {}, {}
+  for k, b in ipairs(lad.bands) do
+    vals[k], mine[k] = b.n > 0 and b.n or nil, b.mine
+    labels[k] = b.n > 0 and Short(b.n) or ""
+  end
+  local n = #lad.bands
+  SetBars(g, vals, labels, mine, n)
+  -- the middle: a line up the graph at its price, the price over it
+  local frac = lad.hi > lad.lo and math.min(1, (lad.middle - lad.lo) / (lad.hi - lad.lo)) or 0.5
+  local x = g.x0 + frac * g.w
+  g.mid = g.mid or Tex(g, "OVERLAY", T.blue)
+  Kit.Paint(g.mid, T.blue, 0.9)
+  g.mid:ClearAllPoints()
+  g.mid:SetPoint("BOTTOMLEFT", g, "BOTTOMLEFT", x, 0)
+  g.mid:SetSize(2, g.h)
+  g.mid:Show()
+  -- the cheapest under the first bar, the dearest drawn under the last, the middle's price at its line
+  Labels(g, { { 0.5 / n, MW.Money(lad.lo), 70 }, { (n - 0.5) / n, MW.Money(lad.hi), 70 } })
+  Midnights(g, {}, n)
+  y = y - G_H - 20
+  cf.lsum1:ClearAllPoints()
+  cf.lsum1:SetPoint("TOPLEFT", P, y)
+  Fit(cf.lsum1, "Half of the " .. Short(lad.total) .. " listed are " .. MW.Money(lad.middle) .. " or less.")
+  y = y - 15
+  local ago = C.Span(math.max(0, I.Now() - L.t) / 3600)
+  cf.lsum2:ClearAllPoints()
+  cf.lsum2:SetPoint("TOPLEFT", P, y)
+  Fit(cf.lsum2, (L.from == "search" and "From a search " or "From the scan ") .. ago .. " ago."
+    .. (lad.over > 0 and (" " .. Short(lad.over) .. " more are dearer, up to " .. MW.Money(lad.top) .. ".") or ""))
+  return y - 18
 end
 
 -- An item's days as a table from y down, newest first. The y under it, and the note to end on.

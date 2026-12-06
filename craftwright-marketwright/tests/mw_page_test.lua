@@ -108,7 +108,36 @@ check(all:find("CAUTION", 1, true) and all:find("Sales estimate, use with care:"
   "the caution, whole, over more than one line")
 -- the graphs (the week, the first time): a key with each, the price scale, and each day's lowest over its dot
 local exact = {}
-for _, t in ipairs(texts) do exact[t] = (exact[t] or 0) + 1 end
+for _, fs in ipairs(seen) do   -- the week's two graphs: not the one of what's listed now (its prices are its own)
+  if rawget(fs, "parent") ~= frame.g3 then exact[fs.text] = (exact[fs.text] or 0) + 1 end
+end
+-- what's listed now at each price: the newest seen (here the scan), where half are cheaper, and how old
+local lines3 = {}
+for _, t in ipairs(texts) do if t:find("LISTED AT") or t:find("^Half of") or t:find("^From ") then lines3[#lines3 + 1] = t end end
+check(table.concat(lines3, " | ") == "LISTED AT EACH PRICE | Half of the 43 listed are 81c or less. | From the scan 8 minutes ago.",
+  "what's listed now, in words (got " .. table.concat(lines3, " | ") .. ")")
+check(exactLine["Half are cheaper"] and exactLine["Yours"], "its key: yours there, and the middle's line")
+-- the bands: cheapest first, yours in them, a few parked far over the rest said apart rather than squashing the bars
+local lad = MC.Ladder({ { n = 10, each = 100 }, { n = 30, each = 110, mine = true }, { n = 50, each = 150 }, { n = 5, each = 200 },
+                        { n = 5, each = 5000 } })
+check(lad.lo == 100 and lad.hi == 150 and lad.total == 100 and lad.middle == 150, "lowest, the 90% price, all of it, the middle")
+check(lad.over == 10 and lad.top == 5000, "10 dearer than the graph, up to 50s")
+local inBars, mineBars = 0, 0
+for _, b in ipairs(lad.bands) do inBars, mineBars = inBars + b.n, mineBars + b.mine end
+check(#lad.bands == MC.LADDER_BANDS and inBars == 90 and mineBars == 30, "12 bars, 90 in them, 30 yours")
+check(lad.bands[1].n == 10 and lad.bands[3].n == 30 and lad.bands[MC.LADDER_BANDS].n == 50, "each in its own band (got "
+  .. lad.bands[1].n .. ", " .. lad.bands[3].n .. ")")
+local one = MC.Ladder({ { n = 7, each = 300 } })
+check(#one.bands == 1 and one.bands[1].n == 7 and one.middle == 300, "one price: one bar")
+check(MC.Ladder({}) == nil, "nothing listed: no graph")
+-- a search of it newer than the scan (Marketwright's flips keep the last): that's what's drawn
+local F0 = MW.Flips
+MW.Flips = { S = { books = { [858] = { t = SERVER, list = { { price = 90, qty = 3, own = true } } } } } }
+local L = MC.Listed(858)
+check(L and L.from == "search" and #L.lots == 1 and L.lots[1].n == 3 and L.lots[1].mine, "a newer search: its listings")
+MW.Flips.S.books[858].t = SERVER - 99999
+check(MC.Listed(858).from == "scan", "a search older than the scan: the scan's")
+MW.Flips = F0
 check(exact["SOLD A DAY"] and exact["Everyone"] and exact["Yours"], "the sales graph and its key")
 check(exact["PRICE EACH"] and exact["Lowest"] and exact["Typical"] and not exact["Materials"], "the price graph's key, no materials without a cost")
 check(exact["1s 20c"] == 1 and (exact["90c"] or 0) == 2, "the scale: 1s 20c at the top, 90c at the bottom (and over Friday's dot)")
