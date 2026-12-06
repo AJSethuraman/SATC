@@ -705,6 +705,8 @@ async def send_addon(bot: "GuildBot", interaction: discord.Interaction, key: str
     uid = interaction.user.id
     testing = bot.db.addon_tester(uid)
     a = A.by_key(key)
+    if a not in A.catalog(testing):     # a pick from an older menu (say, from before leaving the test track): only
+        a = None                        # what this player's track lists is handed out, whatever files a branch holds
     rel = await bot.addon_for(a, testing) if a else None
     if rel is None:
         await interaction.response.send_message("That add-on isn't available right now.", ephemeral=True)

@@ -257,6 +257,12 @@ def test_an_addon_listed_only_on_the_test_track_is_offered_to_testers_only(tmp_p
     got = _pick(bot, 7, "gizmo")
     assert got["file"].filename == "Gizmo.zip" and "test version 0.9.0" in got["content"]
     assert "newer than the released one" in got["content"]               # there is no released one to name
+    _addon_repo(repo, version="0.8.0", note="Gizmo: its files reach release before its listing does")
+    _toggle_testing(bot, 7)                                              # Codex on PR #500: leaves the test track,
+    for uid in (7, 9):                                                   # picks from the menu they still have open
+        ix, sent = _cmd_ix(uid)
+        asyncio.run(send_addon(bot, ix, "gizmo"))
+        assert "isn't available" in sent[-1]["content"] and "file" not in sent[-1]
 
 
 # ---- update messages --------------------------------------------------------------------------------------------
