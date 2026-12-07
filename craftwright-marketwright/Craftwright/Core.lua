@@ -192,20 +192,31 @@ function CW.VendorPrice(id, sell)
   return sell
 end
 
--- What a vendor pays for one: the game's own figure, kept once it's known (it never changes, and the game forgets
--- items it hasn't shown for a while). nil: not known yet (CW.WantSellPrice asks for it).
+-- What a vendor pays for one: Marketwright's figure (Marketwright.Flips.SellPrice), which reads the game's again each
+-- session and believes a vendor that pays less; without it, the game's own, read again each session too. The saved
+-- one stands in until the game answers (it forgets items it hasn't shown for a while). Until 7 Dec 2026 the first
+-- figure was kept for good ("it never changes"): Forever cut Bottled Screams and its family from 2g 50s to 50s and the
+-- old figure stayed. nil: not known yet (CW.WantSellPrice asks for it).
+local sellFresh = {}   -- [id] = true: read from the game this session
+local function KeepSell(id, sell)
+  if not DB then return end
+  DB.sellPrices = DB.sellPrices or {}
+  sellFresh[id] = true
+  DB.sellPrices[id] = CW.VendorPrice(id, sell)
+  CW.StackSize(id)   -- kept too, while it's loaded
+end
 function CW.SellPrice(id)
   if CW.Refused(id) then return 0 end
-  local known = DB and DB.sellPrices and DB.sellPrices[id]
-  if known then return known end
-  local sell = C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(id)) or nil
-  if sell then sell = CW.VendorPrice(id, sell) end
-  if sell and DB then
-    DB.sellPrices = DB.sellPrices or {}
-    DB.sellPrices[id] = sell
-    CW.StackSize(id)   -- kept too, while it's loaded
+  local F = Marketwright and Marketwright.Flips
+  if F and F.SellPrice then
+    local v = F.SellPrice(id)
+    if v then return CW.VendorPrice(id, v) end
   end
-  return sell
+  if not sellFresh[id] then
+    local sell = C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(id)) or nil
+    if sell then KeepSell(id, sell) end
+  end
+  return DB and DB.sellPrices and DB.sellPrices[id]
 end
 
 -- Vendor prices the game doesn't know yet: asked for a few at a time (all at once, the game drops most), and kept as
@@ -213,7 +224,7 @@ end
 local sellQueue, sellQueued, sellWaiting, sellNew, sellDone = {}, {}, {}, 0, {}
 local SELL_BATCH = 10   -- asked for each fifth of a second: 50 a second
 function CW.WantSellPrice(id, done)
-  if not id or sellQueued[id] or (DB and DB.sellPrices and DB.sellPrices[id] and CW.StackSize(id)) then return end
+  if not id or sellQueued[id] or (sellFresh[id] and CW.StackSize(id)) then return end
   sellQueued[id] = true
   sellQueue[#sellQueue + 1] = id
   if done then sellDone[done] = true end
@@ -224,9 +235,7 @@ local function SellArrived(id)
   sellWaiting[id] = nil
   local sell = C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(id))
   if sell then
-    DB.sellPrices = DB.sellPrices or {}
-    if not DB.sellPrices[id] then DB.sellPrices[id] = CW.VendorPrice(id, sell) end
-    CW.StackSize(id)   -- kept
+    KeepSell(id, sell)
     sellNew = sellNew + 1
   end
 end
@@ -235,12 +244,10 @@ function CW.PumpSellPrices()
     local id = table.remove(sellQueue)
     if not id then break end
     sellQueued[id] = nil
-    if not (DB.sellPrices and DB.sellPrices[id] and CW.StackSize(id)) then
+    if not (sellFresh[id] and CW.StackSize(id)) then
       local sell = C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(id))
       if sell then
-        DB.sellPrices = DB.sellPrices or {}
-        if not DB.sellPrices[id] then DB.sellPrices[id] = CW.VendorPrice(id, sell) end
-        CW.StackSize(id)   -- kept
+        KeepSell(id, sell)
         sellNew = sellNew + 1
       else
         sellWaiting[id] = GetTime()
