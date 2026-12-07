@@ -43,8 +43,11 @@ MW.AH.SweepEnd = function() ENDS = ENDS + 1 sweeping = false end
 MW.AH.LastSweep = function() return nil end
 -- the auction house's window, its Sell tab hidden
 AuctionHouseFrame = CreateFrame("Frame")
+AuctionHouseFrame:SetPoint("TOPLEFT")   -- the game places its own windows
 AuctionHouseFrame.CommoditiesSellFrame = CreateFrame("Frame", nil, AuctionHouseFrame)
 AuctionHouseFrame.ItemSellFrame = CreateFrame("Frame", nil, AuctionHouseFrame)
+AuctionHouseFrame.CommoditiesSellFrame:SetAllPoints()
+AuctionHouseFrame.ItemSellFrame:SetAllPoints()
 AuctionHouseFrame.CommoditiesSellFrame:Hide()
 AuctionHouseFrame.ItemSellFrame:Hide()
 CW.UI.Show() Advance(0.1)

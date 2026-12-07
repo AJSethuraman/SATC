@@ -145,6 +145,8 @@ local function Ago(t) return MW.Ago and MW.Ago(t) or "" end
 
 local function Build()
   wf = Kit.Window("MarketwrightMarket", W, 480, "Market")
+  -- a place on screen: Kit.Window gives none, and a frame with none isn't drawn (6 Dec 2026: "/mw market" did nothing)
+  wf:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
   wf.line1 = Text(wf, "GameFontHighlightSmall", IW, "LEFT", T.dim)
   wf.line1:SetPoint("TOPLEFT", P, -44)
   wf.allName = Text(wf, "GameFontNormalLarge", 120, "LEFT", T.text)

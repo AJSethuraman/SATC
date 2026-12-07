@@ -120,6 +120,8 @@ check(X.Change(11.04) == "+11" and X.Change(-2.5) == "-2.5" and X.Change(nil) ==
 -- the window
 SlashCmdList.MARKETWRIGHT("market")
 check(X.Shown(), "/mw market opens it")
+-- the game draws no frame without a place on screen: shown with none, nothing appeared (6 Dec 2026)
+check(#X.Frame().points >= 1, "and it has a place on screen (got " .. #X.Frame().points .. " points)")
 local s = seen()
 check(s["All goods"] and s[tostring(math.floor(d.all.value + 0.5))], "all goods and its index")
 local rows = {}

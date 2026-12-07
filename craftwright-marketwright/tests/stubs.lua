@@ -84,7 +84,19 @@ function Widget.Show(self) self.shown = true if self.scripts.OnShow then self.sc
 function Widget.Hide(self) local was = self.shown self.shown = false if was and self.scripts.OnHide then self.scripts.OnHide(self) end end
 function Widget.SetShown(self, s) if s then self:Show() else self:Hide() end end
 function Widget.IsShown(self) return self.shown end
-function Widget.IsVisible(self) local o = self while o do if not rawget(o, "shown") then return false end o = rawget(o, "parent") end return true end
+-- Visible: shown, and so is every frame it's in, and each of those frames has a place on screen. The game draws no
+-- frame without one (a SetPoint or SetAllPoints), nor anything in it: the Market window was shown with none and
+-- nothing appeared (6 Dec 2026), while this said it was visible.
+function Widget.IsVisible(self)
+  local o = self
+  while o do
+    if not rawget(o, "shown") then return false end
+    if o ~= UIParent and o.kind ~= "Texture" and o.kind ~= "FontString" and #o.points == 0 then return false end
+    o = rawget(o, "parent")
+  end
+  return true
+end
+function Widget.SetAllPoints(self, to) self.points[#self.points + 1] = { "ALL", to } end
 function Widget.SetScript(self, k, fn) self.scripts[k] = fn end
 function Widget.GetScript(self, k) return self.scripts[k] end
 function Widget.HookScript(self, k, fn) local old = self.scripts[k] self.scripts[k] = function(...) if old then old(...) end fn(...) end end
