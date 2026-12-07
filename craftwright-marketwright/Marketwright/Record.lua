@@ -129,13 +129,24 @@ Record.SWEEP_V = 2
 
 local function Count(t) local n = 0 for _ in pairs(t or {}) do n = n + 1 end return n end
 local wholeN   -- how many items the last whole sweep had
+local shortN, shortRun = nil, 0   -- the last short sweep's size, and how many short ones running ended near it
+Record.SWEEP_SHORT_RUN = 3        -- the third short sweep in a row at about the same size is the list's size now
+Record.SWEEP_SHRINK_MIN = 0.5     -- but a list doesn't halve in a session: under this share is always part way
 
 -- c: a sweep's items; whole: it went to the end of the list
 local function Write(c, whole)
   if not (c and Record.Collector()) then return end
   local n = Count(c.items)
   if n == 0 then return end
-  if whole and wholeN and n < wholeN * Record.SWEEP_SHORT then whole = false end
+  if whole and wholeN and n < wholeN * Record.SWEEP_SHORT then
+    -- short against the last whole sweep: stopped part way, unless the list itself shrank. Sweeps that keep ending at
+    -- the same smaller size are the list's size now (before 6 Dec 2026 wholeN never came down, and no sweep was whole
+    -- again that session, so nothing was ever called gone)
+    shortRun = (shortN and math.abs(n - shortN) <= shortN * (1 - Record.SWEEP_SHORT)) and shortRun + 1 or 1
+    shortN = n
+    -- never from a sweep under half the list: one that stops on page 1 three times running isn't the list shrinking
+    if shortRun < Record.SWEEP_SHORT_RUN or n < wholeN * Record.SWEEP_SHRINK_MIN then whole = false end
+  end
   local first = base == nil
   local kind = (first and whole) and "full" or (whole and "changes" or "part")
   local lines = {}
@@ -149,7 +160,7 @@ local function Write(c, whole)
     if not first then
       for id in pairs(base) do if not c.items[id] then lines[#lines + 1] = id .. ",0,0" base[id] = nil end end
     end
-    wholeN = n
+    wholeN, shortN, shortRun = n, nil, 0
   else
     I.Log("record: a sweep stopped part way (%d items%s): kept what it reached", n, wholeN and (" of about " .. wholeN) or "")
   end
@@ -244,13 +255,13 @@ local function RecordScan(by, scanAt, text)
   Record.Add("s", head or "", rest or "", by)
 end
 
-local function HoldScan(t, text)
+local function HoldScan(t, text, by)
   local d = DB()
   if not d then return end
   d.held = type(d.held) == "table" and d.held or {}
   for _, h in ipairs(d.held) do if h.t == t then return end end
   local enc, data = I.Pack(text)
-  d.held[#d.held + 1] = { t = t, enc = enc, data = data }
+  d.held[#d.held + 1] = { t = t, enc = enc, data = data, by = by }
   while #d.held > Record.HELD_MAX do table.remove(d.held, 1) end
 end
 
@@ -266,7 +277,7 @@ function Record.Scanned(m)
       Record.AddPacked("p", table.concat({ MW.MarketKey(), p.t, p.veryLong or 4 }, "\t"), p.enc, p.data)
     end
   else
-    HoldScan(m.scanAt, text)
+    HoldScan(m.scanAt, text, MW.Me())
     Record.SendHeld()
   end
 end
@@ -409,14 +420,27 @@ local function GotAck(_, text)
   t = tonumber(t)
   local d = DB()
   if not (name and t and d and type(d.held) == "table") then return end
-  if name ~= MW.Me() and name ~= Short(MW.Me()) then return end
+  -- held is the account's: a scan held on your bank alt is acknowledged to the alt's name while you play your main
+  -- (before 6 Dec 2026 only the character played now was matched, and the alt's scan went again every 10 minutes)
+  local function Scanner(h)
+    if h.by then return h.by end
+    local text = I.Unpack(h.enc, h.data)
+    local head = text and text:match("^[^\n]*")
+    local f = {}
+    for v in (head or ""):gmatch("[^\t]+") do f[#f + 1] = v end
+    return f[5]
+  end
+  local function Ours(by) return by and (name == by or name == Short(by)) end
+  local ours = Ours(MW.Me())
   for i, h in ipairs(d.held) do
-    if h.t == t then
+    if h.t == t and (ours or Ours(Scanner(h))) then
+      ours = true
       table.remove(d.held, i)
       I.Log("record: the collector has our scan from %s; %d still held", MW.Ago and MW.Ago(t) or tostring(t), #d.held)
       break
     end
   end
+  if not ours then return end   -- a guildmate's "got it": nothing of ours
   if sending == t then sending = nil end
   Record.SendHeld()
 end
@@ -584,4 +608,4 @@ ev:SetScript("OnEvent", function(_, e)
 end)
 
 -- for tests
-function Record.Reset() wholeN = nil cur, base, lastRows, lastLine, qlines, qfirst, qlast, recorded, collector, collectorAt, sending = nil, nil, {}, {}, {}, nil, nil, {}, nil, nil, nil end
+function Record.Reset() wholeN, shortN, shortRun = nil, nil, 0 cur, base, lastRows, lastLine, qlines, qfirst, qlast, recorded, collector, collectorAt, sending = nil, nil, {}, {}, {}, nil, nil, {}, nil, nil, nil end

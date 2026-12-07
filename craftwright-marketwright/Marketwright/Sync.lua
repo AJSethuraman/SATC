@@ -275,6 +275,9 @@ local function GotSnapshot(sender, text)
   local f, items = Header(text)
   local market, scanAt, auctions, itemCount, by = f[1], tonumber(f[2]), tonumber(f[3]), tonumber(f[4]), f[5]
   if market ~= MW.MarketKey() or not scanAt then return end
+  -- a scan stamped ahead of the server's clock is turned away before anything is done for it: until 6 Dec 2026 this
+  -- came after the Drop below, so our own waiting prices went for a scan that was never used
+  if scanAt > I.Now() + 300 then return end
   -- an older copy's scan of a neutral auction house, sent as your faction's: not this market's
   if not MW.Neutral() and MW.NeutralVisit(scanAt) then I.Log("sync: %s's scan was at a neutral auction house; left out", Short(by or sender)) return end
   heard.snapshot = math.max(heard.snapshot, scanAt)
@@ -283,7 +286,6 @@ local function GotSnapshot(sender, text)
   for _, g in pairs(groups) do if g.kind == "S" and (g.scanAt or 0) <= scanAt then g.again = nil end end
   if n > 0 then I.Log("sync: %s sent newer prices; dropped ours (%d messages)", Short(by or sender), n) end
   local m = I.Market()
-  if scanAt > I.Now() + 300 then return end
   -- a line in chat for each guildmate's scan that comes in (once, however many pass it on)
   local who = Short(by or sender)
   local newer = not m.scanAt or scanAt > m.scanAt

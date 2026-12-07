@@ -119,6 +119,8 @@ MW.Log = Log
 function MW.Money(c)
   if not c then return "?" end
   c = math.floor(c + 0.5)
+  -- a loss: before 6 Dec 2026 floor and % made -12g 55s "45s"
+  if c < 0 then return "-" .. MW.Money(-c) end
   local g, s, k = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
   if g >= 100 then return (BreakUpLargeNumbers and BreakUpLargeNumbers(g) or tostring(g)) .. "g" end
   if g > 0 then return s > 0 and (g .. "g " .. s .. "s") or (g .. "g") end

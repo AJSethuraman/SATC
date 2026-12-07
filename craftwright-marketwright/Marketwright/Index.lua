@@ -59,11 +59,25 @@ end
 local function Pct(a, b) if a and b and b > 0 then return 100 * (a / b - 1) end return nil end
 X.PctOf = Pct
 
+-- Over (or under) a threshold by more than rounding: 1g to 1g 3s is 3.0000000000000027% in floating point, and
+-- "more than 3%" mustn't call exactly 3% a move. Found by the adversarial pass, 6 Dec 2026.
+local EPS = 1e-9
+local function Over(p, m) return p > m + EPS end
+local function Under(p, m) return p < -m - EPS end
+X.Over, X.Under = Over, Under
+
 function X.Signal(p, lp)
   if not p then return nil end
-  if p > X.MOVE then return (lp and lp < -X.SUPPLY_MOVE) and "Confirmed" or "Diverging" end
-  if p < -X.MOVE then return (lp and lp > X.SUPPLY_MOVE) and "Oversupplied" or "Markdown" end
+  if Over(p, X.MOVE) then return (lp and Under(lp, X.SUPPLY_MOVE)) and "Confirmed" or "Diverging" end
+  if Under(p, X.MOVE) then return (lp and Over(lp, X.SUPPLY_MOVE)) and "Oversupplied" or "Markdown" end
   return nil
+end
+
+-- What a good's signal says, or why it has none.
+function X.Say(g)
+  if g.why then return X.SAY[g.why] end
+  if not g.p then return "No price yesterday to compare: no signal." end
+  return "Within 3% of yesterday: no signal."
 end
 
 X.SAY = {
@@ -89,6 +103,9 @@ local function Good(c, id)
       if d[1] == c.today then t = d elseif d[1] == c.today - 1 then y = d end
     end
     local now = (t and t[2]) or tonumber(e.typ) or tonumber(e.low)
+    -- the Forge's listed is the newest scan that HAD the item: when none of today's did, that's an old count, and
+    -- what's up now isn't known (it may have sold out), so it isn't shown as today's supply
+    if not t then listed = nil end
     if now and now > 0 then
       local sold = MW.ForgeSold(id)
       local usual = tonumber(e.usual)
@@ -112,7 +129,7 @@ local function AddTo(s, g)
   s.w, s.n = s.w + g.gold, s.n + 1
   if g.p then
     s.wp, s.wpw = s.wp + g.gold * g.p, s.wpw + g.gold
-    if g.p > X.MOVE then s.adv = s.adv + 1 elseif g.p < -X.MOVE then s.dec = s.dec + 1 end
+    if Over(g.p, X.MOVE) then s.adv = s.adv + 1 elseif Under(g.p, X.MOVE) then s.dec = s.dec + 1 end
   end
   if g.cover then s.wc, s.wcw = s.wc + g.gold * math.min(g.cover, X.CAP), s.wcw + g.gold end
 end
@@ -159,8 +176,9 @@ function X.Chains(c)
           ch.change = gy and ch.gap - gy or nil
           ch.aday = ch.gap * o.sold / r.makes
           if (cds[r.spell] or 0) >= X.COOLDOWN then ch.cd = cds[r.spell] end
+          -- two recipes for one item: keep the one that earns more for each one made (crafts make different numbers)
           local b = best[r.item]
-          if not b or ch.gap > b.gap then best[r.item] = ch end
+          if not b or ch.gap / ch.made > b.gap / b.made then best[r.item] = ch end
         end
       end
     end
@@ -293,7 +311,7 @@ local Kit = MW.Kit
 local T = Kit.T
 local Text, Fit, Tex = Kit.Text, Kit.Fit, Kit.Tex
 local Ink = Kit.Ink
-local W, P, GAP = 600, 12, 6
+local W, P, GAP = 640, 12, 6
 local IW = W - 2 * P
 local ROW, ROW2 = 16, 28
 local wf
@@ -435,7 +453,11 @@ local function Table(parent, cols, n, rowH, st)
           local cell, v = r.cells[c.key], e.cells[c.key] or {}
           Fit(cell.a, v[1] or "")
           Ink(cell.a, v[2] or (c.badge and ToneOf(v.tone)) or T.text)
-          if cell.b then Fit(cell.b, v[3] or "") Ink(cell.b, v[4] or T.faint) end
+          if cell.b then
+            local b3 = v[3]
+            if type(b3) == "function" then b3 = b3(cell.b, c.w) end
+            Fit(cell.b, b3 or "") Ink(cell.b, v[4] or T.faint)
+          end
           if cell.bg then
             cell.bg:SetShown(v[1] ~= nil and v[1] ~= "")
             Kit.Paint(cell.bg, ToneOf(v.tone), 0.18)
@@ -554,6 +576,25 @@ local function Mats(ch)
   local t = {}
   for _, m in ipairs(ch.mats) do t[#t + 1] = (m.n > 1 and (m.n .. " ") or "") .. (ItemName(m.id) or "?") end
   return table.concat(t, ", ")
+end
+
+-- The materials in a width: the dearest first, as many as fit, then how many more (never cut part way through a
+-- name). The full list is in the tooltip and on the chain's card.
+local function MatsIn(ch)
+  return function(fs, w)
+    local all = Mats(ch)
+    if Kit.Width(fs, all) <= w then return all end
+    local ms = {}
+    for _, m in ipairs(ch.mats) do ms[#ms + 1] = m end
+    table.sort(ms, function(a, b) return a.now * a.n > b.now * b.n end)
+    for k = #ms - 1, 1, -1 do
+      local t = {}
+      for i = 1, k do t[i] = (ms[i].n > 1 and (ms[i].n .. " ") or "") .. (ItemName(ms[i].id) or "?") end
+      local s = table.concat(t, ", ") .. " + " .. (#ms - k) .. " more"
+      if Kit.Width(fs, s) <= w then return s end
+    end
+    return #ms .. " materials"
+  end
 end
 
 local function MadeName(ch)
@@ -702,7 +743,7 @@ local function CardOf(p, d, g)
   Fit(cd.badge, g.why or "No signal")
   Ink(cd.badge, tone)
   Kit.Paint(cd.badgeBg, tone, 0.18)
-  Fit(cd.say, g.why and X.SAY[g.why] or "Within 3% of yesterday: no signal.")
+  Fit(cd.say, X.Say(g))
   -- the spreads it's part of: made from it, or it made, the most gold a day first
   local cs = {}
   for _, ch in ipairs(d.chains or {}) do
@@ -715,7 +756,8 @@ local function CardOf(p, d, g)
   local any = false
   for i, b in ipairs(cd.spreads) do
     local e = cs[i]
-    local out = e and (e[1] == "Goes into" and ItemName(e[2].id) or "") or nil
+    local out
+    if e and e[1] == "Goes into" then out = ItemName(e[2].id) elseif e then out = "" end
     if e and out then
       any = true
       b.ch = e[2]
@@ -788,7 +830,7 @@ local function DrawSectors(p, d)
                 why = { g.why or "-", tone = SIGNAL_TONE[g.why] } },
       on = st.item == g.id,
       pick = function() st.item = st.item ~= g.id and g.id or nil Draw() end,
-      tip = { ItemName(g.id) or "", g.why and X.SAY[g.why] or "Within 3% of yesterday: no signal.", { "Click for its card.", T.accent } },
+      tip = { ItemName(g.id) or "", X.Say(g), { "Click for its card.", T.accent } },
     }
   end
   p.goods:Fill(entries)
@@ -879,7 +921,7 @@ local function BuildChains(p)
     return b
   end
   cd.mats = {}
-  for i = 1, 6 do cd.mats[i] = Line(0) end
+  for i = 1, 8 do cd.mats[i] = Line(0) end
   cd.out = Line(0)
   cd.sep = Tex(cd, "ARTWORK", T.line) cd.sep:SetHeight(1)
   cd.spreadL = Text(cd, "GameFontHighlight", cw - 120, "LEFT", T.text)
@@ -939,6 +981,9 @@ local function ChainCard(p, d, ch)
       b.id = nil
       b:Hide()
     end
+  end
+  if #ch.mats > #cd.mats then
+    table.insert(notes, 1, (#ch.mats - #cd.mats) .. " more material" .. (#ch.mats - #cd.mats == 1 and "" or "s") .. " not listed here, counted in the cost.")
   end
   local og = d.Good(ch.id)
   local ob = cd.out
@@ -1009,7 +1054,7 @@ local function DrawChains(p, d)
   for _, c in ipairs(list) do
     local v, vt = X.Verdict(c)
     entries[#entries + 1] = {
-      cells = { out = { MadeName(c), T.text, Mats(c) },
+      cells = { out = { MadeName(c), T.text, MatsIn(c) },
                 cin = { MW.Money(c.cin), T.blue }, oout = { MW.Money(c.oout), T.accent },
                 gap = { X.Signed(c.gap), c.gap < 0 and T.bad or (c.change and c.change > 0) and T.good or T.text, "yday " .. X.Signed(c.gy) },
                 change = { X.Signed(c.change), Tone(c.change) },
@@ -1108,7 +1153,7 @@ local function DrawMovers(p, d)
   p.head:Set(title, Count(math.min(#list, p.list.n), #list, #list == 1 and "good" or "goods"), say)
   local entries = {}
   for _, g in ipairs(list) do
-    local lTone = not g.lp and T.dim or g.lp < -X.SUPPLY_MOVE and T.good or g.lp > X.SUPPLY_MOVE and T.blue or T.faint
+    local lTone = not g.lp and T.dim or Under(g.lp, X.SUPPLY_MOVE) and T.good or Over(g.lp, X.SUPPLY_MOVE) and T.blue or T.faint
     entries[#entries + 1] = {
       cells = { name = { ItemName(g.id), T.text, g.sec .. " · " .. X.Many(g.sold) .. " a day" },
                 p = { MW.Money(g.now) .. " " .. Paint(X.PctText(g.p), Tone(g.p)), T.text, "yday " .. (g.was and MW.Money(g.was) or "-") },
@@ -1117,7 +1162,7 @@ local function DrawMovers(p, d)
                 moved = { (g.moved > 0 and "+" or "-") .. X.Gold(math.abs(g.moved)), Tone(g.p) },
                 why = { g.why or "No signal", tone = SIGNAL_TONE[g.why] } },
       pick = function() OpenPage(g.id) end,
-      tip = { ItemName(g.id) or "", g.why and X.SAY[g.why] or "Within 3% of yesterday: no signal.",
+      tip = { ItemName(g.id) or "", X.Say(g),
               "Gold vol: " .. MW.Money(math.abs(g.now - g.was)) .. " a unit times " .. X.Many(g.sold) .. " sold a day.",
               { "Click for its page.", T.accent } },
     }
