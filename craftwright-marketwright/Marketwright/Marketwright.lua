@@ -526,6 +526,44 @@ do
   end
 end
 
+-- One item's day by day, as the Forge saw it in full scans: an array of { day, typical, listed } (day: a UTC day number,
+-- epoch seconds / 86400; typical and listed the middle of that day's scans, nil where it had none), oldest first, and
+-- how many are listed now (the newest full scan that had it). nil when the Forge sent none: the brain's field is
+-- d = "day:typical:listed,..." (docs/forge-link.md). Kept like MW.ForgeHours: read it, don't change it.
+do
+  local cache = { got = {} }
+
+  local function Parse(d)
+    if type(d) ~= "string" or d == "" then return nil end
+    local out = {}
+    for day, p, n in (d .. ","):gmatch("(%d+):(%d*):(%d*),") do
+      out[#out + 1] = { tonumber(day), tonumber(p), tonumber(n) }
+      if #out > 31 then return nil end
+    end
+    if #out == 0 then return nil end
+    return out
+  end
+
+  function MW.ForgeDays(id)
+    local items = MW.ForgeItems()
+    if not items then return nil end
+    local br = MW.Brain
+    local at = br and br.at
+    if cache.items ~= items or cache.brain ~= br or cache.at ~= at then
+      cache.items, cache.brain, cache.at, cache.got = items, br, at, {}
+    end
+    id = tonumber(id) or id
+    local got = cache.got[id]
+    if got == nil then
+      local e = items[id]
+      got = type(e) == "table" and Parse(e.d) or false
+      cache.got[id] = got
+    end
+    local e = items[id]
+    return got or nil, type(e) == "table" and tonumber(e.listed) or nil
+  end
+end
+
 -- How many of an item sell in a day, and how many hours of watching that's from. Once the Forge has figures for this
 -- auction house, only the Forge's (MW.ForgeSold): comparing full scans 15 minutes or more apart counts every listing
 -- cancelled or run out as sold, and on 6 Dec said Blinding Powder sold 9,214 a day. The owner: "I don't want to keep

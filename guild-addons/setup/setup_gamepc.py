@@ -25,7 +25,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TASK = 'Marketwright to Forge'
-LINK_FILES = ('gamepc.py', 'link.py', 'brain.py', 'analyze.py')
+LINK_FILES = ('gamepc.py', 'link.py', 'brain.py', 'analyze.py', 'export.py')
 
 
 def say(msg=''):

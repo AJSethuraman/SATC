@@ -26,7 +26,7 @@ GUILD = os.path.dirname(SETUP)
 REPO = os.path.dirname(GUILD)
 TOP = 'MarketwrightSetup'
 SETUP_FILES = ('Setup.bat', 'setup.ps1', 'setup_gamepc.py')
-LINK_FILES = ('gamepc.py', 'link.py', 'brain.py', 'analyze.py')
+LINK_FILES = ('gamepc.py', 'link.py', 'brain.py', 'analyze.py', 'export.py')
 CRLF = ('.bat', '.ps1')          # cmd.exe misreads a .bat with bare LF line ends
 NEVER = ('key', '.key', '.pem')  # a name ending so is refused, whatever it is
 

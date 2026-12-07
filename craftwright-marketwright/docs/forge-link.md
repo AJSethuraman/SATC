@@ -92,7 +92,8 @@ MarketwrightBrain = {
   markets = {           -- by market key (Horde, Alliance and a neutral house are each their own), then by item
     ["Forever-Horde"] = {
       [2589] = { sold = 412.5, days = 9, hrs = 31.5, hrs_close = 20, est = 0.3, takedowns = 3, reups = 11,
-                 sellers = 14, low = 52, typ = 61, usual = 58, udays = 9, h = "1795899600:0,2.5,3,...,12" },
+                 sellers = 14, low = 52, typ = 61, usual = 58, udays = 9, h = "1795899600:0,2.5,3,...,12",
+                 listed = 340, d = "20792:58:410,20793:60:380,20794:61:340" },
     },
   },
 }
@@ -102,6 +103,8 @@ MarketwrightBrain = {
 TOC_format: "Newly created/added files (and even complete addons) are detected when doing a /reload").
 
 `h` is the sales counted in each UTC hour of the last 7 days, for the item page's charts: `"T0:n1,n2,...,n168"`, `T0` the first hour's start in epoch seconds (a whole hour), then 168 counts oldest first, the last the hour holding the newest full scan. Each count is to 1 decimal with a trailing `.0` dropped (`3`, `2.5`, `0`). They are the same sales `sold` comes from, unweighed: each pair of scans' sales spread evenly over the seconds between them, so a pair a day apart spreads thin over 24 hours. Only for items that sell 1 or more a day (`analyze.HOURS_MIN`), to keep the brain small. Marketwright reads it with `MW.ForgeHours(id)` (`t0`, and an array of the 168 counts; nil when there is none or it doesn't read right). The guild's copy (`F`, above) doesn't carry it: a guildmate's `MW.ForgeHours` is nil. `MW.ForgeHours` also gives `hrs`, so the page leaves the hours before the watching blank rather than 0.
+
+`listed` is how many were listed in the newest full scan that had the item, and `d` its days: `"day:typical:listed,..."`, oldest first, the last 8 (`brain.DAYS_TEXT`), `day` a UTC day number (epoch seconds / 86400), `typical` and `listed` the middle of that day's full scans, either left empty when there were none (`forge/export.py` `supply`, the same figures the `market` job sends). Sweeps are left out: their count wobbles. The market window (`Index.lua`) reads them with `MW.ForgeDays(id)` (an array of `{ day, typical, listed }`, and `listed`) for its supply and since-yesterday figures and its signals. The guild's copy (`F`) doesn't carry them yet, so a guildmate's market window says it hasn't the day-by-day figures.
 
 `usual` is the item's usual price, worked out as Marketwright works out its own (`History.lua`): each day's middle typical price from every copy's full scans, a 14-day exponential average a step a day, from the last 60 days; `udays` how many days it's from (`analyze.usual`). Every copy gets the same figure, the collector's from its brain and a guildmate's in `F`. `MW.History.Get` gives it in place of the copy's own once it's from as many days as the copy's own, or two weeks (`H.FORGE_ENOUGH`).
 

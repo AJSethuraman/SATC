@@ -45,7 +45,7 @@ def test_the_package_holds_every_addon_the_setup_and_the_link(pkg):
     for a in ADDONS:
         assert (d / 'AddOns' / a / (a + '.toc')).exists(), a
     for f in ('Setup.bat', 'setup.ps1', 'setup_gamepc.py', 'forge/gamepc.py', 'forge/link.py', 'forge/brain.py',
-              'forge/analyze.py'):
+              'forge/analyze.py', 'forge/export.py'):
         assert (d / f).exists(), f
     assert not any(n.endswith('.bak') or '/tests/' in n for n in names)
     # nothing that signs: the Forge's code and jobs stay on the owner's PC

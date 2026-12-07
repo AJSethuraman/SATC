@@ -68,9 +68,10 @@ def test_brain_carries_the_sales_each_hour(tmp_path):
     assert int(t0) == 1796497200 - 167 * 3600 and int(t0) % 3600 == 0   # the newest look's hour is the last
     assert len(counts) == 168 and counts[-1] == '5' and set(counts[:-1]) == {'0'}   # 5 gone in that hour
     assert e.sold == round(5 * 86400 / 60, 1) and e.typ == 61   # the rest as before
-    # the line otherwise as it was: every field in name order, h among them
+    # the line otherwise as it was: every field in name order, h among them (and d, each day's price and listed)
     line = [l for l in text.splitlines() if l.strip().startswith('[2589]')][0]
-    assert line.startswith('      [2589] = { days = 1, est = 0, h = "%s", hrs = ' % h)
+    assert line.startswith('      [2589] = { d = "%s", days = 1, est = 0, h = "%s", hrs = ' % (e.d, h))
+    assert e.listed == 15
 
 
 def test_no_outbox_no_ack(tmp_path):

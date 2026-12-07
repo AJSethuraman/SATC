@@ -9,6 +9,7 @@ import os
 import time
 
 import analyze
+import export
 
 TOC = """## Interface: 16001
 ## Title: MarketwrightBrain
@@ -40,8 +41,22 @@ def hours_text(t0, counts):
     return '%d:%s' % (t0, ','.join(_num(c) for c in counts))
 
 
+DAYS_TEXT = 8   # days of `d` in the brain: today and the week before
+
+
+def days_text(daily):
+    """An item's day-by-day middle typical price and listed count, as the game reads it (MW.ForgeDays):
+    "day:typical:listed,...", oldest first, the last DAYS_TEXT days; a missing figure left empty."""
+    return ','.join('%d:%s:%s' % (d, '' if p is None else int(p), '' if n is None else int(n))
+                    for d, p, n in daily[-DAYS_TEXT:])
+
+
 def _field(k, v):
-    return _lua_value(hours_text(*v)) if k == 'h' else _lua_value(v)
+    if k == 'h':
+        return _lua_value(hours_text(*v))
+    if k == 'd':
+        return _lua_value(days_text(v))
+    return _lua_value(v)
 
 
 def text(store, account, now=None, market=None, pc=None):
@@ -61,6 +76,15 @@ def text(store, account, now=None, market=None, pc=None):
         stats = analyze.items(store, mk)
         if not stats:
             continue
+        # supply: how many are listed now, and each day's price and listed (the market window's figures)
+        for i, (listed, _t, daily) in export.supply(store, mk).items():
+            e = stats.get(i)
+            if e is None:
+                continue
+            if listed is not None:
+                e['listed'] = listed
+            if daily:
+                e['d'] = daily
         lines.append('    [%s] = {' % _lua_value(mk))
         for i in sorted(stats):
             e = stats[i]
