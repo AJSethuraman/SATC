@@ -21,7 +21,7 @@ import re
 import secrets
 import zipfile
 
-JOBS = ('status', 'backtest', 'rebuild')
+JOBS = ('status', 'backtest', 'rebuild', 'market')
 NAME = re.compile(r'^forge/[a-z_]+\.(py|md)$', re.IGNORECASE)
 NAMES = re.compile(r"^[A-Za-z' ,-]{0,200}$")       # characters' names, for the back test
 

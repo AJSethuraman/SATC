@@ -48,7 +48,7 @@ UPDATE = re.compile(r'^MarketwrightForge-(?P<t>\d+)\.zip$')
 REQUEST = re.compile(r'^Marketwright-request-(?P<t>\d+)\.txt$')
 HERE = os.path.dirname(os.path.abspath(__file__))
 # the order modules are reloaded in after an update: each one before anything that imports it
-RELOAD = ('pack', 'luasv', 'link', 'signing', 'store', 'analyze', 'brain', 'backtest', 'forge')
+RELOAD = ('pack', 'luasv', 'link', 'signing', 'store', 'analyze', 'export', 'brain', 'backtest', 'forge')
 
 
 def pending(inbox):
@@ -215,6 +215,13 @@ def run_job(job, args, data):
     import io
     if job == 'status':
         return _status(data)
+    if job == 'market':
+        import export
+        st = Store(os.path.join(data, 'archive.sqlite'))
+        try:
+            return export.text(st)
+        finally:
+            st.close()
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         if job == 'backtest':

@@ -75,6 +75,7 @@ python remote.py update                     # this folder's code goes to the For
 python remote.py ask status                 # its log, its archive's counts, which code it runs
 python remote.py ask backtest --names The   # backtest.py, on the Forge's archive
 python remote.py ask rebuild                # the archive made again from every file kept
+python remote.py ask market                 # every item's sales a day, usual price and listed (export.py)
 python remote.py replies                    # what came back (the Forge looks every 30 seconds)
 ```
 

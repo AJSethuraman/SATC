@@ -156,7 +156,7 @@ def test_the_update_remote_builds_is_one_the_forge_takes(tmp_path):
 
 def test_every_module_the_forge_runs_is_sent_and_reloaded():
     here = os.path.dirname(os.path.abspath(forge.__file__))
-    on_forge = {'analyze', 'backtest', 'brain', 'forge', 'link', 'luasv', 'pack', 'signing', 'store'}
+    on_forge = {'analyze', 'backtest', 'brain', 'export', 'forge', 'link', 'luasv', 'pack', 'signing', 'store'}
     assert {n[:-3] for n in remote.CODE if n.endswith('.py')} == on_forge
     assert set(forge.RELOAD) == on_forge
     assert forge.RELOAD[-1] == 'forge'

@@ -3,7 +3,8 @@
     python remote.py key                      make the key, if there isn't one (%USERPROFILE%\\.marketwright-forge\\key)
     python remote.py update [--forge satc-forge]
                                               this folder's code, signed, sent to the Forge, which puts it in place
-    python remote.py ask status|backtest|rebuild [--names The,Alt] [--forge satc-forge]
+    python remote.py ask status|backtest|rebuild|market [--names The,Alt] [--forge satc-forge]
+                                              market: every item's sales a day, usual price and listed (export.py)
     python remote.py replies                  the Forge's replies that have come back, newest last
 
 The key never goes in the repository and is never printed. The Forge needs the same key once, at
@@ -23,7 +24,7 @@ import signing  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.join(os.path.expanduser('~'), '.marketwright-forge')
 KEY = os.path.join(HOME, 'key')
-CODE = ('analyze.py', 'backtest.py', 'brain.py', 'forge.py', 'link.py', 'luasv.py', 'pack.py', 'signing.py',
+CODE = ('analyze.py', 'backtest.py', 'brain.py', 'export.py', 'forge.py', 'link.py', 'luasv.py', 'pack.py', 'signing.py',
         'store.py', 'README.md')
 
 
