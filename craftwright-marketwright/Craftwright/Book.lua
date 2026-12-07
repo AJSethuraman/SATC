@@ -284,12 +284,12 @@ function B.RecordMerchant()
   return n
 end
 
--- Who of yours knows a recipe
-local function KnownByAnyone(spell)
+-- This character knows a recipe. Only its own recipes are a way to get a material, since the route has whoever is
+-- playing craft it: counting another character's told this one to craft a recipe it doesn't know, and priced the
+-- route as if it could.
+local function KnownByMe(spell)
   local r = Known.Recipe(spell)
-  if r and B.MyKnown(r.skill)[spell] then return true end
-  for _, c in ipairs(Others()) do if c.known and c.known[spell] then return true end end
-  return false
+  return r and B.MyKnown(r.skill)[spell] and true or false
 end
 
 -- Recipes that make an item, by item
@@ -306,8 +306,8 @@ end
 Known.Makers = Makers   -- the recipes that make an item (the tooltip's craft cost, Profit.lua)
 
 -- Where one is cheapest to get: unit price, "vendor", "auction" or "craft", and the recipe for "craft". Crafting
--- counts when one of your characters knows a recipe for it and its materials (priced the same way, three deep at most)
--- come to less than buying.
+-- counts when this character knows a recipe for it and its materials (priced the same way, three deep at most)
+-- come to less than buying. One only another of your characters knows is bought.
 function Plan.Source(id, depth)
   depth = depth or 0
   local buy, how = nil, nil
@@ -317,7 +317,7 @@ function Plan.Source(id, depth)
   if depth < 3 then
     local best, bestSpell
     for _, spell in ipairs(Makers(id)) do
-      if KnownByAnyone(spell) and not B.OnCooldown(spell) then
+      if KnownByMe(spell) and not B.OnCooldown(spell) then
         local r = Known.Recipe(spell)
         local cost, priced = 0, true
         for i = 1, #r.reagents, 2 do

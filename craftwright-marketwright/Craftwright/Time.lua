@@ -260,11 +260,12 @@ function Tm.Plan(plan)
   local out = { craft = 0, buy = 0, trips = 0, buys = 0, tripKinds = {}, unknown = {} }
   local castOnly, ahIds, vendor, lists = false, {}, false, 0
   local resaleAH = (CW.DB() or {}).resale == "ah"
+  local held = {}   -- what you hold goes to the first step that needs it, as the route's money has it (CW.PlanMoney)
   for _, st in ipairs(plan.steps) do
     local sec, measured = Tm.StepCraft(st)
     if sec then out.craft = out.craft + sec else out.unknown.craft = true end
     if sec and not measured then castOnly = true end
-    local ok, b = pcall(CW.StepBreakdown, st)
+    local ok, b = pcall(CW.StepBreakdown, st, held)
     for _, l in ipairs(ok and b and b.lines or {}) do
       if not l.made and (l.buy or 0) > 0 then
         if l.kind == "vendor" then vendor = true else ahIds[l.id] = true end

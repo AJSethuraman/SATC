@@ -206,10 +206,12 @@ end
 function UI.Breakdown(st)
   local b = CW.StepMoney(st)
   GameTooltip:AddLine(" ")
-  GameTooltip:AddLine("Materials for " .. b.crafts .. " crafts", T.accent[1], T.accent[2], T.accent[3])
+  GameTooltip:AddLine("Materials for " .. b.crafts .. (b.crafts == 1 and " craft" or " crafts"), T.accent[1], T.accent[2],
+    T.accent[3])
   for _, l in ipairs(b.lines) do
     local name = (l.indent and "   " or "") .. l.qty .. " " .. CW.ItemName(l.id)
     if l.made then
+      if (l.owned or 0) > 0 then name = name .. " (" .. l.owned .. " owned)" end
       Double(name, "you craft them: " .. l.crafts .. " crafts", T.text, T.accent)
     else
       if l.owned > 0 then name = name .. " (" .. l.owned .. " owned)" end
@@ -1313,7 +1315,7 @@ local function RenderNow(c, y0)
   local sc = (st.subCrafts or 0) > 0 and (" + " .. st.subCrafts .. " for materials") or ""
   if st.job then
     local j = CW.Job()
-    UI.Fit(nowF.sub, "To sell  ·  " .. (j and ((j.done or 0) .. " of " .. j.n .. " made") or (c.need .. " crafts")) .. sc)
+    UI.Fit(nowF.sub, "To sell  ·  " .. (j and (CW.JobMade(j) .. " of " .. j.n .. " made") or (c.need .. " crafts")) .. sc)
   else
     UI.Fit(nowF.sub, "Skill " .. st.from .. " to " .. st.to .. "  ·  " .. c.need .. " crafts" .. sc .. "  ·  " .. cost)
   end
@@ -2101,6 +2103,7 @@ end
 -- PROFIT's cell: "12.5g (40%)". Whole gold from 100g up, so a big one still fits.
 function UI.ProfitText(c, margin)
   local text
+  c = c and (c < 0 and -math.floor(-c + 0.5) or math.floor(c + 0.5))   -- whole coppers first, as CW.Money: -0.4 is 0c
   if math.abs(c or 0) >= 1000000 then text = (c < 0 and "-" or "") .. math.floor(math.abs(c) / 10000 + 0.5) .. "g"
   else text = (c or 0) < 0 and ("-" .. UI.ShortMoney(-c)) or UI.ShortMoney(c) end
   if margin then text = text .. " (" .. math.floor(margin * 100 + 0.5) .. "%)" end
@@ -2129,7 +2132,7 @@ function UI.WaitText(days)
   if not days then return "?" end
   if days < 1 then return math.max(1, math.floor(days * 24 + 0.5)) .. "h" end
   if days < 10 then return UI.Dec(days, 1) .. "d" end
-  if days < 100 then return math.floor(days + 0.5) .. "d" end
+  if days < 99.5 then return math.floor(days + 0.5) .. "d" end   -- 99.5 would round to "100d", past the cap
   return "99d+"
 end
 
@@ -2319,7 +2322,7 @@ function UI.ShortCount(n)
   n = math.floor(n + 0.5)
   if n < 10000 then return tostring(n) end
   if n < 100000 then return (math.floor(n / 100 + 0.5) / 10) .. "k" end
-  if n < 1000000 then return math.floor(n / 1000 + 0.5) .. "k" end
+  if n < 999500 then return math.floor(n / 1000 + 0.5) .. "k" end   -- 999,500 would round to "1000k": it's 1m
   return (math.floor(n / 100000 + 0.5) / 10) .. "m"
 end
 
@@ -2386,7 +2389,7 @@ end
 -- Money for a narrow cell: whole gold to a tenth, whole silver, or copper ("12.5g", "13s", "90c").
 function UI.ShortMoney(c)
   c = math.floor((c or 0) + 0.5)
-  if c >= 10000 then
+  if c >= 9950 then   -- 99s 50c would round to "100s": a hundred silver is 1g
     local g = math.floor(c / 1000 + 0.5) / 10
     return (g == math.floor(g) and tostring(math.floor(g)) or tostring(g)) .. "g"
   end

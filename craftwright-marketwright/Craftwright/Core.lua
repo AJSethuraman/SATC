@@ -501,7 +501,8 @@ function CW.StartJob(row, n)
     end
   end
   DB.job = DB.job or {}
-  DB.job[CW.Char()] = { spell = row.spell, skill = r.skill, n = n, done = 0, make = make, at = CW.Now(), learn = row.learn and true or nil }
+  DB.job[CW.Char()] = { spell = row.spell, skill = r.skill, n = n, done = 0, make = make, at = CW.Now(), learn = row.learn and true or nil,
+                        had = CW.Count(r.item, true) }
   DB.jobItems = DB.jobItems or {}
   DB.jobItems[CW.Char()] = DB.jobItems[CW.Char()] or {}
   DB.jobItems[CW.Char()][r.item] = true
@@ -513,6 +514,18 @@ function CW.StartJob(row, n)
 end
 
 function CW.Job() return DB and DB.job and DB.job[CW.Char()] end
+
+-- How many a job has made, said as a whole number. A recipe that makes a range (1 to 2) counts its middle a craft, so
+-- the job's own count (done, which says when it's finished) can be 7.5: for one of those, what came is what you hold
+-- now less what you held when the job began (had), or the whole ones of the count for a job from before that was kept.
+function CW.JobMade(j)
+  local done = j.done or 0
+  local r = K.Known.Recipe(j.spell)
+  local per = r and r.makes or 1
+  if per == math.floor(per) then return done end
+  if j.had and r.item then return math.max(0, CW.Count(r.item, true) - j.had) end
+  return math.floor(done)
+end
 
 -- A recipe to learn from the money list: this character goes and learns it, then makes a day's sales of it. One
 -- your other characters would learn says who to log on to.
@@ -882,7 +895,8 @@ function CW.StepBreakdown(st, held)
       local c, l = CW.BuyCost(id, buy)
       cost, listed = c, l
       if cost and buy > 0 then unit = cost / math.max(1, l or buy) end
-      if not cost then out.unpriced = true end
+      -- none listed has no price; fewer listed than it needs is the same gap for the rest, so the total says so too
+      if not cost or (listed and listed < buy) then out.unpriced = true end
     end
     out.lines[#out.lines + 1] = { id = id, qty = qty, owned = owned, buy = buy, unit = unit, kind = kind, t = t,
                                   cost = cost, listed = listed, indent = indent }
@@ -892,9 +906,14 @@ function CW.StepBreakdown(st, held)
     local id, qty = r.reagents[i], r.reagents[i + 1] * n
     local mk = st.make and st.make[id]
     local ir = mk and K.Known.Recipe(mk.spell)
-    if ir then
-      local crafts = math.ceil(mk.per * n - 1e-9)
-      out.lines[#out.lines + 1] = { id = id, qty = qty, made = mk.spell, crafts = crafts }
+    -- a material made on the way that you hold already: what you hold is used, and only the rest is made
+    local bags, bank, mail = 0, 0, 0
+    if ir then bags, bank, mail = CW.Held(id) end
+    local have = math.max(0, bags + bank + mail - (held[id] or 0))
+    if ir and have < qty then
+      held[id] = (held[id] or 0) + have
+      local crafts = math.ceil(mk.per * n * (qty - have) / qty - 1e-9)
+      out.lines[#out.lines + 1] = { id = id, qty = qty, made = mk.spell, crafts = crafts, owned = have }
       for j = 1, #ir.reagents, 2 do add(ir.reagents[j], ir.reagents[j + 1] * crafts, true) end
     else
       add(id, qty)
@@ -1040,7 +1059,11 @@ function CW.Replan()
       r = nil
     end
     DB.job[CW.Char()] = nil
-    if r then CW.Msg("Made " .. math.max(job.done or 0, job.n) .. " " .. CW.ItemName(r.item) .. ". List them at the auction house.", "good") end
+    if r then
+      local per = r.makes or 1
+      local n = per == math.floor(per) and math.max(job.done or 0, job.n) or CW.JobMade(job)
+      CW.Msg("Made " .. n .. " " .. CW.ItemName(r.item) .. ". List them at the auction house.", "good")
+    end
   end
   if CW.Idle() then
     S.plan = { steps = {}, cost = 0, crafts = 0, reached = rank, idle = true }
@@ -1338,6 +1361,11 @@ function CW.Current()
   -- few unlucky crafts don't mean another trip for 3 more
   c.get = math.max(c.need, math.ceil(st.crafts + math.sqrt(st.var or 0) - 1e-9))
   c.spare = c.get - c.need
+  -- what of each material this step has spoken for already, in the bags, bank and mailbox: its own materials first,
+  -- then those of what it makes on the way, so the same bars aren't counted for both (as CW.PlanMoney's held)
+  local took = { bags = {}, bank = {}, mail = {} }
+  local function Take(where, id, n) took[where][id] = (took[where][id] or 0) + n end
+  local function Left(where, id, n) return math.max(0, n - (took[where][id] or 0)) end
   WithPrices(S.prof.skill, function()
     for i = 1, #r.reagents, 2 do
       local id, per = r.reagents[i], r.reagents[i + 1]
@@ -1351,13 +1379,14 @@ function CW.Current()
                   short = math.max(0, total - have), get = math.max(0, per * c.get - have), unit = unit, kind = kind, sub = sub }
       c.mats[#c.mats + 1] = m
       c.canMake = math.min(c.canMake, math.floor(have / per))
+      Take("bags", id, math.min(have, per * c.get))
     end
     for _, m in ipairs(c.mats) do
       if m.get > 0 then
-        local fromBank = math.min(m.bank, m.get)
-        if fromBank > 0 then c.bank[#c.bank + 1] = { id = m.id, n = fromBank, where = "bank" } end
-        local fromMail = math.min(m.mail, m.get - fromBank)
-        if fromMail > 0 then c.bank[#c.bank + 1] = { id = m.id, n = fromMail, where = "mail" } end
+        local fromBank = math.min(Left("bank", m.id, m.bank), m.get)
+        if fromBank > 0 then c.bank[#c.bank + 1] = { id = m.id, n = fromBank, where = "bank" } Take("bank", m.id, fromBank) end
+        local fromMail = math.min(Left("mail", m.id, m.mail), m.get - fromBank)
+        if fromMail > 0 then c.bank[#c.bank + 1] = { id = m.id, n = fromMail, where = "mail" } Take("mail", m.id, fromMail) end
         local left = m.get - fromBank - fromMail
         local sr = m.kind == "craft" and m.sub and K.Known.Recipe(m.sub)
         if left > 0 and sr then
@@ -1365,15 +1394,16 @@ function CW.Current()
                        canMake = math.huge }
           for i = 1, #sr.reagents, 2 do
             local id, per = sr.reagents[i], sr.reagents[i + 1]
-            local have = CW.Count(id)
+            local have = Left("bags", id, CW.Count(id))
             sc.canMake = math.min(sc.canMake, math.floor(have / per))
             local short = per * sc.n - have
+            Take("bags", id, math.min(have, per * sc.n))
             if short > 0 then
               local _, bank, mail = CW.Held(id)
-              local fromBank = math.min(bank, short)
-              if fromBank > 0 then c.bank[#c.bank + 1] = { id = id, n = fromBank, where = "bank" } end
-              local fromMail = math.min(mail, short - fromBank)
-              if fromMail > 0 then c.bank[#c.bank + 1] = { id = id, n = fromMail, where = "mail" } end
+              local fromBank = math.min(Left("bank", id, bank), short)
+              if fromBank > 0 then c.bank[#c.bank + 1] = { id = id, n = fromBank, where = "bank" } Take("bank", id, fromBank) end
+              local fromMail = math.min(Left("mail", id, mail), short - fromBank)
+              if fromMail > 0 then c.bank[#c.bank + 1] = { id = id, n = fromMail, where = "mail" } Take("mail", id, fromMail) end
               short = short - fromBank - fromMail
               if short > 0 then
                 local unit, kind = K.Plan.Source(id)
@@ -2296,6 +2326,7 @@ function CW.ForwardNeeds(last)
   if not plan then return out end
   local steps = plan.steps
   last = math.min(last or #steps, #steps)
+  local used = {}   -- what you hold of a material made on the way that earlier steps use already
   local function add(id, n, i)
     need[id] = (need[id] or 0) + n
     first[id] = first[id] or i
@@ -2318,8 +2349,13 @@ function CW.ForwardNeeds(last)
       local mk = st.make and st.make[id]
       local ir = mk and K.Known.Recipe(mk.spell)
       if ir then
-        local n = math.ceil(mk.per * crafts - 1e-9)
-        for k = 1, #ir.reagents, 2 do add(ir.reagents[k], ir.reagents[k + 1] * n, i) end
+        -- what you hold of it is used first: only the rest is made, and only that rest's materials are needed
+        local bags, bank, mail = CW.Held(id)
+        local have = math.max(0, math.min(qty, bags + bank + mail - (used[id] or 0)))
+        used[id] = (used[id] or 0) + have
+        if have > 0 then add(id, have, i) end
+        local n = have < qty and math.ceil(mk.per * crafts * (qty - have) / qty - 1e-9) or 0
+        if n > 0 then for k = 1, #ir.reagents, 2 do add(ir.reagents[k], ir.reagents[k + 1] * n, i) end end
       else
         add(id, qty, i)
       end
@@ -3011,7 +3047,7 @@ function CW.Action()
     local sub = "Skill " .. st.from .. " to " .. st.to
     if st.job then
       local j = CW.Job()
-      sub = j and ("To sell: " .. (j.done or 0) .. " of " .. j.n .. " made") or "To sell"
+      sub = j and ("To sell: " .. CW.JobMade(j) .. " of " .. j.n .. " made") or "To sell"
     end
     if c.batch < c.need then
       if c.room < c.need and c.room <= c.canMake then sub = "Bags hold " .. c.batch .. " of " .. c.need .. ". Sell, then press again."
