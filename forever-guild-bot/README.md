@@ -64,7 +64,7 @@ The recipe list (about 2,500 recipes) and what each makes come from Blizzard's s
 
 ## Running it on the Forge
 
-The Forge is Windows. The bot runs as the scheduled task `ForeverGuildBot` (starts at logon, restarts if it exits with an error). Logs go to `forge-setup\bot.log` next to the repo, outside it.
+The Forge is Windows. The bot runs as the scheduled task `ForeverGuildBot` (starts at logon; the launcher restarts it whenever it exits, and a watchdog task checks every 5 minutes; see `docs/OPERATIONS.md`). Logs go to `forge-setup\bot.log` next to the repo, outside it.
 
 ## Known unknowns
 

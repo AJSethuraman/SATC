@@ -2502,6 +2502,7 @@ def test_an_addon_zips_from_main_into_the_folder_wow_expects_and_its_build_follo
     assert A.toc(g, tmp_path, "main")["Interface"] == "16001"
     steps = A.install_steps(g, "16001")
     assert "AddOns\\Gizmo\\Gizmo.toc" in steps and "`/gizmo`" in steps and "16001" in steps
+    assert "`/reload`" in steps and "quit" not in steps.lower()        # owner, 6 Dec 2026: a reload picks it up
 
 
 def test_nothing_is_offered_but_the_guild_list():

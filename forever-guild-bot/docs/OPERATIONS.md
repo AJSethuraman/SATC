@@ -13,12 +13,13 @@ No secret appears in this file and none should: tokens live only in `.env`.
 | Database | `guildbot.sqlite3` in the same folder (WAL mode, gitignored). **Backed up nightly** at 3:30 AM by the scheduled task **ForeverGuildBotBackup** (`forge-setup\backup_db.py`, Python's SQLite backup, safe while the bot runs, integrity-checked, last 14 kept in `forge-setup\backups\guildbot-YYYY-MM-DD.sqlite3`). Run it by hand any time with `Start-ScheduledTask ForeverGuildBotBackup` before a risky change. Restore: stop the bot (see below), copy a backup over `guildbot.sqlite3`, start it |
 | Log | `C:\Users\ajish\forge-setup\bot.log` (appended forever; the bot's own output and every Blizzard request) |
 | Launcher | `C:\Users\ajish\forge-setup\run-bot.cmd` |
-| Persistence | Windows scheduled task **ForeverGuildBot**: runs at logon, restarts every minute if it dies (999 tries), no time limit |
+| Persistence | Three layers, all tested 2026-12-06 by killing the bot. (1) Task **ForeverGuildBot** starts the launcher at logon in a hidden console (`conhost --headless`), so there is no window to close by accident. (2) `run-bot.cmd` loops: when the bot exits it logs `run-bot: bot exited` and starts it again 30 seconds later. (3) Task **ForeverGuildBotWatchdog** runs `forge-setup\watchdog-bot.ps1` every 5 minutes: if no bot process exists it starts the task, and if `bot.log` has been silent for 90 minutes (the hourly sync always writes) it kills the bot so the loop restarts it. Both log as `watchdog:`. The task's own "restart on failure" setting does **not** cover a bot that started and later died: it went down for 12 hours on 2026-12-06 that way |
+| Stop it on purpose | Create `C:\Users\ajish\forge-setup\bot.paused`, then kill the bot (command below). The loop and the watchdog both leave it down while that file exists. Delete the file to let it come back |
 | One-off scripts | `C:\Users\ajish\forge-setup\*.py`: Discord REST jobs (make a channel or role, edit the pinned post, clean test raids) and `patch_*.py` edit scripts. They read the token from `.env` and print nothing secret. Copy their pattern, never their output |
 
 ## Restart the bot (the part that is easy to get wrong)
 
-`Stop-ScheduledTask` does **not** kill the Python process. Kill it, then start the task:
+`Stop-ScheduledTask` does **not** kill the Python process. Kill it; the launcher loop starts it again within 30 seconds (`Start-ScheduledTask` below is a no-op while the loop runs, and starts it if the loop is gone):
 
 ```powershell
 Get-CimInstance Win32_Process -Filter "Name like 'python%'" | Where-Object { $_.CommandLine -like '*guildbot*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }

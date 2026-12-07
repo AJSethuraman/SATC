@@ -326,14 +326,14 @@ def has_release(full: FullRelease, build: str | None, version: str | None) -> bo
 def install_steps(addon: Addon, interface: str | None) -> str:
     folder = addon.name
     steps = [
-        "1. Quit WoW completely (new add-ons are only picked up when the game starts).",
-        f"2. Unzip **{folder}.zip** into `World of Warcraft\\_forever_\\Interface\\AddOns\\`. "
+        f"1. Unzip **{folder}.zip** into `World of Warcraft\\_forever_\\Interface\\AddOns\\`. "
         f"You should end up with `AddOns\\{folder}\\{folder}.toc`. If you see `AddOns\\{folder}\\{folder}\\`, "
         "move the inner folder up one level: that is the usual reason an add-on doesn't show.",
-        f"3. Start WoW. At character select click **AddOns** and tick **{addon.title}**. If it says *out of date*, "
-        "tick **Load out of date AddOns**.",
+        "2. Already in game? Type `/reload`. No need to close WoW.",
+        f"3. Not showing? In the **AddOns** list at character select, tick **{addon.title}**. If it says "
+        "*out of date*, tick **Load out of date AddOns**.",
         f"4. In game type `{addon.start}`.",
-        "**Updating:** quit WoW, delete the old folder, unzip the new one. Your saved progress is kept (it lives in WTF, not AddOns).",
+        "**Updating:** delete the old folder, unzip the new one, then `/reload`. Your saved progress is kept (it lives in WTF, not AddOns).",
     ]
     if interface:
         steps.append(f"-# Built for game version {interface}.")

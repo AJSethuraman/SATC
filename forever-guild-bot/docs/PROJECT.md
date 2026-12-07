@@ -78,6 +78,7 @@ Players connect Discord to characters with `/link`; the main character is the on
 - Account summary (user token) can lag the character profile by 20 to 40 minutes.
 - Public character lookups returned 404 on launch day (Nov 4); later reports say they work. Re-tested 2026-11-11: they work (see Verified).
 - Forever shares Mainline UI architecture and Midnight's addon restrictions (secrets). Addons cannot read the combat log in Forever, per the DOINK addon page.
+- A new or updated add-on is picked up by `/reload`; WoW does not have to be closed (the owner, in game, 6 Dec 2026). `/addons` install steps say so.
 - Blizzard's native Discord guild-chat link (patch 12.1) also works in Forever. A bot in the linked channel could read guild chat (our inference; untested).
 
 **Unverified. Test first:**
