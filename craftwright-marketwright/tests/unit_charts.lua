@@ -275,6 +275,29 @@ UIParent.GetHeight = function() return 2000 end
 CW.UI.ShowChart(rows[1], "week")
 check(CF.scale == 1, "room to spare: full size")
 UIParent.GetHeight = realUIH
+-- where it opens beside the window that asked: right of it, else left, else under, else over; put there, not attached
+-- (the owner, 6 Dec 2026: "i dont want windows to be straight up linked")
+local function at(xy, wx, wy) return xy[1] == wx and xy[2] == wy end
+check(at({ MC.Spot(100, 400, 660, 900, 560, 700, 1920, 1080) }, 666, 900), "room on the right: right of it, tops level")
+check(at({ MC.Spot(1300, 400, 1860, 900, 560, 700, 1920, 1080) }, 734, 900), "none on the right: left of it")
+check(at({ MC.Spot(300, 800, 860, 1000, 560, 700, 1366, 1080) }, 300, 794), "none either side: under it")
+check(at({ MC.Spot(300, 100, 860, 300, 560, 700, 1366, 1080) }, 300, 1006), "none under: over it")
+check(at({ MC.Spot(400, 200, 960, 900, 560, 700, 1366, 1080) }, 806, 900), "room for none: the side with the most, overlapping least")
+check(at({ MC.Spot(100, 0, 660, 500, 560, 700, 1920, 1080) }, 666, 700), "kept on screen: its top no lower than its height")
+local asker = CreateFrame("Frame", "AskerFrame", UIParent)
+asker:SetPoint("TOPLEFT")
+asker.GetLeft, asker.GetBottom, asker.GetRight, asker.GetTop = function() return 100 end, function() return 400 end, function() return 660 end, function() return 900 end
+asker.GetEffectiveScale = function() return 1 end
+local realUW, realUH2, realCFS = UIParent.GetWidth, UIParent.GetHeight, CF.GetEffectiveScale
+UIParent.GetWidth, UIParent.GetHeight = function() return 1920 end, function() return 1080 end
+CF.GetEffectiveScale = function() return 1 end
+CF:Hide()
+MC.Show(2853, { anchor = asker }, "week")
+local p1, rel, p2, px, py = CF:GetPoint()
+check(#CF.points == 1 and p1 == "TOPLEFT" and rel == UIParent and p2 == "BOTTOMLEFT" and px == 666 and py == 900,
+  "opened beside the asker, placed on the screen and not attached to it (got " .. tostring(p1) .. " " .. tostring(rel == asker and "asker" or rel == UIParent and "screen" or rel) .. " " .. tostring(px) .. ", " .. tostring(py) .. ")")
+UIParent.GetWidth, UIParent.GetHeight, CF.GetEffectiveScale = realUW, realUH2, realCFS
+asker:Hide()
 -- any item: its own chart, opened from a right-click at the auction house, Ctrl+right-click anywhere, or /mw price
 ITEMS[3355] = { name = "Wild Steelbloom", icon = 1, stack = 20, sell = 1 }
 local oldItem = MW.Item

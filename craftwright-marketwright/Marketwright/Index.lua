@@ -122,10 +122,23 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- The window
 
+-- An item's name, or nil until the game has it: never "Item 1234" (the owner, 6 Dec 2026: "item #s are
+-- unacceptable"). Names seen before are kept (Flips.lua's MarketwrightDB names); one the game hasn't loaded is asked
+-- for, and the window drawn again when it comes (GET_ITEM_INFO_RECEIVED, below). Until then it's left off the list.
+X.waiting = {}
 function X.ItemName(id)
-  local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)
-  if not name and GetItemInfo then name = GetItemInfo(id) end
-  return name or ("Item " .. id)
+  local F = MW.Flips
+  local name
+  if F and F.ItemName then
+    name = F.ItemName(id)
+    if name == "Item " .. id or name == "?" then name = nil end
+  else
+    name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)
+    if not name and GetItemInfo then name = GetItemInfo(id) end
+    if not name and C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+  end
+  if not name then X.waiting[id] = true end   -- Flips.ItemName has asked the game for it
+  return name
 end
 
 local Kit = MW.Kit
@@ -146,7 +159,7 @@ local function Ago(t) return MW.Ago and MW.Ago(t) or "" end
 local function Build()
   wf = Kit.Window("MarketwrightMarket", W, 480, "Market")
   -- a place on screen: Kit.Window gives none, and a frame with none isn't drawn (6 Dec 2026: "/mw market" did nothing)
-  wf:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
+  wf:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -60, -120)   -- to the right, so an item's page has room beside it
   wf.line1 = Text(wf, "GameFontHighlightSmall", IW, "LEFT", T.dim)
   wf.line1:SetPoint("TOPLEFT", P, -44)
   wf.allName = Text(wf, "GameFontNormalLarge", 120, "LEFT", T.text)
@@ -227,7 +240,7 @@ local function Build()
         local mv = self.mv
         if not mv then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(X.ItemName(mv.id), 1, 1, 1)
+        GameTooltip:SetText(X.ItemName(mv.id) or "", 1, 1, 1)
         GameTooltip:AddLine("Typical " .. MW.Money(mv.now) .. " now, usual " .. MW.Money(mv.usual) .. ": " .. X.Pct(mv.ratio) .. ".", 0.8, 0.8, 0.8, true)
         GameTooltip:AddLine(MW.Money(mv.gold) .. " of it trades a day at its usual price. " .. mv.kind .. ".", 0.8, 0.8, 0.8, true)
         if mv.bought then
@@ -286,7 +299,9 @@ function X.Show()
       Fit(r.gold, MW.Money(g.gold))
       Color(r.gold, T.dim)
       local top = g.top
-      Fit(r.mover, top and (ItemName(top.id) .. " " .. X.Pct(top.ratio)) or "")
+      local topName = top and ItemName(top.id)
+      if not topName then top = nil end
+      Fit(r.mover, top and (topName .. " " .. X.Pct(top.ratio)) or "")
       Color(r.mover, top and (top.bought and T.warn or Tone(top.ratio)) or T.dim)
       -- the bar: from the usual to the group, as far as half again either way
       local off = math.max(-BAR_SPAN, math.min(BAR_SPAN, g.value / 100 - 1))
@@ -307,7 +322,7 @@ function X.Show()
   local k = X.shownKind
   local function pick(list)
     local out = {}
-    for _, mv in ipairs(list or {}) do if not k or mv.kind == k then out[#out + 1] = mv end end
+    for _, mv in ipairs(list or {}) do if (not k or mv.kind == k) and ItemName(mv.id) then out[#out + 1] = mv end end
     return out
   end
   local up, down = pick(d and d.up), pick(d and d.down)
@@ -336,4 +351,17 @@ function X.Show()
 end
 
 function X.Shown() return wf and wf:IsShown() or false end
+
+-- a name the window was waiting on has come: drawn again, once for a burst of them
+local redraw = false
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+ev:SetScript("OnEvent", function(_, _, id)
+  if not (id and X.waiting[id]) then return end
+  X.waiting[id] = nil
+  if redraw or not X.Shown() then return end
+  redraw = true
+  local function again() redraw = false if X.Shown() then X.Show() end end
+  if C_Timer and C_Timer.After then C_Timer.After(0.3, again) else again() end
+end)
 function X.Frame() return wf end

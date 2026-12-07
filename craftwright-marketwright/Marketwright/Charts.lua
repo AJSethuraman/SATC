@@ -634,18 +634,48 @@ local function Build()
   end
 end
 
--- Where it opens: under the frame that asked, beside the auction house window, or in the middle. Once open, it stays
+-- Where a window w by h goes beside another (l, b, r, t), on a screen sw by sh, all in screen pixels: right of it,
+-- else left, else under, else over; with room for none, the side with the most, overlapping the least. Its left and
+-- top.
+C.GAP = 6
+function C.Spot(l, b, r, t, w, h, sw, sh)
+  local g = C.GAP
+  local function top(y) return math.max(h, math.min(sh, y)) end
+  local function left(x) return math.max(0, math.min(sw - w, x)) end
+  if r + g + w <= sw then return r + g, top(t) end
+  if l - g - w >= 0 then return l - g - w, top(t) end
+  if b - g - h >= 0 then return left(l), b - g end
+  if t + g + h <= sh then return left(l), t + g + h end
+  if sw - r >= l then return sw - w, top(t) end
+  return 0, top(t)
+end
+
+-- Where it opens: beside the window that asked, else beside the auction house window, else in the middle. Put there,
+-- not attached to it: moving one doesn't drag the other, and they don't open on top of each other (the owner, 6 Dec
+-- 2026, of the Market window and an item's page: "i dont want windows to be straight up linked"). Once open, it stays
 -- where you put it.
+local function Rect(f)
+  if not (f and f.IsVisible and f:IsVisible() and f.GetLeft and f:GetLeft() and f:GetTop()) then return nil end
+  local s = f:GetEffectiveScale()
+  return f:GetLeft() * s, f:GetBottom() * s, f:GetRight() * s, f:GetTop() * s
+end
 local function Place(anchor)
   if cf:IsShown() then return end
   cf:ClearAllPoints()
-  if anchor and anchor.IsShown and anchor:IsShown() then cf:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -6) return end
-  for _, ah in ipairs({ _G.HammerpriceFrame, _G.AuctionHouseFrame, _G.AuctionFrame }) do
-    if ah and ah.IsVisible and ah:IsVisible() and ah.GetRight and ah:GetRight() and UIParent.GetRight and UIParent:GetRight()
-       and ah:GetRight() * ah:GetEffectiveScale() + CH_W * cf:GetEffectiveScale() + 8 < UIParent:GetRight() * UIParent:GetEffectiveScale() then
-      cf:SetPoint("TOPLEFT", ah, "TOPRIGHT", 6, 0)
-      return
+  local l, b, r, t = Rect(anchor)
+  if not l then
+    for _, ah in ipairs({ _G.HammerpriceFrame, _G.AuctionHouseFrame, _G.AuctionFrame }) do
+      l, b, r, t = Rect(ah)
+      if l then break end
     end
+  end
+  local us = UIParent.GetEffectiveScale and UIParent:GetEffectiveScale() or 1
+  local sw, sh = UIParent.GetWidth and UIParent:GetWidth(), UIParent.GetHeight and UIParent:GetHeight()
+  if l and sw and sh and sw > 0 and sh > 0 then
+    local s = cf:GetEffectiveScale()
+    local x, y = C.Spot(l, b, r, t, cf:GetWidth() * s, cf:GetHeight() * s, sw * us, sh * us)
+    cf:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / s, y / s)
+    return
   end
   cf:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
 end

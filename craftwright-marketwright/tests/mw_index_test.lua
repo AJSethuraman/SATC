@@ -159,5 +159,23 @@ check(opened == 10513, "a mover's page")
 wf.up[1].scripts.OnEnter(wf.up[1])
 local tip = table.concat(TIP, " / ")
 check(tip:find("Typical 88c now, usual 11c: 8x.", 1, true) and tip:find("Bought out", 1, true), "its tooltip (got " .. tip .. ")")
+-- a name the game hasn't loaded: never "Item 2450" (the owner, 6 Dec 2026: "item #s are unacceptable"); left off
+-- until it comes, asked for, and the window drawn again when it does
+local realName = ITEMS[2450].name
+ITEMS[2450].name = nil
+if MarketwrightDB.flips and MarketwrightDB.flips.names then MarketwrightDB.flips.names[2450] = nil end
+local asked = {}
+local realReq = C_Item.RequestLoadItemDataByID
+C_Item.RequestLoadItemDataByID = function(id) asked[id] = true end
+X.Show()
+local any = false
+for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text:find("Item %d") then any = fs.text end end
+check(not any, "no item numbers on screen (got " .. tostring(any) .. ")")
+check(moverNames("up") == "Mithril Gyro-Shot,Mageroyal,Iron Bar,Healing Potion" and asked[2450], "the unnamed one left off and asked for (got " .. moverNames("up") .. ")")
+ITEMS[2450].name = realName
+FireEvent("GET_ITEM_INFO_RECEIVED", 2450, true)
+Advance(0.5)
+check(moverNames("up") == "Mithril Gyro-Shot,Mageroyal,Briarthorn,Iron Bar,Healing Potion", "its name came: on the list again (got " .. moverNames("up") .. ")")
+C_Item.RequestLoadItemDataByID = realReq
 
 print(fails == 0 and "INDEX OK" or ("INDEX FAILS " .. fails))
