@@ -205,6 +205,13 @@ MC.Show(858, nil, "days")
 tx, ex, fss = Texts()
 check(ex["SELL"] and ex["PRICE, LAST 3 DAYS"] and not ex["PRICE, THIS WEEK"], "3 days: the page, the price over 3 days")
 Fits(fss, "days")
+-- with the Forge's every-scan prices: each scan on the typical line, a spike in the middle included
+local hiBefore = PG.price.dataHi
+local realScans = MW.ForgeScans
+MW.ForgeScans = function(id) if id == 858 then return { { SERVER - 7200, 90 }, { SERVER - 3600, 150 }, { SERVER - 1800, 92 } } end end
+MC.Show(858, nil, "days")
+check(PG.forgeScans and PG.price.dataHi == 150 and hiBefore < 150, "the Forge's scans drawn, its 1s 50c spike too (got " .. tostring(PG.price.dataHi) .. ")")
+MW.ForgeScans = realScans
 -- the window remembers, and the Week button switches back
 MC.Show(858, nil, "table")
 MC.Show(858)

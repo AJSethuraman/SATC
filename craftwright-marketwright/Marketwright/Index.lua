@@ -93,6 +93,45 @@ X.SAY = {
 -- The figures
 
 -- One item's figures, worked out once a Compute: nil when the Forge has no price for it.
+-- A good's day as the Forge's scans saw it (MW.ForgeScans), not only its last scan and its middle: today's lowest and
+-- highest price and when, how many scans, and how long the last price has held. lone: the last scan is the only one at
+-- its price and over X.LONE% off the scan before, so it's one scan's reading and the next may undo it. On 7 Dec 2026
+-- Vulture Gizzard's last scan said 2g 19s after a day at 3g 50s (the owner: "if the price truly seemed to be 3.5g at
+-- one point, spikes, smoothing, etc is the kind of data is potentially useful"). nil without today's scans.
+X.LONE = 25   -- % off the scan before, the last scan alone at its price
+X.HELD = 10   -- % a scan can be off the last and still be the same price
+function X.Path(pts, today)
+  if not (pts and today) then return nil end
+  local day = {}
+  for _, q in ipairs(pts) do if math.floor(q[1] / 86400) == today then day[#day + 1] = q end end
+  if #day == 0 then return nil end
+  local h = { n = #day, last = day[#day][2], at = day[#day][1], lo = day[1][2], hi = day[1][2], tlo = day[1][1], thi = day[1][1] }
+  for _, q in ipairs(day) do
+    if q[2] < h.lo then h.lo, h.tlo = q[2], q[1] end
+    if q[2] > h.hi then h.hi, h.thi = q[2], q[1] end
+  end
+  -- back through the scans, yesterday's too, while each is within X.HELD% of the last
+  local k = #pts
+  while k > 1 and math.abs(pts[k - 1][2] / h.last - 1) * 100 <= X.HELD + EPS do k = k - 1 end
+  h.since, h.held = pts[k][1], #pts - k + 1
+  if h.held == 1 and #pts >= 2 and math.abs(h.last / pts[#pts - 1][2] - 1) * 100 > X.LONE + EPS then
+    h.lone, h.before = true, pts[#pts - 1][2]
+  end
+  return h
+end
+
+-- The card's line for it.
+function X.PathText(h)
+  if not h then return nil end
+  local M = MW.Money
+  if h.lone then return "One scan's reading: the scan before said " .. M(h.before) .. "." end
+  if h.n == 1 then return "One scan today, " .. MW.Ago(h.at) .. "." end
+  if h.lo == h.hi then return "Today " .. M(h.lo) .. " at all " .. h.n .. " scans." end
+  local held = (h.held > h.n and "At this price since yesterday.") or (h.held == 1 and "The last scan moved it.")
+    or ("The last " .. h.held .. " at this price.")
+  return "Today " .. M(h.lo) .. " to " .. M(h.hi) .. " over " .. h.n .. " scans. " .. held
+end
+
 local function Good(c, id)
   local g = c.cache[id]
   if g ~= nil then return g or nil end
@@ -125,6 +164,7 @@ local function Good(c, id)
       g.moved = (g.p and sold) and (g.now - g.was) * sold or nil
       g.why = X.Signal(g.p, g.lp)
       g.sec = X.Kind(id)
+      g.path = X.Path(MW.ForgeScans and MW.ForgeScans(id), c.today)
     end
   end
   c.cache[id] = g
@@ -700,7 +740,7 @@ local function BuildSectors(p)
   p.head = Head(p)
   -- a good's card
   local cd = CreateFrame("Frame", nil, p)
-  cd:SetSize(IW, 126)
+  cd:SetSize(IW, 142)
   Kit.Fill(cd, "BACKGROUND", T.white, 0.03)
   Kit.Border(cd, T.line)
   cd.name = Text(cd, "GameFontNormal", IW - 140, "LEFT", T.text)
@@ -725,21 +765,24 @@ local function BuildSectors(p)
     s.sub:SetPoint("TOPLEFT", 8 + (i - 1) * sw, -54)
     cd.stats[i] = s
   end
+  -- today's path: its range over the scans, or that the price is one scan's reading (X.Path)
+  cd.path = Text(cd, "GameFontHighlightSmall", IW - 16, "LEFT", T.dim)
+  cd.path:SetPoint("TOPLEFT", 8, -70)
   cd.badgeBg = Tex(cd, "ARTWORK", T.dim, 0.18)
   cd.badgeBg:SetSize(86, 14)
-  cd.badgeBg:SetPoint("TOPLEFT", 8, -70)
+  cd.badgeBg:SetPoint("TOPLEFT", 8, -86)
   cd.badge = Text(cd, "GameFontHighlightSmall", 86, "CENTER", T.dim)
-  cd.badge:SetPoint("TOPLEFT", 8, -71)
+  cd.badge:SetPoint("TOPLEFT", 8, -87)
   cd.say = Text(cd, "GameFontHighlightSmall", IW - 120, "LEFT", T.dim)
-  cd.say:SetPoint("TOPLEFT", 100, -71)
+  cd.say:SetPoint("TOPLEFT", 100, -87)
   cd.spreadsHead = Text(cd, "GameFontNormalSmall", IW - 16, "LEFT", T.faint)
-  cd.spreadsHead:SetPoint("TOPLEFT", 8, -90)
+  cd.spreadsHead:SetPoint("TOPLEFT", 8, -106)
   Fit(cd.spreadsHead, "SPREADS IT'S PART OF")
   cd.spreads = {}
   for i = 1, 3 do
     local b = CreateFrame("Button", nil, cd)
     b:SetSize(IW - 16, 13)
-    b:SetPoint("TOPLEFT", 8, -103 - (i - 1) * 13)
+    b:SetPoint("TOPLEFT", 8, -119 - (i - 1) * 13)
     b.hi = Kit.Fill(b, "HIGHLIGHT", T.white, 0.05)
     b.what = Text(b, "GameFontHighlightSmall", IW - 16 - 250, "LEFT", T.text)
     b.what:SetPoint("LEFT", 0, 0)
@@ -778,6 +821,8 @@ local function CardOf(p, d, g)
   local s = cd.stats
   Fit(s[1].value, MW.Money(g.now) .. " " .. Paint(X.PctText(g.p), Tone(g.p)))
   Fit(s[1].sub, "yesterday " .. (g.was and MW.Money(g.was) or "-"))
+  Fit(cd.path, X.PathText(g.path) or ((MW.ForgeScans and MW.ForgeScans(g.id)) and "No scan today has it." or "The Forge hasn't sent each scan's price yet."))
+  Ink(cd.path, (g.path and g.path.lone) and T.warn or T.dim)
   Fit(s[2].value, MW.Commas(Round(g.sold or 0)))
   Fit(s[2].sub, X.Gold(g.gold) .. " of it")
   Fit(s[3].value, Paint(MW.Commas(g.listed or 0) .. " · " .. X.Span(g.cover), CoverTone(g.cover)))
@@ -819,7 +864,7 @@ local function CardOf(p, d, g)
   cd.spreadsHead:SetShown(any)
   local n = 0
   for _, b in ipairs(cd.spreads) do if b:IsShown() then n = n + 1 end end
-  cd:SetHeight(any and (106 + n * 13) or 90)
+  cd:SetHeight(any and (122 + n * 13) or 106)
 end
 
 local function DrawSectors(p, d)
@@ -868,7 +913,7 @@ local function DrawSectors(p, d)
   for _, g in ipairs(list) do
     entries[#entries + 1] = {
       cells = { name = { (ItemName(g.id) or "") .. (a and ("  " .. Paint(g.sec, T.faint)) or "") },
-                now = { MW.Money(g.now), T.dim }, p = { X.PctText(g.p), Tone(g.p) }, sold = { X.Many(g.sold), T.dim },
+                now = { MW.Money(g.now), (g.path and g.path.lone) and T.warn or T.dim }, p = { X.PctText(g.p), Tone(g.p) }, sold = { X.Many(g.sold), T.dim },
                 cover = { X.Many(g.listed) .. " · " .. X.Span(g.cover), CoverTone(g.cover) },
                 why = { g.why or "-", tone = SIGNAL_TONE[g.why] } },
       on = st.item == g.id,

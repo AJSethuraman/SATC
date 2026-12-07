@@ -566,6 +566,48 @@ do
   end
 end
 
+-- One item's price at each full scan the Forge has of today and yesterday: an array of { t, typical }, oldest first,
+-- or nil when it sent none (an older Forge). The brain's field is s = "t0:p,m:p,m:,..." (docs/forge-link.md): t0 the
+-- first scan's time, m each later one's minutes after it, p left empty when it's the price of the scan before. It's
+-- what shows a day's path, not only its middle: whether a price held, swung, or is one scan's reading.
+do
+  local cache = { got = {} }
+
+  local function Parse(s)
+    if type(s) ~= "string" or s == "" then return nil end
+    local out, t0, prev = {}, nil, nil
+    for a, p in (s .. ","):gmatch("(%d+):(%d*),") do
+      local t
+      if not t0 then t0 = tonumber(a) t = t0 else t = t0 + 60 * tonumber(a) end
+      local price = tonumber(p) or prev
+      if not price then return nil end
+      out[#out + 1] = { t, price }
+      prev = price
+      if #out > 200 then return nil end
+    end
+    if #out == 0 then return nil end
+    return out
+  end
+
+  function MW.ForgeScans(id)
+    local items = MW.ForgeItems()
+    if not items then return nil end
+    local br = MW.Brain
+    local at = br and br.at
+    if cache.items ~= items or cache.brain ~= br or cache.at ~= at then
+      cache.items, cache.brain, cache.at, cache.got = items, br, at, {}
+    end
+    id = tonumber(id) or id
+    local got = cache.got[id]
+    if got == nil then
+      local e = items[id]
+      got = type(e) == "table" and Parse(e.s) or false
+      cache.got[id] = got
+    end
+    return got or nil
+  end
+end
+
 -- How many of an item sell in a day, and how many hours of watching that's from. Once the Forge has figures for this
 -- auction house, only the Forge's (MW.ForgeSold): comparing full scans 15 minutes or more apart counts every listing
 -- cancelled or run out as sold, and on 6 Dec said Blinding Powder sold 9,214 a day. The owner: "I don't want to keep

@@ -276,4 +276,62 @@ dz = X.Compute()
 gz = dz and dz.Good(8396)
 check(gz and gz.listed == nil and gz.lt == nil and gz.now == 21944 and gz.was == 21000, "no figure today: no supply, the last price")
 
+-- the day's path from the Forge's scans (X.Path): its range, how long the price held, and a last scan that stands alone
+local D0 = TODAY * 86400
+local function P(...) local t = {} for i, v in ipairs({ ... }) do t[i] = v end return t end
+-- Vulture Gizzard's day: 3g 50s all morning, then 2g 19s at the last scan alone
+local giz = { P(D0 - 30000, 21569), P(D0 + 30000, 35000), P(D0 + 32000, 35000), P(D0 + 36000, 34800), P(D0 + 40000, 35000),
+              P(D0 + 44000, 35500), P(D0 + 56580, 21944) }
+local h = X.Path(giz, TODAY)
+check(h and h.n == 6 and h.lo == 21944 and h.hi == 35500 and h.thi == D0 + 44000 and h.last == 21944 and h.lone and h.before == 35500
+  and h.held == 1, "the Gizzard's day: 6 scans, 2g 19s to 3g 55s, the last one alone")
+check(X.PathText(h) == "One scan's reading: the scan before said 3g 55s.", "and the card says so (got " .. tostring(X.PathText(h)) .. ")")
+-- a second scan at the new price: it held, so it's not one scan's reading
+giz[#giz + 1] = P(D0 + 60000, 22100)
+h = X.Path(giz, TODAY)
+check(h and not h.lone and h.held == 2 and h.since == D0 + 56580 and h.n == 7, "a second scan agrees: not alone, held 2 scans")
+check(X.PathText(h) == "Today 2g 19s to 3g 55s over 7 scans. The last 2 at this price.", "its line (got " .. tostring(X.PathText(h)) .. ")")
+-- within 10% of the last counts as the same price; a move under 25% isn't one scan's reading
+h = X.Path({ P(D0 + 100, 10000), P(D0 + 200, 10900), P(D0 + 300, 10000) }, TODAY)
+check(h and h.held == 3 and not h.lone, "within 10%: the same price, held 3")
+h = X.Path({ P(D0 + 100, 10000), P(D0 + 200, 10000), P(D0 + 300, 12400) }, TODAY)
+check(h and h.held == 1 and not h.lone and X.PathText(h) == "Today 1g to 1g 24s over 3 scans. The last scan moved it.", "24% up: moved, not alone (got " .. tostring(X.PathText(h)) .. ")")
+h = X.Path({ P(D0 + 100, 10000), P(D0 + 200, 10000), P(D0 + 300, 12600) }, TODAY)
+check(h and h.lone and h.before == 10000, "26% up, alone: one scan's reading")
+h = X.Path({ P(D0 + 100, 10000), P(D0 + 200, 7400) }, TODAY)
+check(h and h.lone, "26% down, alone: one scan's reading too")
+-- flat all day, held since yesterday, one scan today, none today
+h = X.Path({ P(D0 + 100, 5000), P(D0 + 200, 5000), P(D0 + 300, 5000) }, TODAY)
+check(X.PathText(h) == "Today 50s at all 3 scans.", "flat all day")
+h = X.Path({ P(D0 - 500, 5000), P(D0 + 200, 5000), P(D0 + 300, 5200) }, TODAY)
+check(h.held == 3 and X.PathText(h) == "Today 50s to 52s over 2 scans. At this price since yesterday.", "held since yesterday (got " .. tostring(X.PathText(h)) .. ")")
+h = X.Path({ P(D0 - 500, 5000), P(D0 + 200, 5000) }, TODAY)
+check(h.n == 1 and X.PathText(h):find("^One scan today, "), "one scan today")
+check(X.Path({ P(D0 - 500, 5000) }, TODAY) == nil and X.Path(nil, TODAY) == nil, "no scan today: nothing")
+-- from the brain's field (MW.ForgeScans) to the card: the Gizzard again, as the Forge writes it
+FORGE = {}
+local t0 = D0 - 30000
+local mins = {}
+for i = 2, 7 do mins[#mins + 1] = math.floor((giz[i][1] - t0) / 60) .. ":" .. (giz[i][2] ~= giz[i - 1][2] and giz[i][2] or "") end
+FORGE[8396] = { sold = 316.9, hrs = 40.9, usual = 23360, udays = 2, typ = 21944, low = 21944, listed = 756,
+                d = "20793:21569:365,20794:35000:180", s = t0 .. ":21569," .. table.concat(mins, ",") }
+local sc = MW.ForgeScans(8396)
+check(sc and #sc == 7 and sc[1][1] == t0 and sc[1][2] == 21569 and sc[3][2] == 35000 and sc[7][2] == 21944
+  and sc[7][1] == t0 + 60 * math.floor((D0 + 56580 - t0) / 60), "the brain's scans read back (MW.ForgeScans)")
+MW.Brain = { at = SERVER - 600, scans = 114, days = 2 }
+dz = X.Compute()
+gz = dz and dz.byId[8396]
+check(gz and gz.path and gz.path.lone and gz.path.n == 6, "the good carries its path")
+X.st.sectors.sector, X.st.sectors.item = gz and gz.sec, 8396
+X.Show("sectors")
+check(sp.card:IsVisible() and clean(sp.card.path.text) == "One scan's reading: the scan before said 3g 55s." and sp.card.path.tc and sp.card.path.tc[1] == Marketwright.Kit.T.warn[1] and sp.card.path.tc[2] == Marketwright.Kit.T.warn[2],
+  "the card says it's one scan's reading, in warning colour (got " .. clean(sp.card.path.text) .. ")")
+local ok2, cut2 = nothingCut()
+check(ok2, "nothing cut short with the path line (got " .. cut2 .. ")")
+-- an older Forge sends no scans: the card says so, nothing breaks
+FORGE[8396].s = nil
+MW.Brain = { at = SERVER - 300, scans = 114, days = 2 }
+X.Show("sectors")
+check(sp.card:IsVisible() and sp.card.path.text == "The Forge hasn't sent each scan's price yet.", "an older Forge: says so, no error (got " .. tostring(sp.card.path.text) .. ")")
+
 print(fails == 0 and "INDEX OK" or ("INDEX FAILS " .. fails))

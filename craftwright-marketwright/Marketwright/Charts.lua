@@ -1663,6 +1663,15 @@ function C.ShowPage(id, opts, mode, p, y)
       at[i] = k
       if pt.low then first = math.min(first, k) end
     end
+    -- the Forge's scans start the graph too, where they're earlier than this PC's
+    local fs = MW.ForgeScans and MW.ForgeScans(id)
+    for _, q in ipairs(fs or {}) do
+      if q[1] >= data.blocks[1].t and q[1] <= data.now then
+        local k = n
+        while k > 1 and q[1] < data.blocks[k].t do k = k - 1 end
+        first = math.min(first, k)
+      end
+    end
     local shown = {}
     for k = first, n do shown[#shown + 1] = data.blocks[k] end
     local m = #shown
@@ -1673,6 +1682,30 @@ function C.ShowPage(id, opts, mode, p, y)
         low[#low + 1], typ[#typ + 1], cost[#cost + 1] = { x, pt.low }, { x, pt.typical }, { x, pt.cost }
         if pt.low then npts = npts + 1 end
       end
+    end
+    -- the typical price at every scan the Forge has (MW.ForgeScans: yours, guildmates' and the collector's), from its
+    -- first on, not only this PC's newest of each 3 hours: a day's swings and a scan that stands alone show
+    if fs and #shown > 0 then
+      local from = math.max(fs[1][1], shown[1].t)
+      local mine, j = typ, 0
+      typ = {}
+      for i, pt in ipairs(data.prices) do   -- this PC's own, only before the Forge's first
+        if at[i] >= first then
+          j = j + 1
+          if pt.t < from then typ[#typ + 1] = mine[j] end
+        end
+      end
+      for _, q in ipairs(fs) do
+        if q[1] >= from and q[1] <= data.now then
+          local k = #shown
+          while k > 1 and q[1] < shown[k].t do k = k - 1 end
+          typ[#typ + 1] = { math.min(1, math.max(0, (k - 1 + (q[1] - shown[k].t) / C.BLOCK) / m)), q[2] }
+          npts = npts + 1
+        end
+      end
+      pg.forgeScans = true
+    else
+      pg.forgeScans = nil
     end
     pg.priceDays = shown
   else
