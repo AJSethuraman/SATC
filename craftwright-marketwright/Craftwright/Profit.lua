@@ -148,6 +148,44 @@ function P.DayCrafts(row)
   return math.max(1, math.ceil((row.slice or row.perDay or 1) / math.max(1, row.makes or 1)))
 end
 
+-- A price far over its usual: likely to fall back, so a test batch first, not a day's. The owner, 6 Dec 2026, on
+-- Gyro-Shot at 49c that had sat at 9 to 10c the day before: "this is the kind of info that would be useful to be able
+-- to have the tooltip tell you with deterministic rules". The usual is Marketwright's (History: a 14-day average,
+-- a step a day), and only from 3 days or more.
+-- nil, or { usual, days, times (the lowest over the usual), atUsual (profit each if it falls back to the usual),
+--           test (crafts for P.TEST_HOURS of your share of sales), testUnits (the same, in items) }
+P.SPIKE, P.SPIKE_DAYS, P.TEST_HOURS = 2, 3, 3
+function P.Spike(row)
+  local mw = MW()
+  if not (row and row.item and row.low and mw and mw.History and mw.History.Get) then return nil end
+  local ok, usual, _, _, days = pcall(mw.History.Get, row.item)
+  if not (ok and usual and usual > 0 and (days or 0) >= P.SPIKE_DAYS) then return nil end
+  if row.low < usual * P.SPIKE then return nil end
+  local s = { usual = usual, days = days, times = row.low / usual, atUsual = usual * 0.95 - (row.cost or 0) }
+  local per, makes = row.slice or row.perDay, math.max(1, row.makes or 1)
+  if per and per > 0 then
+    s.testUnits = math.max(1, math.ceil(per * P.TEST_HOURS / 24))
+    s.test = math.max(1, math.ceil(s.testUnits / makes))
+  end
+  return s
+end
+
+-- How many times its usual, in words: "4.5", "3" (to a tenth under 10, whole above).
+function P.SpikeTimes(s)
+  local tenths = s.times < 10 and math.floor(s.times * 10 + 0.5) or math.floor(s.times + 0.5) * 10
+  return tenths % 10 == 0 and string.format("%d", math.floor(tenths / 10)) or string.format("%.1f", tenths / 10)
+end
+
+-- The spike as words: "Lowest is 4.5 times its usual 11c".
+function P.SpikeText(s)
+  return "Lowest is " .. P.SpikeTimes(s) .. " times its usual " .. CW.Money(s.usual)
+end
+
+-- For the how-many box, short: "4.5 times its usual price: try 10".
+function P.SpikeHint(s, n)
+  return P.SpikeTimes(s) .. " times its usual price: try " .. n
+end
+
 function P.Order(row, crafts)
   local who = row and row.who and row.who[1]
   if not (who and who.name and row.spell and crafts and crafts > 0) then return nil end
@@ -409,6 +447,8 @@ function P.MakeCount(row)
   local up = (not row.haveUnknown and mw and mw.AH and mw.AH.Listed and mw.AH.Listed(row.item)) or 0
   local want = row.cooldown and row.makes or math.max(1, math.ceil(row.slice or row.perDay or 1))
   local n = math.max(0, want - up - (row.haveUnknown and 0 or CW.Count(row.item)))
+  local spike = P.Spike(row)
+  if spike and spike.testUnits then n = math.min(n, spike.testUnits) end   -- far over its usual: a test batch
   local held = (row.have or 0) * (row.makes or 1)
   if (row.profit or 0) <= 0 then return math.min(n, held), up end
   return math.min(n, held + P.BATCH), up

@@ -2219,12 +2219,24 @@ function UI.AskCount(row, anchor, forWho)
     -- crafts, not items: a day's share of its sales for them to make
     suggest = CW.Profit.DayCrafts(row)
     UI.Fit(K.title, "How many crafts for " .. K.forWho:gsub("%-.*$", "") .. "?")
-    UI.Fit(K.hint, "A day's sales: " .. suggest .. (suggest == 1 and " craft" or " crafts"))
+    local spike = CW.Profit.Spike(row)
+    if spike and spike.test and spike.test < suggest then
+      -- far over its usual: a test batch, not a day's
+      suggest = spike.test
+      SetColor(K.hint, T.warn)
+      UI.Fit(K.hint, CW.Profit.SpikeHint(spike, suggest))
+    else
+      SetColor(K.hint, T.faint)
+      UI.Fit(K.hint, "A day's sales: " .. suggest .. (suggest == 1 and " craft" or " crafts"))
+    end
     K.go:SetLabel("Add")
   else
     suggest = CW.Profit.MakeCount(row)
     UI.Fit(K.title, "How many to make?")
-    UI.Fit(K.hint, suggest > 0 and ("Suggested: " .. suggest) or "You have a day's worth already.")
+    local spike = CW.Profit.Spike(row)
+    SetColor(K.hint, spike and suggest > 0 and T.warn or T.faint)
+    UI.Fit(K.hint, suggest > 0 and (spike and CW.Profit.SpikeHint(spike, suggest)
+      or ("Suggested: " .. suggest)) or "You have a day's worth already.")
     K.go:SetLabel("Make")
   end
   K:ClearAllPoints()
@@ -2389,6 +2401,14 @@ local function MoneyTip(self)
   end
   Double("Profit each, buying the materials", CW.Money(row.profit), T.text, row.profit > 0 and T.good or T.bad)
   if row.margin then Double("Margin: profit over the materials' cost", math.floor(row.margin * 100 + 0.5) .. "%", T.text, T.good) end
+  local spike = CW.Profit.Spike(row)
+  if spike then
+    Line(CW.Profit.SpikeText(spike) .. " (" .. spike.days .. " days of prices): it may fall back.", T.warn)
+    local a = math.floor(spike.atUsual + 0.5)
+    Line("  At " .. CW.Money(spike.usual) .. ", each " .. (a >= 0 and ("makes " .. CW.Money(a)) or ("loses " .. CW.Money(-a))) .. "."
+      .. (spike.test and (" Try " .. spike.test .. (spike.test == 1 and " craft" or " crafts") .. " first: about "
+        .. CW.Profit.TEST_HOURS .. " hours of sales.") or ""), T.warn)
+  end
   if row.net and row.cost and row.net < row.cost - 0.5 then
     Double("Cost each, after what you hold", CW.Money(row.net) .. " (of " .. CW.Money(row.cost) .. ")", T.text, T.good)
   end
@@ -2917,7 +2937,7 @@ function UI.RenderMoney()
           SetColor(r.spend, grey or ((net and row.cost and net < row.cost - 0.5) and T.good or T.text))
           UI.Fit(r.spend, net and UI.ShortMoney(net) or "?")
         end
-        SetColor(r.each, grey or (row.fromHeld and T.accent or T.good))
+        SetColor(r.each, grey or (CW.Profit.Spike(row) and T.warn) or (row.fromHeld and T.accent or T.good))
         UI.Fit(r.each, UI.ProfitText(row.shown or row.profit, row.margin))
         if thenKey and tiers[i + moneyOffset] % 2 == 0 then r.band:Show() else r.band:Hide() end
         SetColor(r.sells, grey or T.text)

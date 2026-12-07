@@ -104,4 +104,58 @@ rb.scripts.OnClick(rb, "LeftButton")
 CraftwrightMoney:Hide()
 check(not K:IsShown(), "the list closing closes the box")
 
+-- a price far over its usual (CW.Profit.Spike): the tooltip says so, the profit turns a warning colour, and the box
+-- suggests a test batch (3 hours of sales: 40 a day is 5), not a day's. Bolts sell at 3s, cost 80c (linen at its typical 40c), usually 1s.
+local P = CW.Profit
+CW.UI.ShowMoney()
+rb = rowOf(2996)
+local plainColor, plainHint = rb.each.color, K.hint.color
+check(P.Spike(rb.row) == nil, "no history: no warning")
+check(P.MakeCount(rb.row) == 20, "no warning: a stack's worth beyond what you hold (got " .. P.MakeCount(rb.row) .. ")")
+local HIST = { 100, 300, SERVER, 5 }
+local realGet = MW.History.Get
+MW.History.Get = function(id) if id == 2996 then return unpack(HIST) end return realGet(id) end
+local s = P.Spike(rb.row)
+check(s and s.times == 3 and s.usual == 100 and math.abs(s.atUsual - 15) < 0.01 and s.test == 5 and s.testUnits == 5,
+  "3 times its usual 1s; at 1s each makes 15c; 5 to test (got " .. tostring(s and s.times) .. ", " .. tostring(s and s.test) .. ")")
+check(P.MakeCount(rb.row) == 5, "the suggestion: 5 to test (got " .. P.MakeCount(rb.row) .. ")")
+CraftwrightMoney:Hide()
+CW.UI.ShowMoney()
+rb = rowOf(2996)
+check(rb.each.color ~= plainColor, "the profit in a warning colour")
+rb.scripts.OnEnter(rb)
+tip = table.concat(TIP, "\n")
+check(tip:find("Lowest is 3 times its usual " .. CW.Money(100) .. " (5 days of prices): it may fall back.", 1, true), "the tooltip warns (got " .. tip .. ")")
+check(tip:find("At " .. CW.Money(100) .. ", each makes 15c. Try 5 crafts first: about 3 hours of sales.", 1, true), "and says what falling back means")
+rb.scripts.OnClick(rb, "LeftButton")
+check(K.eb:GetText() == "5" and K.hint.text == "3 times its usual price: try 5" and K.hint.color ~= plainHint,
+  "the box: 5 to test (got " .. tostring(K.eb:GetText()) .. ", " .. tostring(K.hint.text) .. ")")
+fitsAll()
+K:Hide()
+CW.UI.AskCount(rb.row, nil, true)
+check(K.eb:GetText() == "5" and K.hint.text == "3 times its usual price: try 5", "for a guildmate too: 5 crafts to test, not a day's 40 (got "
+  .. tostring(K.eb:GetText()) .. ")")
+fitsAll()
+K:Hide()
+-- usual 2s: the lowest under twice it, a loss if it falls back worded so
+HIST[1] = 200
+check(P.Spike(rb.row) == nil, "1.5 times its usual: no warning")
+HIST[1], HIST[4] = 100, 2
+check(P.Spike(rb.row) == nil, "2 days of prices: too few to say")
+HIST[4] = 5
+PRICES[2589] = { 120, 900, 125 }   -- linen at 1s 25c: 2s 50c a bolt, more than 1s brings back
+CraftwrightMoney:Hide()
+CW.UI.ShowMoney()
+rb = rowOf(2996)
+if rb then
+  rb.scripts.OnEnter(rb)
+  tip = table.concat(TIP, "\n")
+  check(tip:find("At " .. CW.Money(100) .. ", each loses " .. CW.Money(155) .. ".", 1, true), "falling back to 1s: each loses 1s 55c (got " .. tip .. ")")
+else
+  check(false, "the bolts still on the list at 2s 40c a bolt")
+end
+check(P.SpikeTimes({ times = 49 / 11 }) == "4.5" and P.SpikeTimes({ times = 12.4 }) == "12" and P.SpikeTimes({ times = 2 }) == "2",
+  "times in words: 4.5, 12, 2 (got " .. P.SpikeTimes({ times = 49 / 11 }) .. ", " .. P.SpikeTimes({ times = 12.4 }) .. ")")
+MW.History.Get = realGet
+
 print(fails == 0 and "MONEY PICK OK" or ("MONEY PICK FAILS " .. fails))
