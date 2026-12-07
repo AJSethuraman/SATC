@@ -17,7 +17,8 @@ local GUILD_PATIENCE = 40        -- steps (2 s) before a guild move that hasn't 
 local GUILD_BATCH = 2            -- guild moves in flight at once
 local RETRIES = 4                -- times an unconfirmed move is sent again before it counts as failed
 local PATIENCE = 20            -- steps (1 s) to wait for one move or sale to land before sending it again; a
-                               -- stack still locked is still with the server and is waited for however long
+                               -- stack still locked is still with the server and is waited for longer (LOCKED_WAIT)
+local LOCKED_WAIT = 200        -- steps (10 s) a locked stack is waited for before it counts as not landing
 local EPIC = 4                 -- selling skips this quality and above
 
 local atMerchant, atBank, atGuild = false, false, false
@@ -314,8 +315,10 @@ Step = function()
             -- partial: already requeued above
         else
             -- a bag stack still locked is with the server, which hasn't answered: it may yet land, so it keeps its
-            -- target and its turn (and a guild deposit stays the only one in flight) however long that takes
-            if s.guild or not Locked(s) then p.tries = p.tries + 1 end
+            -- target and its turn (and a guild deposit stays the only one in flight), for up to LOCKED_WAIT steps
+            -- (10 s); past that the server isn't coming back to it, and it's sent again like any other
+            if not s.guild and Locked(s) then p.locked = (p.locked or 0) + 1 end
+            if s.guild or not Locked(s) or p.locked > LOCKED_WAIT then p.tries = p.tries + 1 end
             if p.tries >= (guild and GUILD_PATIENCE or PATIENCE) then
                 s.retries = (s.retries or 0) + 1
                 if s.retries <= RETRIES then
