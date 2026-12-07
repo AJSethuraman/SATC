@@ -1790,6 +1790,9 @@ local function TooltipLines(tt, id)
     row("Price", "none listed" .. (typical and ("  (usually " .. MW.Money(typical)
       .. (seenAt and (", seen " .. Ago(seenAt)) or "") .. ")") or ""), MUTED)
   end
+  -- its floor bought out a moment ago, the price still up (MW.History.Reset)
+  local out = MW.History and MW.History.Reset and MW.History.Reset(id)
+  if out then row("Bought out", Ago(out.t) .. ": " .. Commas(out.gone) .. " at " .. MW.Money(out.from), TONE.warn) end
   -- under one a day: one decimal, or "under 0.1" (none only when none were seen)
   local function aDay(n)
     if n >= 0.95 then return "about " .. Commas(math.floor(n + 0.5)) .. " a day" end

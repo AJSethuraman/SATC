@@ -234,6 +234,67 @@ function H.Prune()
   for id, r in pairs(s) do if r.t and now - r.t > KEEP then s[id] = nil end end
 end
 
+---------------------------------------------------------------------------------------------------------------------
+-- A floor bought out: from one look at the house's list to the next (a sweep's, H.RESET_GAP or less apart), half or
+-- more of what was listed gone at once, far more than sells in that time, and the lowest now twice what it was or
+-- more. Someone bought the cheap ones, usually to put them back up dearer. Still counted as sales by the Forge (the
+-- owner, 6 Dec 2026: "it is real sales even if an investment"), and shown, because "if it is happening for sure though
+-- or appears to be that is the kind of signal we want to be able to catch and display".
+--   Marketwright.History.Reset(id)   { t, from, to, gone, before } while it's a day old or less and the lowest is
+--                                    still H.RESET_HOLD times what it was; else nil
+-- A sweep's counts wobble (a tenth or so either way, analyze.py's Runecloth), so a fall of half, with the price
+-- doubled, is well clear of it.
+H.RESET_GAP = 10 * 60
+H.RESET_PRICE = 2
+H.RESET_GONE = 0.5
+H.RESET_MIN = 50      -- units gone, at least
+H.RESET_PACE = 10     -- times what sells in the gap, at least, when sales a day are known
+H.RESET_KEEP = 86400
+H.RESET_HOLD = 1.5
+local lastB, lastQ, lastT, lastKey = {}, {}, {}, nil   -- each item's last look this session (flat: a sweep is 7,000)
+
+local function Resets()
+  local m = I.Market()
+  if not m then return nil end
+  m.resets = m.resets or {}
+  return m.resets
+end
+
+function H.Looked(ids, at)
+  at = at or I.Now()
+  local key = MW.MarketKey and MW.MarketKey()
+  if key ~= lastKey then lastB, lastQ, lastT, lastKey = {}, {}, {}, key end
+  for id, e in pairs(ids) do
+    local b0, q0, t0 = lastB[id], lastQ[id], lastT[id]
+    if b0 and e.b >= b0 * H.RESET_PRICE and at - t0 <= H.RESET_GAP then
+      local gone = q0 - (e.q or 0)
+      if gone >= H.RESET_MIN and gone >= q0 * H.RESET_GONE then
+        local per = MW.SoldPerDay and MW.SoldPerDay(id)
+        if not (per and per > 0) or gone >= H.RESET_PACE * per * math.max(at - t0, 60) / 86400 then
+          local s = Resets()
+          if s then
+            for k, r in pairs(s) do if at - r.t > H.RESET_KEEP then s[k] = nil end end
+            s[id] = { t = at, from = b0, to = e.b, gone = gone, before = q0 }
+            I.Log("bought out: item %d, %d of %d at %d gone, lowest now %d", id, gone, q0, b0, e.b)
+          end
+        end
+      end
+    end
+    lastB[id], lastQ[id], lastT[id] = e.b, e.q or 0, at
+  end
+end
+
+function H.Reset(id)
+  local s = Resets()
+  local r = s and s[tonumber(id) or id]
+  if not r or I.Now() - r.t > H.RESET_KEEP then return nil end
+  local low = MW.Item(id)
+  if low and low < r.from * H.RESET_HOLD then return nil end   -- back down: undercut, the moment's over
+  return r
+end
+
+if MW.OnBrowseAll then MW.OnBrowseAll(function(ids) H.Looked(ids) end, "resets") end
+
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:SetScript("OnEvent", function()
