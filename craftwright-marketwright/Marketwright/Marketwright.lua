@@ -521,7 +521,8 @@ do
       cache.got[id] = got
     end
     if not got then return nil end
-    return got.t0, got.counts
+    local e = items[id]
+    return got.t0, got.counts, type(e) == "table" and tonumber(e.hrs) or nil
   end
 end
 

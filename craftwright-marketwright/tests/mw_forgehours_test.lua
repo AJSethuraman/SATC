@@ -43,8 +43,9 @@ Items({
   [3008] = { sold = 9, hrs = 9, h = "garbage" },
   [3009] = { sold = 9, hrs = 9, h = ":" .. H(T0, {}):match(":(.*)") },     -- no t0
 })
-local t0, c = MW.ForgeHours(2589)
+local t0, c, watched = MW.ForgeHours(2589)
 check(t0 == T0, "t0 (got " .. tostring(t0) .. ")")
+check(watched == 31.5, "and the hours it has watched, so the page leaves the hours before them blank (got " .. tostring(watched) .. ")")
 check(type(c) == "table" and #c == 168, "168 counts (got " .. tostring(c and #c) .. ")")
 check(c and c[1] == 1 and c[2] == 2.5 and c[3] == 0 and c[167] == 12 and c[168] == 3.4, "oldest first, as numbers")
 check(MW.ForgeHours("2589") == T0, "an id given as text")

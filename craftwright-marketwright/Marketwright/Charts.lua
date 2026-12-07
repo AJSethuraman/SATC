@@ -289,7 +289,7 @@ local CH_W, CH_H = 560, 392
 local CIW = CH_W - 2 * P
 local BAR_H = 96   -- Your sales' bars
 local LABEL_ROW = 13  -- the 3 days: the second line of labels under a graph (the days), this far under the first
-local FAINT_A = 0.35 -- a pale bar's strength
+local FAINT_A = 0.45 -- a pale bar's strength: today's, still filling, and a day only partly watched
 local GUT = 44     -- the graphs' left edge: room for the price scale (both graphs, so their days line up)
 local cf
 local shownId, shownOpts, chartMode   -- the item shown and how ("week", "days", "table"); nil id: your sales
@@ -333,6 +333,60 @@ local function Labels(c, list)   -- list: { { x (0-1 across what's drawn), text,
     fs:Show()
   end
   for i = #list + 1, #c.labels do c.labels[i]:Hide() end
+end
+
+-- A dashed line in a frame of its own, as WoW draws no dashes: straight up (vertical) or across, `len` long and
+-- `thick` wide, a dash every dash+gap (1 and 2: dotted). Placed by its BOTTOMLEFT; hide the frame to hide it all.
+-- The midnights, the price line's vendor and typical, and the price graph's list-at and craft cost.
+local function Dashed(parent, vertical)
+  local f = CreateFrame("Frame", nil, parent)
+  f.bits = {}
+  function f.Set(len, color, a, thick, dash, gap)
+    thick, dash, gap = thick or 1, dash or 4, gap or 3
+    f:SetSize(vertical and thick or len, vertical and len or thick)
+    f.color, f.style = color, (dash <= 1 and "dot" or "dash")
+    local n, pos = 0, 0
+    while pos < len do
+      n = n + 1
+      local t = f.bits[n] or Tex(f, "ARTWORK", color)
+      f.bits[n] = t
+      Kit.Paint(t, color, a)
+      t:ClearAllPoints()
+      local d = math.min(dash, len - pos)
+      if vertical then t:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, pos) t:SetSize(thick, d)
+      else t:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", pos, 0) t:SetSize(d, thick) end
+      t:Show()
+      pos = pos + dash + gap
+    end
+    for k = n + 1, #f.bits do f.bits[k]:Hide() end
+    f.n = n
+  end
+  return f
+end
+C.Dashed = Dashed
+
+-- A round number to rule a bar graph at: the biggest 1, 2 or 5 of a power of ten no more than 90% of its tallest bar.
+function C.Round(max)
+  if not max or max < 1 then return nil end
+  local p = 10 ^ math.floor(math.log10 and math.log10(max * 0.9) or (math.log(max * 0.9) / math.log(10)))
+  for _, m in ipairs({ 5, 2, 1 }) do if m * p <= max * 0.9 and m * p >= 1 then return m * p end end
+  return nil
+end
+
+-- One line across a bar graph at a round number, its count at the right end over it (C.Round): how tall the bars are
+-- without a number on every one. After SetBars.
+local function BarScale(c)
+  local v = C.Round(c.max)
+  local fs = c.scale[1] or Text(c, "GameFontHighlightSmall", 40, "RIGHT", T.faint)
+  local g = c.grid[1] or Tex(c, "BORDER", T.line)
+  c.scale[1], c.grid[1] = fs, g
+  if not v then fs:Hide() g:Hide() return end
+  local yy = (c.h - 16) * v / c.max
+  g:ClearAllPoints() g:SetPoint("BOTTOMLEFT", c, "BOTTOMLEFT", c.x0, yy) g:SetSize(c.w, 1)
+  Kit.Paint(g, T.line) g:Show()
+  fs:ClearAllPoints() fs:SetPoint("BOTTOMRIGHT", c, "BOTTOMLEFT", c.x0 + c.w - 2, yy + 1)
+  Fit(fs, Short(v)) fs:Show()
+  c.rule = v
 end
 
 -- Bars: n values (nil: none), labels over them (or none), and a part of each in green (mine). faint[i]: a bar
@@ -387,18 +441,25 @@ local function SetBars(c, values, labels, mine, n, faint)
   for i = 1, #c.lines do if c.lines[i] then c.lines[i]:Hide() end end
   for i = 1, #c.marks do c.marks[i]:Hide() end
   for i = 1, #c.scale do c.scale[i]:Hide() c.grid[i]:Hide() end
-  c.max = max
+  for _, e in ipairs(c.refs or {}) do e.line:Hide() e.fs:Hide() end
+  c.max, c.rule = max, nil
 end
 
 -- Lines: { { points = { { x (0-1), value } }, color } }; a dot at each point, joined to the one before (a point with no
 -- value breaks the line). The price at the top and bottom of what's drawn, on the left with a faint line across;
--- `mark` = { series, every (each point; else the newest), w }: that line's prices written over its dots.
-local function SetLines(c, series, mark)
+-- `mark` = { series, every (each point; else the newest), w }: that line's prices written over its dots. `refs` =
+-- { { v, color } }: a dashed line straight across at each price (what you'd list at, what it costs to craft), its
+-- price in its colour at the left; the scale stretches to take them in. The first line's newest dot drawn bigger: now.
+local function SetLines(c, series, mark, refs)
   local lo, hi
   for _, sr in ipairs(series) do
     for _, pt in ipairs(sr[1]) do
       if pt[2] then lo, hi = math.min(lo or pt[2], pt[2]), math.max(hi or pt[2], pt[2]) end
     end
+  end
+  local pricesLo, pricesHi = lo, hi
+  if lo then
+    for _, r in ipairs(refs or {}) do lo, hi = math.min(lo, r[1]), math.max(hi, r[1]) end
   end
   for i = 1, #c.bars do c.bars[i]:Hide() c.mine[i]:Hide() c.vals[i]:Hide() end
   local nd, nl, nm, ns = 0, 0, 0, 0
@@ -416,12 +477,34 @@ local function SetLines(c, series, mark)
     t:Show()
   end
   if lo then
-    local dataLo, dataHi = lo, hi
+    local dataLo, dataHi = pricesLo, pricesHi
     if hi - lo < 1 then hi, lo = hi + 1, math.max(0, lo - 1) end
     local room = c.h - 22   -- room over the top dot for its price
     local function y(v) return 6 + room * (v - lo) / (hi - lo) end
+    -- the lines across: list at, craft cost; their prices at the left, where the scale gives way to them
+    c.refs = c.refs or {}
+    local taken = {}
+    for i, r in ipairs(refs or {}) do
+      local e = c.refs[i]
+      if not e then e = { line = Dashed(c, false), fs = Text(c, "GameFontHighlightSmall", GUT - 4, "RIGHT", r[2]) } c.refs[i] = e end
+      e.line:ClearAllPoints() e.line:SetPoint("BOTTOMLEFT", c, "BOTTOMLEFT", c.x0, y(r[1]))
+      e.line.Set(c.w, r[2], 0.85, 1, 5, 4)
+      e.line.v = r[1]
+      e.line:Show()
+      e.fs:ClearAllPoints() e.fs:SetPoint("RIGHT", c, "BOTTOMLEFT", c.x0 - 4, y(r[1]))
+      e.fs.color = r[2] Kit.Ink(e.fs, r[2])
+      Fit(e.fs, MW.Money(math.floor(r[1] + 0.5)))
+      e.fs:Show()
+      taken[#taken + 1] = y(r[1])
+    end
+    for i = #(refs or {}) + 1, #c.refs do c.refs[i].line:Hide() c.refs[i].fs:Hide() end
+    local function Clear(yy)
+      for _, ty in ipairs(taken) do if math.abs(ty - yy) < 11 then return false end end
+      return true
+    end
     -- the scale: the highest price drawn and the lowest (one, when they're the same)
     for _, v in ipairs(math.floor(dataHi + 0.5) == math.floor(dataLo + 0.5) and { dataLo } or { dataHi, dataLo }) do
+      if Clear(y(v)) then
       ns = ns + 1
       local fs = c.scale[ns] or Text(c, "GameFontHighlightSmall", GUT - 4, "RIGHT", T.dim)
       local g = c.grid[ns] or Tex(c, "BORDER", T.line)
@@ -433,8 +516,9 @@ local function SetLines(c, series, mark)
       g:ClearAllPoints()
       g:SetPoint("LEFT", c, "BOTTOMLEFT", c.x0, y(v))
       g:SetSize(c.w, 1)
-      Kit.Paint(g, T.line, 0.8)
+      Kit.Paint(g, T.line)   -- the hairline's own faintness: 0.8 made it solid white in game
       g:Show()
+      end
     end
     for si, sr in ipairs(series) do
       local px, py, lx, ly, lv
@@ -468,12 +552,14 @@ local function SetLines(c, series, mark)
         end
       end
       if mark and si == mark.series and not mark.every and lv then Mark(lx, ly, lv) end
+      if si == 1 and nd > 0 and lv then c.dots[nd]:SetSize(8, 8) c.now = c.dots[nd] end
     end
   end
   for i = nd + 1, #c.dots do c.dots[i]:Hide() end
   for i = nl + 1, #c.lines do if c.lines[i] then c.lines[i]:Hide() end end
   for i = nm + 1, #c.marks do c.marks[i]:Hide() end
   for i = ns + 1, #c.scale do c.scale[i]:Hide() c.grid[i]:Hide() end
+  if not lo then for _, e in ipairs(c.refs or {}) do e.line:Hide() e.fs:Hide() end end
   c.lo, c.hi = lo, hi
 end
 
@@ -586,22 +672,31 @@ function C.BlockDays(blocks)
   return days
 end
 
+-- Dashed and dim, as the mockup has them: they were solid white at 0.9 of the hairline's colour, brighter than the
+-- bars (the owner, 6 Dec 2026: "the in game just looks so much worse").
 function Midnights(c, ks, n)
   for i, k in ipairs(ks) do
-    local l = c.days[i] or Tex(c, "BORDER", T.line)
+    local l = c.days[i] or Dashed(c, true)
     c.days[i] = l
-    Kit.Paint(l, T.line, 0.9)
     l:ClearAllPoints()
     l:SetPoint("BOTTOMLEFT", c, "BOTTOMLEFT", c.x0 + (k - 1) / n * c.w, 0)
-    l:SetSize(1, c.h)
+    l.Set(c.h, T.line, 0.22, 1, 3, 3)
     l:Show()
   end
   for i = #ks + 1, #c.days do c.days[i]:Hide() end
 end
 
-local function BlockLabels(c, blocks)
+-- An hour under every 6 hours only (12a, 6a, 12p, 6p: 3-hour blocks would put one under each bar, crowded), and
+-- `now` under the last when it's given.
+local function BlockLabels(c, blocks, now)
   local list, n, starts = {}, #blocks, {}
-  for k, b in ipairs(blocks) do list[k] = { (k - 0.5) / n, HourName(b.t), 32 } end
+  for k, b in ipairs(blocks) do
+    if now and k == n then
+      list[#list + 1] = { (k - 0.5) / n, now, 44 }
+    elseif (tonumber(date("%H", b.t)) or 0) % 6 == 0 then
+      list[#list + 1] = { (k - 0.5) / n, HourName(b.t), 32 }
+    end
+  end
   for _, d in ipairs(C.BlockDays(blocks)) do
     local span = d.last - d.first + 1
     list[#list + 1] = { (d.first - 1 + span / 2) / n, d.name, math.max(32, span * c.w / n - 4), 2 }
@@ -1009,7 +1104,7 @@ end
 -- did you not do it". The design: the "Marketwright item page redesign" canvas, its Main board.
 
 C.PAGE_GAP = 8
-local CARD_H, CARD2_H = 80, 86
+local CARD_H, CARD2_H = 80, 90
 local LINE_H = 128      -- where the price sits
 local DAYS_H, THREE_H = 92, 92
 local PRICE_H = 104
@@ -1017,11 +1112,17 @@ local PILES = 60        -- columns of listings piled along the price line
 local pg                -- the page's own frame: hidden as one with the table's view
 
 -- The sales each local day this week and each 3 hours of the last 2 days from the Forge's hourly counts
--- (MW.ForgeHours: t0, counts a UTC hour each, oldest first), or nil without them.
+-- (MW.ForgeHours: t0, counts a UTC hour each, oldest first, and the hours it has watched), or nil without them.
+-- A day or block it never watched: sold nil, so the page leaves it blank, not "0" (6 Dec 2026: Monday to Friday read
+-- 0 when the Forge had watched 21 hours); one it watched part of: part, drawn pale. Watching is taken as the last
+-- `hrs` hours of the counts, so a gap in it makes the start look later than it was: a day left blank, never a 0 made up.
 function C.ForgeSeries(id, now)
-  local t0, counts = nil, nil
-  if MW.ForgeHours then t0, counts = MW.ForgeHours(id) end
+  local t0, counts, hrs = nil, nil, nil
+  if MW.ForgeHours then t0, counts, hrs = MW.ForgeHours(id) end
   if not (t0 and type(counts) == "table" and #counts > 0) then return nil end
+  local from = t0
+  hrs = tonumber(hrs)
+  if hrs and hrs < #counts then from = t0 + (#counts - math.floor(hrs + 0.5)) * 3600 end
   now = now or I.Now()
   local today = I.DayOf(now)
   local days = {}
@@ -1032,17 +1133,25 @@ function C.ForgeSeries(id, now)
   for k = C.BLOCKS3, 1, -1 do blocks[#blocks + 1] = { t = starts[k], sold = 0 } end
   for i, n in ipairs(counts) do
     local t = t0 + (i - 1) * 3600
-    if t <= now and (tonumber(n) or 0) > 0 then
+    if t <= now and t >= from then
+      n = tonumber(n) or 0
       local di = I.DayOf(t) - (today - C.WEEK + 1) + 1
-      if days[di] then days[di].sold = days[di].sold + n end
+      if days[di] then days[di].sold, days[di].seen = days[di].sold + n, (days[di].seen or 0) + 1 end
       if t >= blocks[1].t then
         local k = #blocks
         while k > 1 and t < blocks[k].t do k = k - 1 end
-        blocks[k].sold = blocks[k].sold + n
+        blocks[k].sold, blocks[k].seen = blocks[k].sold + n, (blocks[k].seen or 0) + 1
       end
     end
   end
-  return { days = days, blocks = blocks }
+  -- whole days hold 23 to 25 hours (the clocks changing); today and the block now are still filling, pale anyway
+  for _, d in ipairs(days) do
+    if not d.seen then d.sold = nil elseif d.seen < 23 then d.part = true end
+  end
+  for _, b in ipairs(blocks) do
+    if not b.seen then b.sold = nil elseif b.seen < 3 then b.part = true end
+  end
+  return { days = days, blocks = blocks, from = from }
 end
 
 -- The page's figures beyond C.Panel: the three cards, the price line's marks, the sales series and what they're from.
@@ -1112,17 +1221,17 @@ function C.Decide(p, opts)
 end
 
 -- Where the price sits: every mark on one line from nothing up, and what's listed piled at each price.
--- { hi (the line's end), marks = { { v, label, color, above } }, piles = { n each of PILES }, wall = { n, at },
+-- { hi (the line's end), marks = { { v, label, color, above, style ("dash", "dot"; nil solid) } }, piles = { n each of PILES }, wall = { n, at },
 --   over = { n, top } (listed past the line's end), margin (each, after the cut) }; nil with nothing to place.
 function C.PriceLine(p, lots)
   local marks = {}
-  local function add(v, label, color, above) if v and v > 0 then marks[#marks + 1] = { v = v, label = label, color = color, above = above } end end
+  local function add(v, label, color, above, style) if v and v > 0 then marks[#marks + 1] = { v = v, label = label, color = color, above = above, style = style } end end
   local M = MW.Money
-  add(p.vendor, M(p.vendor or 0) .. " vendor", T.faint)
+  add(p.vendor, M(p.vendor or 0) .. " vendor", T.faint, nil, "dash")
   add(p.craft, M(math.floor((p.craft or 0) + 0.5)) .. " to craft", T.blue)
   if p.sellAt and not p.sellIsMine then add(p.sellAt, "list " .. M(p.sellAt), T.accent, true) end
   add(p.low, M(p.low or 0) .. " lowest", T.text)
-  if p.typical and p.low and p.typical > p.low * 1.1 then add(p.typical, M(p.typical) .. " typical", T.dim) end
+  if p.typical and p.low and p.typical > p.low * 1.1 then add(p.typical, M(p.typical) .. " typical", T.dim, nil, "dot") end
   if #marks == 0 then return nil end
   local lad = lots and C.Ladder(lots)
   local hi = 0
@@ -1178,15 +1287,17 @@ local function Card(parent, w, h)
     c.sub[i] = Text(c, "GameFontHighlightSmall", w - 16, "LEFT", T.dim)
     c.sub[i]:SetPoint("TOPLEFT", 8, -46 - (i - 1) * 12)
   end
+  c.most = 3   -- lines of sub at most; the last takes the rest, cut to fit
   function c.Set(label, value, sub, bar, valColor)
-    Kit.Paint(c.bar, bar or T.line, 1)
+    bar = bar or T.line
+    Kit.Paint(c.bar, bar, bar ~= T.line and 1 or nil)   -- a neutral card's bar is a hairline, not solid white
     Fit(c.lab, label)
     c.val.color = valColor or T.text
     Kit.FitShrink(c.val, value, { "GameFontHighlightLarge", "GameFontHighlightMedium", "GameFontHighlight" })
     local lines = C.Wrap(c.sub[1], sub or "", w - 16)
     for i = 1, 3 do
-      local text = lines[i]
-      if i == 3 and lines[4] then text = table.concat(lines, " ", 3) end
+      local text = i <= c.most and lines[i] or nil
+      if i == c.most and lines[i + 1] then text = table.concat(lines, " ", i) end
       Fit(c.sub[i], text or "")
       c.sub[i]:SetShown(text ~= nil)
     end
@@ -1239,6 +1350,7 @@ local function BuildPage()
   local hw = math.floor((CIW - C.PAGE_GAP) / 2)
   pg.fast, pg.yours = Card(pg, hw, CARD2_H), Card(pg, hw, CARD2_H)
   local f = pg.fast
+  f.most = 1   -- one line of words, then the bar under it: two lines ran into it (6 Dec 2026)
   f.track = Tex(f, "ARTWORK", T.line)
   f.track:SetPoint("BOTTOMLEFT", 8, 22) f.track:SetSize(hw - 16, 6)
   f.fill = Tex(f, "OVERLAY", T.accent)
@@ -1266,18 +1378,24 @@ local function DrawLine(ln, L)
     if n > 0 and most > 0 then
       t:SetPoint("BOTTOMLEFT", x0 + (k - 1) * w / PILES + 1, base + 1)
       t:SetSize(math.max(2, w / PILES - 2), math.max(3, room * n / most))
-      Kit.Paint(t, k == (L.wall and L.wall.k) and T.accent or T.accentD, 1)
+      -- the wall in the accent, the small piles darker and dimmer so it stands out from them
+      if k == (L.wall and L.wall.k) then Kit.Paint(t, T.accent, 1) else Kit.Paint(t, T.accentD, 0.6) end
       t:Show()
     else
       t:Hide()
     end
   end
   if L.wall and L.wall.n > 0 then
-    local wx = x0 + L.wall.k * w / PILES + 4
+    -- beside the wall's top, right of it (left of it near the end), as close as the mockup has it
+    local text = C.Short(L.wall.n) .. " at " .. MW.Money(L.wall.at) .. ": the wall"
+    local tw = math.min(200, math.ceil(Width(ln.wallText, text)) + 4)
+    ln.wallText:SetWidth(tw) ln.wallText.boxW = tw
+    local right = x0 + L.wall.k * w / PILES + 3
+    local top = base + 1 + room
     ln.wallText:ClearAllPoints()
-    if wx + 200 > x0 + w then ln.wallText:SetJustifyH("RIGHT") ln.wallText:SetPoint("TOPRIGHT", ln, "BOTTOMLEFT", wx - w / PILES - 8, h - 8)
-    else ln.wallText:SetJustifyH("LEFT") ln.wallText:SetPoint("TOPLEFT", ln, "BOTTOMLEFT", wx, h - 8) end
-    Fit(ln.wallText, C.Short(L.wall.n) .. " at " .. MW.Money(L.wall.at) .. ", the biggest pile")
+    if right + tw > x0 + w then ln.wallText:SetJustifyH("RIGHT") ln.wallText:SetPoint("TOPRIGHT", ln, "BOTTOMLEFT", right - w / PILES - 6, top)
+    else ln.wallText:SetJustifyH("LEFT") ln.wallText:SetPoint("TOPLEFT", ln, "BOTTOMLEFT", right, top) end
+    Fit(ln.wallText, text)
     ln.wallText:Show()
   else
     ln.wallText:Hide()
@@ -1289,13 +1407,23 @@ local function DrawLine(ln, L)
   for _, m in ipairs(L.marks) do
     n = n + 1
     local e = ln.marks[n]
-    if not e then e = { line = Tex(ln, "OVERLAY", T.text), fs = Text(ln, "GameFontHighlightSmall", 110, "CENTER", T.text) } ln.marks[n] = e end
+    if not e then e = { line = Tex(ln, "OVERLAY", T.text), dash = Dashed(ln, true), fs = Text(ln, "GameFontHighlightSmall", 110, "CENTER", T.text) } ln.marks[n] = e end
     local x = X(m.v)
-    Kit.Paint(e.line, m.color, 0.9)
-    e.line:ClearAllPoints()
-    e.line:SetPoint("BOTTOM", ln, "BOTTOMLEFT", x, base - 6)
-    e.line:SetSize(2, h - base - 14 + 6)
-    e.line:Show()
+    local len = h - base - 14 + 6
+    if m.style then
+      e.line:Hide()
+      e.dash:ClearAllPoints()
+      e.dash:SetPoint("BOTTOMLEFT", ln, "BOTTOMLEFT", x - 1, base - 6)
+      if m.style == "dot" then e.dash.Set(len, m.color, 0.9, 2, 1, 3) else e.dash.Set(len, m.color, 0.9, 2, 5, 4) end
+      e.dash:Show()
+    else
+      e.dash:Hide()
+      Kit.Paint(e.line, m.color, 0.9)
+      e.line:ClearAllPoints()
+      e.line:SetPoint("BOTTOM", ln, "BOTTOMLEFT", x, base - 6)
+      e.line:SetSize(2, len)
+      e.line:Show()
+    end
     local tw = math.min(110, math.ceil(Width(e.fs, m.label)) + 4)
     e.fs:SetWidth(tw) e.fs.boxW = tw
     e.fs.color = m.color
@@ -1312,7 +1440,7 @@ local function DrawLine(ln, L)
     Fit(e.fs, m.label)
     e.fs:Show()
   end
-  for k = n + 1, #ln.marks do ln.marks[k].line:Hide() ln.marks[k].fs:Hide() end
+  for k = n + 1, #ln.marks do ln.marks[k].line:Hide() ln.marks[k].dash:Hide() ln.marks[k].fs:Hide() end
   -- your margin: a band from the materials' cost to the price you'd list at, and what each makes after the cut
   local craftM, listM
   for _, m in ipairs(L.marks) do
@@ -1388,11 +1516,16 @@ function C.ShowPage(id, opts, mode, p, y)
   local daySold, dayLabels, dayFaint, days = {}, {}, {}, {}
   local any = false
   for i, d in ipairs(week.days) do
-    local v = fs and fs.days[i] and fs.days[i].sold or d.sold
-    if v and v <= 0 and not fs then v = nil end
+    local v, part
+    if fs then
+      v, part = fs.days[i] and fs.days[i].sold, fs.days[i] and fs.days[i].part   -- nil: not watched, left blank
+    else
+      v = d.sold
+      if v and v <= 0 then v = nil end
+    end
     daySold[i] = v and v > 0 and v or nil
     dayLabels[i] = v and Short(v) or ""
-    dayFaint[i] = i == #week.days and v and true or nil
+    dayFaint[i] = v and (i == #week.days or part) and true or nil
     days[i] = { day = d.day }
     if daySold[i] then any = true end
   end
@@ -1404,11 +1537,14 @@ function C.ShowPage(id, opts, mode, p, y)
     local c = pg.days
     c:ClearAllPoints() c:SetPoint("TOPLEFT", P, y) c:Show()
     SetBars(c, daySold, dayLabels, nil, #days, dayFaint)
+    BarScale(c)
     local list = {}
     for i, d in ipairs(days) do list[i] = { (i - 0.5) / #days, i == #days and "today" or DayName(d.day), 54 } end
+    local now = I.Now()
+    list[#list + 1] = { (#days - 0.5) / #days, "so far, " .. math.floor((now - BlockStart(now, 86400)) / 3600) .. "h", 70, 2 }
     Labels(c, list)
     Midnights(c, {}, #days)
-    y = y - DAYS_H - 20
+    y = y - DAYS_H - 20 - LABEL_ROW
   else
     pg.days:Hide()
     local e = pg.daysEmpty
@@ -1425,9 +1561,10 @@ function C.ShowPage(id, opts, mode, p, y)
   local bSold, bLabels, bFaint, best = {}, {}, {}, nil
   for k, b in ipairs(blocks) do
     local v = b.sold
+    bLabels[k] = v and (fs or v > 0) and Short(v) or ""   -- the Forge watched it and none sold: 0; not watched: blank
     if v and v <= 0 then v = nil end
-    bSold[k], bLabels[k] = v, v and Short(v) or ""
-    bFaint[k] = v and (k == #blocks or (not fs and (b.cover or 0) < (b.hours or 3) / 2)) or nil
+    bSold[k] = v
+    bFaint[k] = v and (k == #blocks or b.part or (not fs and (b.cover or 0) < (b.hours or 3) / 2)) or nil
     if v and not bFaint[k] and (not best or v > bSold[best]) then best = k end
   end
   local bestText = best and ("busiest " .. HourName(blocks[best].t) .. " to " .. HourName(blocks[best].t + C.BLOCK3)) or nil
@@ -1441,7 +1578,7 @@ function C.ShowPage(id, opts, mode, p, y)
     c:ClearAllPoints() c:SetPoint("TOPLEFT", P, y) c:Show()
     SetBars(c, bSold, bLabels, nil, #blocks, bFaint)
     if best then Kit.Paint(c.bars[best], T.accent, 1) end
-    BlockLabels(c, blocks)
+    BlockLabels(c, blocks, "now")
     y = y - THREE_H - 20 - LABEL_ROW
   else
     pg.three:Hide()
@@ -1459,7 +1596,7 @@ function C.ShowPage(id, opts, mode, p, y)
   if MW.ForgeSold then forgeN, forgeH = MW.ForgeSold(id) end
   if p.per then
     f.Set("HOW FAST IT SELLS", "About " .. MW.Commas(math.floor(p.per + 0.5)) .. " a day",
-      forgeN and ("From the Forge: every copy's scans, " .. math.floor((forgeH or 0) + 0.5) .. " hours watched.")
+      forgeN and ("From the Forge, " .. math.floor((forgeH or 0) + 0.5) .. " hours watched.")
         or ("From this PC's scans, " .. math.floor((p.hours or 0) + 0.5) .. " hours."), T.line)
   else
     f.Set("HOW FAST IT SELLS", "Not counted yet", "Takes two scans a few hours apart.", T.line, T.faint)
@@ -1482,29 +1619,52 @@ function C.ShowPage(id, opts, mode, p, y)
   end
   y = y - CARD2_H - 12
   -- the price: the week by day, or the last 3 days at each scan
+  -- The graph starts where the prices do: with a day of prices in a week, the week's empty days were most of it.
   local low, typ, cost, npts = {}, {}, {}, 0
+  local weekDays
   if mode == "days" then
     local data = C.Blocks(id, opts)
     local n = #data.blocks
-    for _, pt in ipairs(data.prices) do
+    local first = n
+    local at = {}
+    for i, pt in ipairs(data.prices) do
       local k = n
       while k > 1 and pt.t < data.blocks[k].t do k = k - 1 end
-      local x = math.min(1, math.max(0, (k - 1 + (pt.t - data.blocks[k].t) / C.BLOCK) / n))
-      low[#low + 1], typ[#typ + 1], cost[#cost + 1] = { x, pt.low }, { x, pt.typical }, { x, pt.cost }
-      if pt.low then npts = npts + 1 end
+      at[i] = k
+      if pt.low then first = math.min(first, k) end
     end
-    pg.priceDays = data.blocks
+    local shown = {}
+    for k = first, n do shown[#shown + 1] = data.blocks[k] end
+    local m = #shown
+    for i, pt in ipairs(data.prices) do
+      local k = at[i]
+      if k >= first then
+        local x = math.min(1, math.max(0, (k - first + (pt.t - data.blocks[k].t) / C.BLOCK) / m))
+        low[#low + 1], typ[#typ + 1], cost[#cost + 1] = { x, pt.low }, { x, pt.typical }, { x, pt.cost }
+        if pt.low then npts = npts + 1 end
+      end
+    end
+    pg.priceDays = shown
   else
-    local n = #week.days
-    for i, d in ipairs(week.days) do
+    local first = #week.days
+    for i, d in ipairs(week.days) do if d.low then first = math.min(first, i) end end
+    weekDays = {}
+    for i = first, #week.days do weekDays[#weekDays + 1] = week.days[i] end
+    local n = #weekDays
+    for i, d in ipairs(weekDays) do
       local x = (i - 0.5) / n
       low[i], typ[i], cost[i] = { x, d.low }, { x, d.typical }, { x, d.cost }
       if d.low then npts = npts + 1 end
     end
     pg.priceDays = nil
   end
-  local key = { { T.text, "Lowest" }, { T.blue, "Typical" } }
-  if opts.cost then key[3] = { T.bad, "Materials" } end
+  pg.priceWeek = weekDays
+  -- what you'd list at, dashed straight across; what it costs to craft in blue, as on the price line (it was the red
+  -- "Materials" line until 6 Dec 2026: the same figure, at each point's prices, now named and coloured as the mockup's)
+  local refs = {}
+  local key = { { T.text, "Lowest" }, { T.dim, "Typical" } }
+  if p.sellAt and not p.sellIsMine then refs[#refs + 1] = { p.sellAt, T.accent } key[#key + 1] = { T.accent, "List at" } end
+  if opts.cost then key[#key + 1] = { T.blue, "Craft cost" } end
   Legend(pg.h4.l, pg.key, y, mode == "days" and "PRICE, LAST 3 DAYS" or "PRICE, THIS WEEK", npts >= 2 and key or {})
   pg.h4.r:Hide()
   y = y - 16
@@ -1512,8 +1672,8 @@ function C.ShowPage(id, opts, mode, p, y)
     pg.priceEmpty:Hide()
     local c = pg.price
     c:ClearAllPoints() c:SetPoint("TOPLEFT", P, y) c:Show()
-    SetLines(c, { { low, T.text }, { typ, T.blue }, { cost, T.bad } }, { series = 1, every = mode ~= "days", w = c.w / math.max(1, #low) - 2 })
-    if mode == "days" then BlockLabels(c, pg.priceDays) else DayLabels(c, week.days) end
+    SetLines(c, { { low, T.text }, { typ, T.dim }, { cost, T.blue } }, { series = 1, every = mode ~= "days", w = c.w / math.max(1, #low) - 2 }, refs)
+    if mode == "days" then BlockLabels(c, pg.priceDays) else DayLabels(c, weekDays) end
     y = y - PRICE_H - (mode == "days" and 20 + LABEL_ROW or 20)
   else
     pg.price:Hide()

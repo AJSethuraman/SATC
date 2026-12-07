@@ -129,7 +129,7 @@ check(not ex["PRICE NOW"] and not ex["LOWEST"], "none of the table's words")
 local L = MC.line
 check(L and #L.marks == 3, "three marks: vendor, list, lowest (typical isn't a tenth over) (got " .. tostring(L and #L.marks) .. ")")
 check(ex["WHERE THE PRICE SITS"] and ex["25c vendor"] and ex["list 79c"] and ex["80c lowest"], "the marks' words")
-check(ex["32 at 81c, the biggest pile"], "the biggest pile (got " .. tx:sub(1, 400) .. ")")
+check(ex["32 at 81c: the wall"], "the biggest pile, called the wall as in the mockup (got " .. tx:sub(1, 400) .. ")")
 local piled = 0
 for _, n in ipairs(L.piles) do piled = piled + n end
 check(piled == 43 and L.over.n == 0, "every listing piled on the line (got " .. piled .. ")")
@@ -147,8 +147,57 @@ check(ex["HOW FAST IT SELLS"] and ex["About 600 a day"] and ex["300 listed"] and
 check(ex["YOURS"] and ex["12 listed at 82c"], "yours")
 check(tx:find("3 cheaper ahead of yours, as of 8 min ago.", 1, true), "where yours stand")
 -- the price this week: its key, the scale, each day's lowest over its dot
-check(ex["PRICE, THIS WEEK"] and ex["Lowest"] and ex["Typical"] and not ex["Materials"], "the price graph's key, no materials without a cost")
+check(ex["PRICE, THIS WEEK"] and ex["Lowest"] and ex["Typical"] and not ex["Craft cost"], "the price graph's key, no craft cost without one")
 check(ex["1s 20c"] and ex["95c"] and ex["1s 10c"], "the scale and each day's lowest")
+-- drawn as the mockup has it (the owner, 6 Dec 2026: "the in game just looks so much worse")
+local PG = MC.pg
+local ref = PG.price.refs and PG.price.refs[1]
+check(ref and ref.line:IsShown() and ref.line.v == 79 and ref.line.style == "dash" and ref.line.n > 10 and ref.fs.text == "79c" and ex["List at"],
+  "list at: dashed across the price graph, 79c at its left, in the key (got " .. tostring(ref and ref.fs.text) .. ")")
+check(PG.price.lo <= 79, "the scale stretched to take it in (got " .. tostring(PG.price.lo) .. ")")
+local gridA = 0
+for _, g in ipairs(PG.price.grid) do if g:IsShown() then gridA = math.max(gridA, g.rgba[4]) end end
+check(gridA > 0 and gridA <= 0.2, "the price's grid lines a hairline, not solid white (alpha " .. gridA .. ")")
+local styles = {}
+for _, e in ipairs(PG.line.marks) do
+  if e.fs:IsShown() then styles[e.fs.text] = e.dash:IsShown() and e.dash.style or (e.line:IsShown() and "solid") or "none" end
+end
+check(styles["25c vendor"] == "dash" and styles["80c lowest"] == "solid" and styles["list 79c"] == "solid",
+  "the vendor dashed, the lowest and list solid (got " .. tostring(styles["25c vendor"]) .. ", " .. tostring(styles["80c lowest"]) .. ")")
+local wallK = MC.line.wall.k
+local wallA, pileA = nil, nil
+for k, t in ipairs(PG.line.piles) do
+  if t:IsShown() then if k == wallK then wallA = t.rgba[4] else pileA = t.rgba[4] end end
+end
+check(wallA == 1 and pileA and pileA < 0.8, "the wall bright, the small piles dimmer (got " .. tostring(wallA) .. ", " .. tostring(pileA) .. ")")
+local typed = MC.PriceLine({ low = 80, typical = 100, vendor = 25 })
+local tStyle = {}
+for _, mk in ipairs(typed.marks) do tStyle[mk.label] = mk.style or "solid" end
+check(tStyle["1s typical"] == "dot" and tStyle["25c vendor"] == "dash" and tStyle["80c lowest"] == "solid", "typical dotted, vendor dashed")
+check(PG.fast.sub[1]:IsShown() and not PG.fast.sub[2]:IsShown(), "how fast: one line of words, then its bar under it")
+PG.fast.Set("HOW FAST IT SELLS", "About 9 a day", "From the Forge: every copy's scans, 21 hours watched, and more words than one line holds by far.")
+check(PG.fast.sub[1]:IsShown() and not PG.fast.sub[2]:IsShown(), "a long line still one line: it ran into the bar under it")
+MC.Show(858, nil, "week")
+check(PG.fast.bar.rgba[4] <= 0.2, "a neutral card's bar a hairline, not solid white (alpha " .. tostring(PG.fast.bar.rgba[4]) .. ")")
+check(PG.days.rule and PG.days.scale[1]:IsShown() and PG.days.scale[1].text == MC.Short(PG.days.rule) and PG.days.grid[1].rgba[4] <= 0.2,
+  "sold each day: a faint line at a round number, its count at the right (got " .. tostring(PG.days.rule) .. ")")
+local soFar = false
+for _, fs in ipairs(PG.days.labels) do if fs:IsShown() and fs.text:find("^so far, %d+h$") then soFar = true end end
+check(soFar, "so far, Nh under today")
+check(MC.Round(28000) == 20000 and MC.Round(1000) == 500 and MC.Round(60) == 50 and MC.Round(3) == 2 and MC.Round(1) == nil,
+  "a round number under 90% of the tallest: 20k for 28k, 500 for 1k, 50 for 60, 2 for 3 (got " .. tostring(MC.Round(28000)) .. ", " .. tostring(MC.Round(1000)) .. ")")
+local pw = PG.priceWeek
+-- an item with prices only the last 2 days: the week's graph starts at the first of them, not with 4 empty days
+MW.NoteDaily("859,120,50,130", At(today - 2))
+MW.NoteDaily("859,125,50,135", At(today - 1))
+MC.Show(859, nil, "week")
+local pw2 = MC.pg.priceWeek
+check(pw2 and #pw2 == 3 and pw2[1].low == 120 and pw2[1].day == today - 2, "2 days of prices: the week's graph from the first (got " .. tostring(pw2 and #pw2) .. " days)")
+MC.Show(858, nil, "week")
+tx, ex, fss = Texts()
+local nWithLow = 0
+for _, dd in ipairs(pw or {}) do if dd.low then nWithLow = nWithLow + 1 end end
+check(pw and pw[1].low ~= nil and nWithLow >= 2, "the week's price from its first day with a price (got " .. tostring(pw and #pw) .. " days, " .. nWithLow .. " priced)")
 Fits(fss, "week")
 check(frame.h and frame.h > 600, "the window holds the page (height " .. tostring(frame.h) .. ")")
 -- the last 3 days: the same page, the price at each scan
@@ -180,7 +229,7 @@ MC.Show(858, { cost = function(price) local l = price(2840) return l and l * 2 e
 tx, ex, fss = Texts()
 check(MC.cards[2][1] == "CRAFT OR BUY" and MC.cards[2][2] == "Craft it" and MC.cards[2][3] == "60c in materials. Buying costs 80c. +15c each after the cut.",
   "materials 60c: craft it, +15c (79c less the cut, less 60c) (got " .. tostring(MC.cards[2][3]) .. ")")
-check(ex["60c to craft"] and ex["your margin: 15c each"] and ex["Materials"], "the craft's mark, the margin, and materials in the price key")
+check(ex["60c to craft"] and ex["your margin: 15c each"] and ex["Craft cost"], "the craft's mark, the margin, and its cost in the price key")
 Fits(fss, "craft")
 NOW[1] = 50
 MC.Show(858, { cost = function(price) local l = price(2840) return l and l * 2 end }, "week")
