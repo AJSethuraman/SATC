@@ -157,5 +157,19 @@ end
 check(P.SpikeTimes({ times = 49 / 11 }) == "4.5" and P.SpikeTimes({ times = 12.4 }) == "12" and P.SpikeTimes({ times = 2 }) == "2",
   "times in words: 4.5, 12, 2 (got " .. P.SpikeTimes({ times = 49 / 11 }) .. ", " .. P.SpikeTimes({ times = 12.4 }) .. ")")
 MW.History.Get = realGet
+-- no history to speak of, but its floor was just bought out (Marketwright's History.Reset): the same warning, saying so
+MW.History.Reset = function(id) if id == 2996 then return { t = SERVER - 120, from = 100, to = 300, gone = 500, before = 600 } end end
+s = P.Spike(rb.row)
+check(s and s.bought and s.usual == 100 and s.times == 3 and s.test == 5, "bought out: the cheap ones' price is the usual (got "
+  .. tostring(s and s.usual) .. ")")
+CraftwrightMoney:Hide()
+CW.UI.ShowMoney()
+rb = rowOf(2996)
+rb.scripts.OnEnter(rb)
+tip = table.concat(TIP, " / ")
+check(tip:find("Bought out 2m ago: 500 at " .. CW.Money(100) .. ", now " .. CW.Money(300) .. ". It may fall back.", 1, true),
+  "the tooltip says it was bought out (got " .. tip .. ")")
+MW.History.Reset = function() return nil end
+check(P.Spike(rb.row) == nil, "not bought out, no history: nothing")
 
 print(fails == 0 and "MONEY PICK OK" or ("MONEY PICK FAILS " .. fails))

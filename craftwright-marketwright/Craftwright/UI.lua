@@ -2403,7 +2403,12 @@ local function MoneyTip(self)
   if row.margin then Double("Margin: profit over the materials' cost", math.floor(row.margin * 100 + 0.5) .. "%", T.text, T.good) end
   local spike = CW.Profit.Spike(row)
   if spike then
-    Line(CW.Profit.SpikeText(spike) .. " (" .. spike.days .. " days of prices): it may fall back.", T.warn)
+    if spike.bought then
+      local b = spike.bought
+      Line("Bought out " .. CW.Ago(b.t) .. ": " .. b.gone .. " at " .. CW.Money(b.from) .. ", now " .. CW.Money(row.low) .. ". It may fall back.", T.warn)
+    else
+      Line(CW.Profit.SpikeText(spike) .. " (" .. spike.days .. " days of prices): it may fall back.", T.warn)
+    end
     local a = math.floor(spike.atUsual + 0.5)
     Line("  At " .. CW.Money(spike.usual) .. ", each " .. (a >= 0 and ("makes " .. CW.Money(a)) or ("loses " .. CW.Money(-a))) .. "."
       .. (spike.test and (" Try " .. spike.test .. (spike.test == 1 and " craft" or " crafts") .. " first: about "

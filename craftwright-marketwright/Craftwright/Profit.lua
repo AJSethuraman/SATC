@@ -155,13 +155,19 @@ end
 -- nil, or { usual, days, times (the lowest over the usual), atUsual (profit each if it falls back to the usual),
 --           test (crafts for P.TEST_HOURS of your share of sales), testUnits (the same, in items) }
 P.SPIKE, P.SPIKE_DAYS, P.TEST_HOURS = 2, 3, 3
+-- Also when its floor was just bought out and the price is still up (Marketwright's History.Reset): then the usual is
+-- what the cheap ones were at, and bought = that buyout, whatever the history says.
 function P.Spike(row)
   local mw = MW()
   if not (row and row.item and row.low and mw and mw.History and mw.History.Get) then return nil end
+  local okB, bought = pcall(function() return mw.History.Reset and mw.History.Reset(row.item) end)
+  bought = okB and bought or nil
   local ok, usual, _, _, days = pcall(mw.History.Get, row.item)
-  if not (ok and usual and usual > 0 and (days or 0) >= P.SPIKE_DAYS) then return nil end
-  if row.low < usual * P.SPIKE then return nil end
-  local s = { usual = usual, days = days, times = row.low / usual, atUsual = usual * 0.95 - (row.cost or 0) }
+  if not (ok and usual and usual > 0 and (days or 0) >= P.SPIKE_DAYS and row.low >= usual * P.SPIKE) then
+    if not bought then return nil end
+    usual, days = bought.from, nil
+  end
+  local s = { usual = usual, days = days, times = row.low / usual, atUsual = usual * 0.95 - (row.cost or 0), bought = bought }
   local per, makes = row.slice or row.perDay, math.max(1, row.makes or 1)
   if per and per > 0 then
     s.testUnits = math.max(1, math.ceil(per * P.TEST_HOURS / 24))
