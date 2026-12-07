@@ -160,7 +160,8 @@ local function Act(name) lastAct, lastActT = name, GetTime() end
 local curTitle, curStreakTier, curMulti, lastGuild = "", "", "", -100
 
 local streak, multi, lastKill, lastVictim, lastVictimTime = 0, 0, 0, nil, 0
-local lastVictimLow
+local lastVictimLow, lastVictimGUID
+local lastDeath = -100 -- when you last died: a kill confirmed after it belongs to the life that ended
 local sessionBest = 0 -- best streak since you logged in; the all-time best is DB.best and is saved
 local yelledRecord = false -- the record yell goes out once per streak, on the kill that first beats the old best
 local UpdateCounter, pulse, TierFor, Gold
@@ -666,6 +667,11 @@ function DezzStreak_PName()
 end
 
 local function Expand(text, victim, entry)
+    if not (entry and (entry.b or 0) > 0) and text:find("%g", 1, true) then
+        -- no bounty: drop the sentence that would say "0g bounty"; a line that is only that sentence says "no" instead
+        local rest = text:gsub("[^%.!?]*%%g[^%.!?]*[%.!?]*%s*", ""):gsub("%s+$", "")
+        if rest ~= "" then text = rest else text = text:gsub("%%g", "no") end
+    end
     return (text:gsub("%%(%a)", function(c)
         if c == "n" then return tostring(streak)
         elseif c == "b" then return tostring(DB.best)
@@ -681,7 +687,8 @@ local function Expand(text, victim, entry)
 end
 
 local function Title(str)
-    return (str:lower():gsub("(%a)(%a*)", function(a, b) return a:upper() .. b end))
+    -- bytes 128-255 are the parts of accented letters: part of the word, never the start of a new one
+    return (str:lower():gsub("([%a\128-\255])([%a\128-\255]*)", function(a, b) return a:upper() .. b end))
 end
 
 -- ALL CAPS when the line's own switch is on
@@ -697,6 +704,13 @@ local function BC(str)
 end
 local function BT(t) return DB.bannerCaps and t[2] or t[6] end
 
+-- the first n bytes of s, never ending inside a letter (an accented letter is two or more bytes)
+local function Cut(s, n)
+    if #s <= n then return s end
+    while n > 0 and s:byte(n + 1) >= 0x80 and s:byte(n + 1) < 0xC0 do n = n - 1 end
+    return s:sub(1, n)
+end
+
 -- every chat line (yell, say, group, raid warning, guild) waits for a real key press or click: this game blocks addons that send
 -- chat from an event ("blocked from an action only available to the Blizzard UI"). FlushYell sends one per input.
 local function Guild(msg)
@@ -705,7 +719,7 @@ local function Guild(msg)
         return
     end
     if testing then Out("|cffffd100[test, not sent: Guild]|r " .. msg) return end
-    pendingYell[#pendingYell + 1] = { ch = "GUILD", msg = msg:sub(1, 250), t = GetTime() }
+    pendingYell[#pendingYell + 1] = { ch = "GUILD", msg = Cut(msg, 250), t = GetTime() }
 end
 
 -- where each yell goes: Yell and Say speak the chosen language (Darnassian); the others use your own
@@ -718,7 +732,7 @@ local function Yell(text, victim, entry, capsKey, pre)
     pre = pre or "ch"
     local msg = Caps(Expand(text, victim, entry), capsKey)
     if msg == "" then return end
-    msg = msg:sub(1, 250)
+    msg = Cut(msg, 250)
     local lang = FindLanguage(DB.lang)
     if testing then
         local where = {}
@@ -728,7 +742,7 @@ local function Yell(text, victim, entry, capsKey, pre)
         if DB[pre .. "Warn"] then where[#where + 1] = "Raid warning" end
         if DB[pre .. "Guild"] then where[#where + 1] = "Guild" end
         Out("|cffffd100[test, not sent: " .. table.concat(where, ", ") .. "]|r " .. msg)
-        return
+        return true
     end
     if (DB[pre .. "Yell"] or DB[pre .. "Say"]) and not lang and DB.lang ~= "" and not warnedLang then
         warnedLang = true
@@ -746,6 +760,7 @@ local function Yell(text, victim, entry, capsKey, pre)
     if DB[pre .. "Warn"] then pendingYell[#pendingYell + 1] = { ch = "WARN", msg = msg, t = GetTime() } end
     if DB[pre .. "Guild"] then Guild(msg) end
     while #pendingYell > 10 do table.remove(pendingYell, 1) end -- never let a long chain build a pile (guild lines included)
+    return true
 end
 
 -- one waiting yell or say goes out per key press, jump or click (the game allows one per input)
@@ -753,6 +768,13 @@ end
 -- (the key itself, the movement function it runs, the mouse button), so a second line sent in the same instant is
 -- refused ("blocked from: UNKNOWN()") and never posts. Hence at most one line per 0.15 s; the rest wait for the next input.
 local lastChatSend = -100
+-- the line as the game will take it: a lone "|" makes the game drop the whole line, so every one is doubled (shown as
+-- one "|", as the message editor's preview shows it), then cut to 250 bytes, never inside a letter or a "||" pair
+local function ChatLine(msg)
+    msg = Cut((msg:gsub("|", "||")), 250)
+    if #msg:match("|*$") % 2 == 1 then msg = msg:sub(1, -2) end
+    return msg
+end
 local function FlushYell()
     if GetTime() - lastChatSend < 0.15 then return end
     while pendingYell[1] do
@@ -772,7 +794,7 @@ local function FlushYell()
             if ch then
                 Act("yell")
                 lastChatSend = GetTime()
-                local ok, err = pcall(SendChatMessage, p.msg, ch, lang)
+                local ok, err = pcall(SendChatMessage, ChatLine(p.msg), ch, lang)
                 if not ok then Out("" .. DezzStreakTheme.ui.brand .. "DezzStreak:|r the game refused a " .. ch:lower() .. " message: " .. tostring(err)) end
                 if DB and DB.debug then Out("|cffffd100DezzStreak debug:|r sent to " .. ch:lower() .. ": " .. p.msg) end
                 return
@@ -935,13 +957,12 @@ local function YellRules(victim, newHigh, listed, hit, mt)
         return
     end
     local sentMulti, sentTier = false, false
+    -- an empty message sends nothing, so it does not count as sent (the milestone still fills in)
     if mt and DB.yellMulti then
-        Yell(DB.multiText, victim, listed, "capsMulti")
-        sentMulti = true
+        sentMulti = Yell(DB.multiText, victim, listed, "capsMulti") or false
     end
     if hit and DB.yellTier and not (sentMulti and DB.combine) then
-        Yell(DB.tierText, victim, listed, "capsTier")
-        sentTier = true
+        sentTier = Yell(DB.tierText, victim, listed, "capsTier") or false
     end
     if sentMulti or sentTier then return end
     if not DB.yell then return end
@@ -997,7 +1018,7 @@ local function CharTally(field)
     c[field] = (c[field] or 0) + 1
 end
 
-local function RegisterKill(victimName, victimGUID, isTest, fakeEntry)
+local function RegisterKill(victimName, victimGUID, isTest, fakeEntry, late)
     if not DB.enabled and not isTest then return end -- switched off: kills are not counted
     local now = GetTime()
     if not isTest then
@@ -1008,16 +1029,20 @@ local function RegisterKill(victimName, victimGUID, isTest, fakeEntry)
         local lw, ll = " " .. low .. " ", " " .. (lastVictimLow or "") .. " "
         local same = who == lastVictim or (lastVictim and lastVictim ~= "" and who ~= "" and
             ((lw:find(ll, 1, true) == 1) or (ll:find(lw, 1, true) == 1)))
-        if who ~= "" and same and now - lastVictimTime < 6 then return end
-        lastVictim, lastVictimTime, lastVictimLow = who, now, low
+        -- a GUID says exactly who it was: two players with two GUIDs are two kills, whatever their names
+        if victimGUID and lastVictimGUID then same = victimGUID == lastVictimGUID end
+        if (who ~= "" or victimGUID) and same and now - lastVictimTime < 6 then return end
+        lastVictim, lastVictimTime, lastVictimLow, lastVictimGUID = who, now, low, victimGUID
     end
     Act("kill")
     local listed = fakeEntry or ListLookup(victimName)
-    if now - lastKill <= DB.window then multi = multi + 1 else multi = 1 end
-    lastKill = now
+    if not late then
+        if now - lastKill <= DB.window then multi = multi + 1 else multi = 1 end
+        lastKill = now
+    end
     local prevBest = DB.best or 0
     local prevSession = sessionBest
-    streak = streak + 1
+    if not late then streak = streak + 1 end
     DB.kills = (DB.kills or 0) + 1
     local shownName = victimName
     if not isTest and victimName and victimName ~= "" then
@@ -1043,6 +1068,8 @@ local function RegisterKill(victimName, victimGUID, isTest, fakeEntry)
         DB.listKills = (DB.listKills or 0) + 1
         DB.bounty = (DB.bounty or 0) + (listed.b or 0)
     end
+    -- confirmed after you died: it counts in your totals, but the streak and its announcements belonged to the life that ended
+    if late then UpdateCounter() return end
     local hitTier, lastTier = TierFor(streak)
     local mt = multi >= 2 and MultiFor(multi)
     curStreakTier = lastTier and lastTier[6] or ""
@@ -1061,6 +1088,7 @@ end
 
 local function OnDeath()
     Act("death")
+    lastDeath = GetTime()
     if not DB.enabled then
         streak, multi, lastKill, yelledRecord = 0, 0, 0, false
         UpdateCounter()
@@ -1385,7 +1413,7 @@ local function RadarRefresh()
             -- extras go (zone, then level, LIST, the guild tag), never the name or the distance, and nothing is cut with "...".
             -- The guild tag is its first word ("OLYMPUS"); the banner and the chat line give the whole name.
             local row = {
-                { hg and ("|cffff2020" .. (hg:match("%S+") or hg):upper():sub(1, 10) .. "|r") or "", 2 },
+                { hg and ("|cffff2020" .. Cut((hg:match("%S+") or hg):upper(), 10) .. "|r") or "", 2 },
                 { r.listed and (DezzStreakTheme.ui.hot .. "LIST|r") or "", 3 },
                 { nm },
             }
@@ -1785,8 +1813,9 @@ local function RadarPoll()
                             local rec = { name = name, class = e.c, level = e.lv, t = GetTime() - math.max(0, now - e.st), listed = true, remote = true,
                                 zone = tostring(e.sz or ""), by = by, m = e.sm, x = e.sx, y = e.sy }
                             radarRemote[key] = rec
-                            if DB.radarSpecial and now - (radarAlerted[key] or -1000) > 60 then
-                                radarAlerted[key] = now
+                            -- the once-a-minute stamp is on GetTime(), the clock RadarAdd reads it with (now is the server's)
+                            if DB.radarSpecial and GetTime() - (radarAlerted[key] or -1000) > 60 then
+                                radarAlerted[key] = GetTime()
                                 local bits = {}
                                 if rec.zone ~= "" then bits[#bits + 1] = KV("ZONE", rec.zone) end
                                 if by ~= "" then bits[#bits + 1] = KV("SEEN BY", by) end
@@ -2021,19 +2050,23 @@ local function OnPartyKill(attacker, target)
     if not isP then return end
     local name = NameFromGUID(target)
     if name then name = name:match("^(.-)%-") or name end -- same as the honor message path: no realm suffix
-    if not name or name == "" then
-        if DB.debug then Out("|cffffd100DezzStreak debug:|r PARTY_KILL of a player whose name could not be found") end
-        return
-    end
+    if name == "" then name = nil end
+    -- not knowing who it was is not "no kill": it still counts, as "someone"
+    if not name and DB.debug then Out("|cffffd100DezzStreak debug:|r PARTY_KILL of a player whose name could not be found; counted without a name") end
     local t0 = GetTime()
     local function count()
         partyCounted = partyCounted + 1
-        RegisterKill(name, target)
+        RegisterKill(name, target, nil, nil, lastDeath >= t0)
     end
     if DB.noHonorKills then count()
     else
         -- "also count kills that give no honor" is off: only count it if an honor message names the player
-        C_Timer.After(2, function() if (honorAt[Canon(name)] or -100) >= t0 - 3 then count() end end)
+        -- (with no name to match, any honor message in the same moments confirms it)
+        C_Timer.After(2, function()
+            local at = name and honorAt[Canon(name)]
+            if not name then for _, h in pairs(honorAt) do if not at or h > at then at = h end end end
+            if (at or -100) >= t0 - 3 then count() end
+        end)
     end
 end
 

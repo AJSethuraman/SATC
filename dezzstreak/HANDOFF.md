@@ -1,7 +1,7 @@
 # DezzStreak 1.0.0 handoff
 
 WoW Forever (Midnight 12.x client, Interface 16001) PvP kill streak announcer for AJ's buddy. Two files: `DezzStreak/Kit.lua` (the guild add-ons' shared kit, a byte-for-byte copy of `guild-addons/kit/Kit.lua`; never edit the copy) and `DezzStreak/DezzStreak.lua`.
-Install: copy the `DezzStreak` folder to `...\_forever_\Interface\AddOns\`. Tests: `pip install lupa`, then `pytest -q` here (Lua 5.1 with a small WoW mock; 35 tests).
+Install: copy the `DezzStreak` folder to `...\_forever_\Interface\AddOns\`. Tests: `pip install lupa`, then `pytest -q` here (Lua 5.1 with a small WoW mock; 47 tests).
 
 ## Hard rules of this client
 - COMBAT_LOG_EVENT_UNFILTERED is forbidden. Kills come only from PARTY_KILL (attacker is the player or pet, target a player GUID). Honor messages fire for assists too, so they never count a kill.
@@ -15,6 +15,9 @@ Install: copy the `DezzStreak` folder to `...\_forever_\Interface\AddOns\`. Test
 - Themes come from the kit since 1.0.0 (6 Dec 2026): the owner's ten picks plus Custom, each with its exact colours. `DezzStreakTheme` keeps the shape the painters read (`cur.a`, `bg`, `rail`, `card`, `raised`, `ink`, `ui.*`, the tier palette and themeTiers) and follows the kit through `Kit.OnTheme`. `DB.theme` is the theme's name (`"Custom"` for your own colours in `DB.customMain` / `DB.customAccent`); old ids (`crimson`, `frost`, `custom`, ...) load as the nearest pick (`Kit.RENAMED`).
 - Buttons, tabs, checkboxes, the minimap button, the close glyph and the confirm box are the kit's. `FlatButton`, `TabButton` and `CheckBox` only keep DezzStreak's way of placing them. The minimap button still saves to `DB.mmAngle` and `DB.mmShow`.
 - Every reset asks first through `Kit.Confirm` and says what it keeps: Reset all stats, Reset session (button and `/dezz resetsession`), Defaults (keeps stats, records, streak names, theme and colours, positions), and the streak editor's Reset to defaults.
+
+## 1.0.1 (6 Dec 2026)
+Fixes from an adversarial review (`tests/test_adversarial_findings.py`, one test a finding). Every chat line goes out through `ChatLine` in `FlushYell`: each `|` doubled, then cut to 250 bytes never inside a letter or a `||`. `Cut` is the one byte cut (the 250-byte yell, the 10-byte hated-guild tag). `Title` keeps accented letters inside the word. A killing blow on a player the game cannot name still counts (as "someone"); the 6 s count-it-once rule compares GUIDs when it has them; a kill confirmed after you died counts in the totals but not the next streak. `%g` with no bounty drops its sentence. An empty streak or multi-kill message no longer marks the tier as yelled. `RadarPoll` stamps the once-a-minute alert on `GetTime()`, the clock `RadarAdd` reads. Left alone on purpose: names differing only by a space (unreachable), keeping the streak across `/reload` (the owner's call), and every Kill List channel off silencing the streak yell (a judgment call).
 
 ## 1.0.0 (6 Dec 2026)
 The first official release: the shared kit and house conventions above. The footer's Test buttons are now Preview, Preview 10 and Preview list (same previews). Versions before this were 1.x.y on DezzStreak's own count; from here they follow `guild-addons/CLAUDE.md` "Versions".

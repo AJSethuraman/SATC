@@ -2,7 +2,7 @@
 ## Title: DezzStreak
 ## Notes: Unreal Tournament style PvP kill streak and multi-kill announcer. Big banner, screen flash, sound and spoken callouts. /dezz
 ## Author: AJ
-## Version: 1.0.0
+## Version: 1.0.1
 ## Category: PvP
 ## SavedVariables: DezzStreakDB
 ## OptionalDeps: NexiumsKillList
