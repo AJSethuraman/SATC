@@ -289,6 +289,8 @@ local T = SERVER   -- the brain's time, as the Forge wrote it
 MarketwrightBrain = { v = 1, collector = true, at = T, markets = { [key] = {
   [2589] = { sold = 412.4, hrs = 31.5, est = 0.2 },
   [3000] = { sold = 10, hrs = 5 },
+  [3001] = { sold = 7, hrs = 5, usual = 1234, udays = 9 },             -- its usual price, no est: est goes as 0
+  [3002] = { sold = 8, hrs = 5, est = 0.5, usual = 99.6, udays = 20 },
   [5555] = { sold = 5000, hrs = 0.5 },     -- half an hour: not sent
 } } }
 MW.Brain = MarketwrightBrain
@@ -297,7 +299,7 @@ SENT = {}
 HANDLER.f("Mate", key .. "\t0")
 local F = sent("F")
 check(#F == 1 and not F[1].urgent, "a guildmate with none: the figures go, behind anything else waiting")
-check(F[1] and F[1].text == key .. "\t" .. T .. "\n2589,412.4,32,0.2\n3000,10,5",
+check(F[1] and F[1].text == key .. "\t" .. T .. "\n2589,412.4,32,0.2\n3000,10,5\n3001,7,5,0,1234,9\n3002,8,5,0.5,100,20",
   "the market, the time, and each item watched 2 hours (got " .. tostring(F[1] and F[1].text) .. ")")
 HANDLER.f("Mate", key .. "\t" .. T)
 HANDLER.f("Mate", "another market\t0")
@@ -319,6 +321,12 @@ HANDLER.F("Boss", F[1].text)
 local got = MarketwrightDB.forge and MarketwrightDB.forge[key]
 check(got and got.at == T and got.items[2589].sold == 412.4 and got.items[2589].hrs == 32 and got.items[2589].est == 0.2
   and got.items[3000].sold == 10 and got.items[3000].est == nil and not got.items[5555], "kept, item by item")
+check(got.items[3001].usual == 1234 and got.items[3001].udays == 9 and got.items[3001].est == 0 and got.items[3002].usual == 100
+  and got.items[3002].est == 0.5 and got.items[2589].usual == nil, "and the usual price, the same as the collector's (got " .. tostring(got.items[3001].usual) .. ")")
+-- a copy from before the usual price read "id,sold,hrs[,est]" and stopped: what it gets now still reads that way
+local old = {}
+for id, sold, hrs, est in F[1].text:gmatch("\n(%d+),([%d%.]+),(%d+),?([%d%.]*)") do old[tonumber(id)] = { tonumber(sold), tonumber(hrs), tonumber(est) } end
+check(old[3001] and old[3001][1] == 7 and old[3001][3] == 0 and old[3002][3] == 0.5, "an older copy reads the same figures from it")
 local sold, hrs = MW.ForgeSold(2589)
 check(sold == 412.4 and hrs == 32, "and the tooltip and Craftwright read them (got " .. tostring(sold) .. ")")
 HANDLER.F("Boss", key .. "\t" .. (T - 1000) .. "\n2589,1,40")

@@ -1,7 +1,12 @@
 """What the archive says about each item: how many sell a day, how often sellers take listings down and put them back
 up, how many sell it, and its price lately.
 
-    items(store, market=None) -> { id: { sold, days, hrs, takedowns, reups, sellers, low, typ[, h] } }
+    items(store, market=None) -> { id: { sold, days, hrs, takedowns, reups, sellers, low, typ[, h][, usual, udays] } }
+
+`usual` is its usual price, worked out as Marketwright works out its own (History.lua): each day's typical price, a
+14-day exponential average, a step a day; `udays` how many days it's from. From every copy's full scans, so every copy
+is sent the same figure: each PC's own came from its own scans, and the owner's two PCs disagreed (6 Dec 2026: "isnt
+the forge making the reports?? why would either pc not have the right info").
 
 `h` is (t0, [168 counts]): the sales counted in each UTC hour of the last 7 days, oldest first, t0 the first hour's
 start; only for an item that sells 1 or more a day (see HOURS below).
@@ -155,6 +160,9 @@ GLOBAL_MIN = 50       # ... and across all items before any share is
 WEIGH_MIN = 50        # units sold in close looks before the hours of the day are weighed
 HOURS = 168           # sales each hour for the item page's charts: the last 7 days, ending with the newest look's hour
 HOURS_MIN = 1         # ... only for an item that sells this many a day or more, to keep the brain small
+USUAL_ALPHA = 2 / (14 + 1)   # the usual price: as Marketwright's (History.lua ALPHA), a step a day
+USUAL_KEEP = 60       # days of typical prices it's from, at most (History.lua forgets an item after 60 days)
+USUAL_DAYS_MAX = 99   # the day count as Marketwright caps it
 # The least time a listing can have left in each band (warcraft.wiki.gg Enum.AuctionHouseTimeLeftBand: Short 30
 # minutes, Medium 2 hours, Long 12 hours, Very long 2 days). Band 0 is Short.
 BAND_LEAST = {0: 0, 1: 30 * 60, 2: 2 * 3600, 3: 12 * 3600}
@@ -482,6 +490,19 @@ def market_items(store, mk, now=None):
     return out
 
 
+def usual(day_typicals, today=None):
+    """{day: [typical, ...]} -> (usual, days): each day's middle typical, oldest first, averaged a step a day. Days
+    more than USUAL_KEEP before `today` left out (None, 0 when that's all of them)."""
+    days = sorted(d for d in day_typicals if today is None or d > today - USUAL_KEEP)[-USUAL_KEEP:]
+    if not days:
+        return None, 0
+    a = None
+    for d in days:
+        v = statistics.median(day_typicals[d])
+        a = v if a is None else a + (v - a) * USUAL_ALPHA
+    return int(round(a)), min(len(days), USUAL_DAYS_MAX)
+
+
 def items(store, market=None, now=None):
     db = store.db
     where, args = ('WHERE market = ?', (market,)) if market else ('', ())
@@ -514,9 +535,12 @@ def items(store, market=None, now=None):
     q = 'SELECT si.by, si.t, si.id, si.low, si.typical FROM scan_items si'
     if market:
         q += " JOIN scans s ON s.kind = 's' AND s.by = si.by AND s.t = si.t WHERE s.market = ?"
+    typ_days = defaultdict(lambda: defaultdict(list))
     for by, t, i, low, typical in db.execute(q, args):
         e = out.setdefault(i, {})
         days[i].add(t // DAY)
+        if typical and typical > 0:
+            typ_days[i][t // DAY].append(typical)
         if typical and t >= e.get('typ_t', 0):
             e['typ'], e['typ_t'] = typical, t
         if low and t >= e.get('low_t', 0):
@@ -533,6 +557,10 @@ def items(store, market=None, now=None):
         elif e.get('lows'):
             r['typ'] = int(statistics.median(e['lows']))
         r['days'] = len(days[i])
+        if typ_days.get(i):
+            u, ud = usual(typ_days[i], now // DAY if now else None)
+            if u:
+                r['usual'], r['udays'] = u, ud
         # only what the game can't work out itself: sales, takedowns, re-ups or sellers (a scan's prices it has)
         if any(k in r for k in ('sold', 'takedowns', 'reups', 'sellers')):
             final[i] = r

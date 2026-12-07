@@ -169,3 +169,42 @@ def test_hourly_only_for_an_item_selling_one_a_day_or_more(tmp_path, monkeypatch
     assert 'h' in got[2589], 'at the cut: kept'
     assert 'h' not in got[2592], 'under it: left out'
     assert got[2592]['sold'] == 144, 'the rest of the item as before'
+
+
+# --- the usual price, the same for every copy (usual, udays) -------------------------------------------------------
+
+def test_usual_a_step_a_day_from_each_days_middle_typical():
+    a = analyze.USUAL_ALPHA
+    # day 1: 100; day 2: 120, 200, 130 (the middle, 130); day 4: 90 (a day not seen is no step)
+    u, d = analyze.usual({4: [90], 1: [100], 2: [120, 200, 130]})
+    want = 100 + (130 - 100) * a
+    want = want + (90 - want) * a
+    assert u == round(want) and d == 3
+
+
+def test_usual_from_the_last_60_days_only():
+    u, d = analyze.usual({0: [10000], 70: [100], 71: [100]}, today=72)
+    assert u == 100 and d == 2, 'a price 72 days old is left out'
+    assert analyze.usual({0: [10000]}, today=72) == (None, 0)
+    u, d = analyze.usual({k: [50] for k in range(150)})
+    assert d == 60 and u == 50, 'at most 60 days'
+
+
+def test_items_carry_the_usual_from_every_copys_scans(tmp_path):
+    st = Store(str(tmp_path / 'a.sqlite'))
+    t0 = 10 * DAY + 3600
+    b, n = [], 1
+    for day, each in enumerate([60, 80, 70]):
+        t = t0 + day * DAY
+        b += fx.our_scan(n, t, [(2589, 5, each * 5, 4)] * 4) + fx.our_scan(n + 2, t + 600, [(2589, 5, each * 5, 4)] * 3)
+        n += 4
+    b.append(fx.batch(n, 's', t0 + 2 * DAY + 900, fx.snapshot(t0 + 2 * DAY + 900, [(2589, 70, 15, 400)])))   # a guildmate's
+    b.append(fx.all_sold(n + 1, t0 + 500, item=99))
+    b.append(fx.all_sold(n + 2, t0 + 700, item=2589))   # searched too: sent however old its scans, for its sellers
+    st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
+    e = analyze.items(st)[2589]
+    want, days = analyze.usual({10: [60, 60], 11: [80, 80], 12: [70, 70, 400]})
+    assert days == 3 and want == round(60 + (80 - 60) * analyze.USUAL_ALPHA + (70 - (60 + (80 - 60) * analyze.USUAL_ALPHA)) * analyze.USUAL_ALPHA)
+    assert e['usual'] == want and e['udays'] == 3
+    old = analyze.items(st, now=t0 + 80 * DAY)[2589]
+    assert 'sellers' in old and 'usual' not in old and 'udays' not in old, 'all of it over 60 days old: none sent'

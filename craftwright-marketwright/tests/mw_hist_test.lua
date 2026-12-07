@@ -48,6 +48,29 @@ Jump(3600)
 scan({ { 2592, 5, 1000, 4, "Cid" } })
 check(MW.Item(2589) == nil, "linen not listed now")
 check(H.Get(2589) == usual, "but its usual price stays")
+-- the Forge's usual price, from every copy's scans: used once it's from as many days as this copy's own, or two weeks
+local realFI = MW.ForgeItems
+local FI = {}
+MW.ForgeItems = function() return FI end
+FI[2589] = { sold = 9, hrs = 40, usual = 33, udays = 1 }
+check(H.Get(2589) == usual, "the Forge from fewer days than this copy's 2: this copy's")
+FI[2589].udays = 2
+local fu, fl, ft, fd, src = H.Get(2589)
+check(fu == 33 and fl == 40 and ft and fd == 2 and src == "forge", "from as many: the Forge's, the last lowest still this copy's (got " .. tostring(fu) .. ", " .. tostring(src) .. ")")
+local rec = MW.I.Market().hist[2589]
+local realD = rec.d
+rec.d = 40
+FI[2589].udays = 13
+check(H.Get(2589) == usual, "this copy from 40 days, the Forge from 13: this copy's")
+FI[2589].udays = 14
+check(H.Get(2589) == 33, "the Forge from two weeks: the Forge's, however long this copy has")
+rec.d = realD
+FI[777] = { sold = 1, hrs = 40, usual = 500, udays = 3 }
+fu, fl, ft, fd = H.Get(777)
+check(fu == 500 and fl == nil and ft == nil and fd == 3, "an item this copy never saw: the Forge's usual")
+FI[2589] = { sold = 9, hrs = 40 }
+check(H.Get(2589) == usual, "no usual from the Forge: this copy's")
+MW.ForgeItems = realFI
 -- the tooltip says so
 local tip = {}
 local fakeTip = { AddDoubleLine = function(self, l, r) tip[#tip + 1] = l .. " | " .. r end,

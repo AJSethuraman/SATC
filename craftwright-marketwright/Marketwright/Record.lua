@@ -320,7 +320,9 @@ function Record.AskForge()
   S.Send(K_FORGE_ASK, "f", function() return key .. "\t" .. at end)
 end
 
--- the collector's figures as text: "market\tat" and then "id,sold,hrs[,est]" for each item watched long enough
+-- the collector's figures as text: "market\tat" and then "id,sold,hrs[,est[,usual,udays]]" for each item watched
+-- long enough. The usual price (from every copy's scans, the same for everyone: History.Get) goes after est, est then
+-- written as 0 when there's none, so a copy from before it reads the line as it always did and leaves the rest.
 function Record.ForgeText()
   local br = MW.Brain
   local key = MW.MarketKey()
@@ -336,7 +338,10 @@ function Record.ForgeText()
     local e = items[id]
     local l = ("%d,%s,%d"):format(id, ("%.1f"):format(tonumber(e.sold)):gsub("%.0$", ""), math.floor(tonumber(e.hrs) + 0.5))
     local est = tonumber(e.est) or 0
-    if est > 0 then l = l .. "," .. ("%.1f"):format(est):gsub("%.0$", "") end
+    local usual, udays = tonumber(e.usual), tonumber(e.udays)
+    local hasUsual = usual and udays and usual > 0 and udays > 0
+    if est > 0 or hasUsual then l = l .. "," .. ("%.1f"):format(est):gsub("%.0$", "") end
+    if hasUsual then l = l .. "," .. math.floor(usual + 0.5) .. "," .. math.floor(udays) end
     out[#out + 1] = l
   end
   if #ids == 0 then return nil end
@@ -365,8 +370,11 @@ local function GotForge(sender, text)
   at = tonumber(at)
   if key ~= MW.MarketKey() or not at or at <= Record.ForgeAt() then return end
   local items, n = {}, 0
-  for id, sold, hrs, est in text:gmatch("\n(%d+),([%d%.]+),(%d+),?([%d%.]*)") do
-    items[tonumber(id)] = { sold = tonumber(sold), hrs = tonumber(hrs), est = tonumber(est) }
+  for id, sold, hrs, est, rest in text:gmatch("\n(%d+),([%d%.]+),(%d+),?([%d%.]*)([^\n]*)") do
+    local e = { sold = tonumber(sold), hrs = tonumber(hrs), est = tonumber(est) }
+    local usual, udays = rest:match("^,(%d+),(%d+)$")
+    if usual then e.usual, e.udays = tonumber(usual), tonumber(udays) end
+    items[tonumber(id)] = e
     n = n + 1
   end
   if n == 0 then return end

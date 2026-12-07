@@ -4,7 +4,8 @@
 -- isn't listed right now, and goes to guildmates too (what they can't get from a scan: items not listed now).
 --
 --   Marketwright.History.Get(id)   usual price, last lowest, when last seen (nil if only an addon's average said so),
---                                   how many days it's from, where from; nil when never seen
+--                                   how many days it's from, where from; nil when never seen. The Forge's usual
+--                                   price, when it has one from enough days ("forge")
 --   Marketwright.History.Import()  read the other addons' history again (once a day on its own)
 
 local MW = Marketwright
@@ -71,8 +72,21 @@ local function Merge(id, l, t, a, d, src)
 end
 H.Merge = Merge
 
+-- The usual price is the Forge's when it has one from enough days: two weeks (H.FORGE_ENOUGH), or as many as this
+-- copy's own. It's worked out the same way from every copy's scans and sent to every copy (the collector's from its
+-- brain, a guildmate's from the collector: MW.ForgeItems), so the two PCs and the guild see one usual price. Each
+-- PC's own, from its own scans only, disagreed (the owner, 6 Dec 2026: "isnt the forge making the reports?? why
+-- would either pc not have the right info"). The last lowest and when stay this copy's: its scans are the newest.
+H.FORGE_ENOUGH = 14
 function H.Get(id)
   local r = Store()[id]
+  local items = MW.ForgeItems and MW.ForgeItems()
+  local e = items and items[tonumber(id) or id]
+  local fu = type(e) == "table" and tonumber(e.usual)
+  local fd = type(e) == "table" and tonumber(e.udays) or 0
+  if fu and fu > 0 and fd > 0 and (not (r and r.a) or fd >= math.min(r.d or 0, H.FORGE_ENOUGH)) then
+    return math.floor(fu + 0.5), r and r.l, r and r.t, fd, "forge"
+  end
   if not (r and (r.a or r.l)) then return nil end
   return math.floor((r.a or r.l) + 0.5), r.l, r.t, r.d or 0, r.src
 end
