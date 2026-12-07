@@ -10,6 +10,7 @@ is read into rows only when the batch is new. The formats are in docs/forge-link
 import gzip
 import hashlib
 import os
+import re
 import sqlite3
 
 import luasv
@@ -46,7 +47,7 @@ FULL, CHANGES, PART = 1, 0, 2
 def _int(x):
     try:
         return int(float(x))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):   # "inf" reads as a float and not an int
         return None
 
 
@@ -62,9 +63,35 @@ class Store:
                 self.db.execute('DELETE FROM sweeps')
                 self.db.execute('DELETE FROM sweep_rows')
                 self.db.execute('PRAGMA user_version = 2')
+        # an archive from before our own scans were kept once: each was also filed under the account name (from the
+        # saved file's latest scan) beside the outbox's copy under the character. The account's copy goes.
+        if self.db.execute('PRAGMA user_version').fetchone()[0] < 3:
+            with self.db:
+                self._drop_account_copies()
+                self.db.execute('PRAGMA user_version = 3')
 
     def close(self):
         self.db.close()
+
+    def _drop_account_copies(self, account=None, market=None, t=None):
+        """Scans filed under an account name (the saved file's own copy of our latest scan) that the outbox also has,
+        under the character: the account's copy is dropped, with its lines. One account and scan with the arguments,
+        else every one."""
+        accounts = [account] if account else [r[0] for r in self.db.execute('SELECT DISTINCT account FROM files')]
+        for acc in accounts:
+            q = ('SELECT a.kind, a.t, a.market FROM scans a WHERE a.by = ? AND EXISTS (SELECT 1 FROM scans b WHERE '
+                 'b.kind = a.kind AND b.t = a.t AND b.market = a.market AND b.by <> a.by)')
+            args = [acc]
+            if t is not None:
+                q += ' AND a.t = ? AND a.market = ?'
+                args += [t, market]
+            for kind, t_, mk in self.db.execute(q, args).fetchall():
+                self.db.execute('DELETE FROM scans WHERE kind = ? AND by = ? AND t = ? AND market = ?', (kind, acc, t_, mk))
+                if kind == 's':
+                    self.db.execute('DELETE FROM scan_items WHERE by = ? AND t = ?', (acc, t_))
+
+    def _have_scan(self, kind, market, t):
+        return self.db.execute('SELECT 1 FROM scans WHERE kind = ? AND market = ? AND t = ?', (kind, market, t)).fetchone()
 
     # ---------------------------------------------------------------------------------------------------------
     def ingest(self, path, account='default', mtime=None):
@@ -94,16 +121,21 @@ class Store:
                 if cur.rowcount:
                     out['batches'] += 1
                     out['scans'] += self._batch(b)
+            # a scan of ours an earlier file filed under the account (its latest scan) and this outbox has: once
+            self._drop_account_copies(account)
             # what any saved file has anyway: the latest scan's prices, and our own last scan listing by listing
             for market, m in (db.get('markets') or {}).items():
                 if not isinstance(m, dict):
                     continue
-                if m.get('items') and m.get('scanAt'):
+                # our own scan is in the outbox too, under the character: kept once (an outbox copy already
+                # stored wins; one stored here gives way when the outbox's comes, _drop_account_copies)
+                if m.get('items') and m.get('scanAt') and not (
+                        not m.get('from') and self._have_scan('s', market, _int(m['scanAt']))):
                     head = '\t'.join(str(x) for x in (market, m['scanAt'], m.get('auctions') or 0,
                                                        m.get('itemCount') or 0, m.get('from') or account))
                     out['scans'] += self._snapshot(head + '\n' + m['items'], 'csv', None)
                 p = m.get('prev')
-                if isinstance(p, dict) and p.get('t') and p.get('data'):
+                if isinstance(p, dict) and p.get('t') and p.get('data') and not self._have_scan('p', market, _int(p['t'])):
                     out['scans'] += self._raw_scan(market, _int(p['t']), account, p.get('enc'), p.get('data'),
                                                    _int(p.get('auctions')))
             # your own auction house buys (Marketwright keeps 30 days of them, for what things cost you): a buy
@@ -165,7 +197,8 @@ class Store:
                 if len(p) == 4 and _int(p[0]) is not None and _int(p[1]) is not None:
                     t, i, listings = _int(p[0]), _int(p[1]), p[3]
                     if listings == SAME:
-                        listings = last.get(i) or self._listings_before(market, i, t)
+                        # the same as this batch's last search of it, even one that found nothing ("")
+                        listings = last[i] if i in last else self._listings_before(market, i, t)
                         if listings is None:
                             continue   # what it was the same as never came: nothing to go on
                     last[i] = listings
@@ -217,7 +250,9 @@ class Store:
         rows = self.db.execute('SELECT outbox, name FROM files WHERE account = ? AND outbox IS NOT NULL '
                                'ORDER BY mtime DESC', (account,)).fetchall()
         if pc:
-            rows = [r for r in rows if r[1].startswith('Marketwright-%s~%s-' % (account, pc))]
+            # the PC's own files only: a PC named "den" isn't "den-2" (names may hold "-")
+            own = re.compile(r'Marketwright-%s~%s-\d+\.lua$' % (re.escape(account), re.escape(pc)))
+            rows = [r for r in rows if own.match(r[1])]
         else:   # a PC that doesn't name itself: only the files that don't name one
             rows = [r for r in rows if '~' not in r[1]]
         row = rows[0] if rows else None

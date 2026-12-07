@@ -49,12 +49,12 @@ def parse_listings(text):
             continue
         try:
             price, qty = int(float(p[0])), int(float(p[1]))
-        except ValueError:
+        except (ValueError, OverflowError):   # "inf" reads as a float and not an int
             continue
         owners = p[2] if len(p) > 2 else ''
         try:
             left = int(float(p[3])) if len(p) > 3 and p[3] != '' else None
-        except ValueError:
+        except (ValueError, OverflowError):
             left = None
         out.append((price, qty, owners, left))
     return out
@@ -86,16 +86,28 @@ def _by_price(listings):
     return units, names, left
 
 
+ROWS_MAX = 60   # the listings the game keeps of one search, cheapest first (Record.ROWS_MAX)
+
+
+def _cut_above(after):
+    """The dearest price a search can tell about: a search that kept ROWS_MAX listings may have cut dearer ones, so
+    a listing dearer than its dearest isn't known gone. None when nothing was cut."""
+    if len(after) < ROWS_MAX:
+        return None
+    return max(p for p, _, _, _ in after)
+
+
 def search_changes(kind, before, after):
     """Two searches of one item. Returns (sold units, [sellers who took one down])."""
     a, na, left = _by_price(before)
     b, nb, _ = _by_price(after)
     stayed = [p for p in a if b.get(p, 0) > 0]
     cheapest = min(stayed) if stayed else None
+    top = _cut_above(after)
     sold, down = 0, []
     for p, q in a.items():
         gone = q - b.get(p, 0)
-        if gone <= 0:
+        if gone <= 0 or (top is not None and p > top):
             continue
         if cheapest is None or p <= cheapest:
             sold += gone
@@ -174,10 +186,11 @@ def search_units(kind, before, after):
     b, _, _ = _by_price(after)
     stayed = [p for p in a if b.get(p, 0) > 0]
     cheapest = min(stayed) if stayed else None
+    top = _cut_above(after)
     sold = down = 0
     for p, q in a.items():
         gone = q - b.get(p, 0)
-        if gone <= 0:
+        if gone <= 0 or (top is not None and p > top):
             continue
         if cheapest is None or p <= cheapest:
             sold += gone
@@ -372,7 +385,25 @@ def market_items(store, mk, now=None):
         for i, low, listed in db.execute('SELECT id, low, listed FROM scan_items WHERE by = ? AND t = ?', (by, t)):
             total[i][t] = listed or 0
             days[i].add(t // DAY)
-    pairs = [(looks[k - 1], looks[k]) for k in range(1, len(looks)) if looks[k] - looks[k - 1] <= LONG_MAX]
+    # our own full scans, listing by listing
+    p_times = {}
+    for t, enc, data in _p_scans(db, mk, since):
+        p_times[t] = (enc, data)
+    # the pairs: scans next to each other in time, whoever made them; except that two of ours SHORT_GAP or less
+    # apart are one pair, read listing by listing, and a guildmate's scan between them is passed over (with one
+    # in between, ours were no pair and their sales were lost: the adversarial review, 7 Dec 2026)
+    pairs, k = [], 0
+    while k < len(looks) - 1:
+        a = looks[k]
+        if a in p_times:
+            j = next((j for j in range(k + 1, len(looks)) if looks[j] in p_times or looks[j] - a > SHORT_GAP), None)
+            if j is not None and j > k + 1 and looks[j] in p_times and looks[j] - a <= SHORT_GAP:
+                pairs.append((a, looks[j]))
+                k = j
+                continue
+        if looks[k + 1] - a <= LONG_MAX:
+            pairs.append((a, looks[k + 1]))
+        k += 1
 
     # --- the share of gone that was taken down, from the searches
     share_item, sold_all, down_all = {}, 0, 0
@@ -399,9 +430,6 @@ def market_items(store, mk, now=None):
         return share_item.get(i, share_all)
 
     # --- our own scans, listing by listing: units gone that couldn't have run out, per pair
-    p_times = {}
-    for t, enc, data in _p_scans(db, mk, since):
-        p_times[t] = (enc, data)
     own = _listing_gaps(store, mk, [(a, b) for a, b in pairs if a in p_times and b in p_times], p_times)
 
     # --- the share of a drop in an item's total that was sales: learned between our own scans
@@ -546,6 +574,10 @@ def items(store, market=None, now=None):
         if low and t >= e.get('low_t', 0):
             e['low'], e['low_t'] = low, t
 
+    # the usual price's 60 days count back from now, or with no now from the newest day any item has: without one,
+    # a price from months ago went on counting (the adversarial review, 7 Dec 2026)
+    newest = max((max(d) for d in typ_days.values() if d), default=None)
+    today = now // DAY if now else newest
     final = {}
     for i, e in out.items():
         r = {}
@@ -558,7 +590,7 @@ def items(store, market=None, now=None):
             r['typ'] = int(statistics.median(e['lows']))
         r['days'] = len(days[i])
         if typ_days.get(i):
-            u, ud = usual(typ_days[i], now // DAY if now else None)
+            u, ud = usual(typ_days[i], today)
             if u:
                 r['usual'], r['udays'] = u, ud
         # only what the game can't work out itself: sales, takedowns, re-ups or sellers (a scan's prices it has)

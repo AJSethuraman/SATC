@@ -27,7 +27,8 @@ def supply(store, market=None):
     sql = 'SELECT si.t, si.id, si.typical, si.listed FROM scan_items si'
     args = ()
     if market:
-        sql += ' JOIN scans s ON s.by = si.by AND s.t = si.t WHERE s.market = ?'
+        # each scan once: ours are in `scans` twice, its prices (s) and its listings (p), with the same by and t
+        sql += " JOIN scans s ON s.by = si.by AND s.t = si.t AND s.kind = 's' WHERE s.market = ?"
         args = (market,)
     newest = {}
     per_day = defaultdict(lambda: defaultdict(lambda: ([], [])))
@@ -48,15 +49,24 @@ def supply(store, market=None):
     return out
 
 
-def market(store, now=None):
+def busiest(store):
+    """The auction house with the most full scans: the one the `market` job answers for."""
+    r = store.db.execute("SELECT market, COUNT(*) n FROM scans WHERE kind = 's' GROUP BY market ORDER BY n DESC, "
+                         "market LIMIT 1").fetchone()
+    return r[0] if r else None
+
+
+def market(store, now=None, market=None):
+    """One auction house's figures (the busiest, without `market`): two houses' are never blended."""
     now = int(now or time.time())
-    out = analyze.items(store, now=now)
-    for i, (listed, t, daily) in supply(store).items():
+    market = market or busiest(store)
+    out = analyze.items(store, market, now=now) if market else {}
+    for i, (listed, t, daily) in (supply(store, market).items() if market else ()):
         e = out.setdefault(i, {})
         if listed is not None:
             e['listed'], e['listed_t'] = listed, t
         e['daily'] = daily
-    return {'t': now, 'counts': store.counts(), 'items': {str(i): e for i, e in out.items()}}
+    return {'t': now, 'market': market, 'counts': store.counts(), 'items': {str(i): e for i, e in out.items()}}
 
 
 def text(store, now=None):
