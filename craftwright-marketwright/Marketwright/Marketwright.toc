@@ -22,5 +22,6 @@ Crafters.lua
 History.lua
 Repair.lua
 Charts.lua
+Index.lua
 FlipsPanel.lua
 Settings.lua

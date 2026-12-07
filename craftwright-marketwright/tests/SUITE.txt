@@ -9,6 +9,7 @@ mw_sweep_test.lua
 mw_diffsend_test.lua
 mw_gap_test.lua
 mw_hist_test.lua
+mw_index_test.lua
 mw_hours_test.lua
 mw_kit_test.lua
 mw_lots_test.lua

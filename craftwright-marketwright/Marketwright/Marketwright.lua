@@ -2290,6 +2290,8 @@ SlashCmdList.MARKETWRIGHT = function(msg)
     MW.Errors.Slash(raw:sub(7))   -- errors the add-ons caught (Errors.lua)
   elseif msg == "sales" then
     if MW.Charts then MW.Charts.ShowMySales() end
+  elseif msg == "market" then
+    if MW.Index then MW.Index.Show() end   -- the market as indexes, and what's moving (Index.lua)
   elseif msg:match("^chat") then
     local tab = strtrim(msg:sub(5))
     if tab == "" then
@@ -2359,7 +2361,7 @@ function MW.StatusLines()
   if MW.Flips and MW.Flips.DB() then
     out[#out + 1] = "vendor flips: " .. (MW.Flips.On() and ("on (" .. MW.Flips.FlipFloorText() .. ")") or "off") .. ". /mw flips"
   end
-  out[#out + 1] = "/mw (this window)  ·  /mw status  ·  /mw price <item> (or right-click it at the AH, Ctrl+right-click anywhere)  ·  /mw sales  ·  /mw scan  ·  /mw chat <tab>  ·  /mw auto (scan when the AH opens: " .. (DB.autoScan and "on" or "off") .. ")  ·  /mw tip (tooltip: "
+  out[#out + 1] = "/mw (this window)  ·  /mw status  ·  /mw price <item> (or right-click it at the AH, Ctrl+right-click anywhere)  ·  /mw sales  ·  /mw market  ·  /mw scan  ·  /mw chat <tab>  ·  /mw auto (scan when the AH opens: " .. (DB.autoScan and "on" or "off") .. ")  ·  /mw tip (tooltip: "
     .. (DB.tooltip and "on" or "off") .. ")  ·  /mw hp (Hammerprice's tooltip too: " .. (DB.keepHammerprice and "yes" or "no")
     .. ")  ·  /mw flips (on, off)  ·  /mw feedback <text>  ·  /mw errors  ·  /mw log  ·  /mw on, off  ·  /mw minimap"
   return out
