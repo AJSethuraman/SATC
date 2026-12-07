@@ -16,7 +16,8 @@ local BATCH = 6               -- moves sent per tick before checking they landed
 local GUILD_PATIENCE = 40        -- steps (2 s) before a guild move that hasn't confirmed is sent again
 local GUILD_BATCH = 2            -- guild moves in flight at once
 local RETRIES = 4                -- times an unconfirmed move is sent again before it counts as failed
-local PATIENCE = 20            -- steps (3 s) to wait for one move or sale to land before giving up on it
+local PATIENCE = 20            -- steps (1 s) to wait for one move or sale to land before sending it again; a
+                               -- stack still locked is still with the server and is waited for however long
 local EPIC = 4                 -- selling skips this quality and above
 
 local atMerchant, atBank, atGuild = false, false, false
@@ -198,10 +199,10 @@ local function Stacks(ids, itemID, skip)
     return out
 end
 
--- An empty slot in the containers that isn't in tried ("bag:slot"): bag, slot, or nil when they're full.
+-- An empty slot in the containers that isn't in tried ("bag:slot", or a whole bag): bag, slot, or nil when they're full.
 local function EmptySlot(ids, tried)
     for _, bag in ipairs(ids) do
-        for slot = 1, (C_Container.GetContainerNumSlots(bag) or 0) do
+        for slot = 1, (not tried[bag] and C_Container.GetContainerNumSlots(bag) or 0) do
             if not C_Container.GetContainerItemInfo(bag, slot) and not tried[bag .. ":" .. slot] then
                 return bag, slot
             end
@@ -265,17 +266,30 @@ Step = function()
     run.tick = (run.tick or 0) + 1
     if guild and run.tick % 10 == 0 and QueryGuildBankTab then QueryGuildBankTab(run.tab) end
 
-    -- A withdrawal has landed when the item count in the bags has risen by its size. That arrives faster than the
-    -- guild bank's own copy of the tab, which can lag by seconds.
-    local gained = 0
-    if run.kind == "gwithdraw" then gained = CountInBags(run.itemID) - run.base end
+    -- A withdrawal has landed when its slot on the tab has changed, or when the item count in the bags has risen by
+    -- its size. The count arrives faster than the guild bank's own copy of the tab, which can lag by seconds, but it
+    -- can't say which stack arrived: what the tab already shows gone is credited first, then the biggest stacks the
+    -- rest of the gain covers, so a stack that is stuck is not credited with another's.
+    local arrived = {}
+    if run.kind == "gwithdraw" then
+        local free = CountInBags(run.itemID) - run.base - run.units
+        local rest = {}
+        for _, p in ipairs(run.pending) do
+            if Waiting(p.s) or Locked(p.s) then rest[#rest + 1] = p
+            else arrived[p] = true free = free - p.s.count end
+        end
+        table.sort(rest, function(a, b) return a.s.count > b.s.count end)
+        for _, p in ipairs(rest) do
+            if free >= p.s.count then arrived[p] = true free = free - p.s.count end
+        end
+    end
 
     local still = {}
     for _, p in ipairs(run.pending) do
         local s = p.s
         local landed = false
-        if run.kind == "gwithdraw" and gained - run.units >= s.count then
-            landed = true
+        if run.kind == "gwithdraw" then
+            landed = arrived[p] or false
         elseif not (Waiting(s) or Locked(s)) then
             landed = true
             if not s.guild then
@@ -299,11 +313,21 @@ Step = function()
         elseif landed == nil then
             -- partial: already requeued above
         else
-            p.tries = p.tries + 1
+            -- a bag stack still locked is with the server, which hasn't answered: it may yet land, so it keeps its
+            -- target and its turn (and a guild deposit stays the only one in flight) however long that takes
+            if s.guild or not Locked(s) then p.tries = p.tries + 1 end
             if p.tries >= (guild and GUILD_PATIENCE or PATIENCE) then
                 s.retries = (s.retries or 0) + 1
                 if s.retries <= RETRIES then
-                    run.queue[#run.queue + 1] = s              -- send it again at the end of the line
+                    if run.kind == "gwithdraw" then
+                        -- sent again where it stands: its arrival is read from the bag count, which only works while
+                        -- it is still counted as in flight
+                        AutoStoreGuildBankItem(s.tab, s.slot)
+                        p.tries = 0
+                        still[#still + 1] = p
+                    else
+                        run.queue[#run.queue + 1] = s          -- send it again at the end of the line
+                    end
                     if debug then Dbg("retry " .. s.retries .. " for " .. (s.guild and ("guild slot " .. s.slot) or ("bag " .. s.bag .. "/" .. s.slot))) end
                 else
                     run.failed = run.failed + 1
@@ -348,7 +372,7 @@ Step = function()
                 -- pick the stack up and put it in an empty slot of the other side
                 local tried, placed = {}, false
                 for k in pairs(claimed) do tried[k] = true end
-                for _ = 1, 6 do
+                for _ = 1, #run.targets + 1 do
                     local bag, slot = EmptySlot(run.targets, tried)
                     if not bag then
                         if #run.pending == 0 then return Finish("No room. " .. run.summary()) end
@@ -359,8 +383,8 @@ Step = function()
                     C_Container.PickupContainerItem(s.bag, s.slot)
                     C_Container.PickupContainerItem(bag, slot)
                     if GetCursorInfo() then
-                        ClearCursor()                       -- that slot wouldn't take it (a special bag): try another
-                        tried[bag .. ":" .. slot] = true
+                        ClearCursor()                       -- that bag won't take it (a soul bag, a quiver): try the next bag
+                        tried[bag] = true
                     else
                         local key = bag .. ":" .. slot
                         claimed[key] = true
@@ -447,7 +471,9 @@ local function Trigger(bag, slot, includeClicked, knownItemID)
         for _, q in ipairs(queue) do q.itemID = itemID end
         Start("gdeposit", itemID, queue, nil, tab, bag, slot)
     elseif atMerchant and inBags then
-        local _, _, quality, _, _, _, _, _, _, _, sellPrice = C_Item.GetItemInfo(itemID)
+        local name, _, quality, _, _, _, _, _, _, _, sellPrice = C_Item.GetItemInfo(itemID)
+        -- the game has no details for it yet, so it can't be told from an epic
+        if not (name and quality) then return Print("The game hasn't loaded that item yet. Try again in a moment.") end
         if sellPrice == 0 then return Print("That has no vendor price, so nothing to sell.") end
         if quality and quality >= EPIC then return Print("Not selling every stack of an epic or better.") end
         local queue = Stacks(bags, itemID, clicked)
@@ -490,6 +516,9 @@ mouse:SetScript("OnEvent", function(_, event, button)
     end
     local target = aim
     aim = nil
+    -- slid off the item (or onto another) before letting go: the game does nothing with that click, and nor do we
+    if target and not (hover and hover.kind == target.kind and hover.bag == target.bag and hover.tab == target.tab
+        and hover.slot == target.slot) then target = nil end
     if debug then
         Dbg("right-click: modifier=" .. tostring(Modifier()) .. " merchant=" .. tostring(atMerchant) .. " bank=" .. tostring(atBank)
             .. " guild=" .. tostring(GuildOpen()) .. " pointing at " .. (target and (target.kind .. " " .. tostring(target.bag or target.tab)
@@ -533,7 +562,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "GUILDBANKFRAME_OPENED" then atGuild = true
     elseif event == "GUILDBANKFRAME_CLOSED" then atGuild = false end
     if debug then Dbg(event) end
-    if not (atMerchant or atBank or atGuild) then run = nil end
+    -- a window closing mid-job is left to Step, which says what was done before it stopped
 end)
 
 SLASH_ALLATONCE1 = "/allatonce"

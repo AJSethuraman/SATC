@@ -15,7 +15,8 @@ Hold Alt (or Ctrl or Shift: `/allatonce key ctrl`) and right-click an item:
   `UseContainerItem` for them. All At Once notes what the tooltip shows when the right button goes down
   (`GLOBAL_MOUSE_DOWN`) and acts at the button-up. A plain use that does reach `UseContainerItem` is hooked too.
 - **Moving items isn't protected**, so the later stacks go on a timer, a few at a time, each checked to have
-  landed. A move that doesn't land is sent again (up to 4 times) and then counted as failed.
+  landed. A move that doesn't land is sent again (up to 4 times) and then counted as failed. A bag stack that is
+  still locked is still with the server, so it is waited for, however slow, and never sent twice.
 - **Guild bank deposits go strictly one at a time**, each after the tab has refreshed: the game picks the target
   slot from its own copy of the tab, and a stale copy sends two deposits to the same slot.
 - **A withdrawal has landed when the bag count rises**, which comes faster than the guild bank's own copy.
@@ -24,4 +25,5 @@ Hold Alt (or Ctrl or Shift: `/allatonce key ctrl`) and right-click an item:
 
 `python -m pytest -q` here. `tests/game.py` is a small stand-in game (bags, bank, one guild tab, a vendor) that
 runs the real `AllAtOnce/AllAtOnce.lua` in Lua 5.1 through lupa. A right-click is played the way the game does it:
-tooltip, button down, button up.
+tooltip, button down, button up. `tests/test_adversarial_findings.py` lays a closer copy of the game over it: moves
+land late with the stack locked meanwhile, a soul bag or quiver refuses the item, a guild stack can be stuck.
