@@ -51,7 +51,23 @@ def days_text(daily):
                     for d, p, n in daily[-DAYS_TEXT:])
 
 
+def scans_text(pts):
+    """An item's price at each full scan, as the game reads it (MW.ForgeScans): "t0:p,m:p,m:,...", oldest first, t0 the
+    first scan's time in seconds, m each later one's minutes after t0, p its typical price, left empty when it's the
+    same as the scan before (most are: it keeps the brain small)."""
+    if not pts:
+        return ''
+    t0, out, prev = pts[0][0], [], None
+    for t, p in pts:
+        p = int(p)
+        out.append('%d:%s' % (t0 if not out else (t - t0) // 60, '' if p == prev else p))
+        prev = p
+    return ','.join(out)
+
+
 def _field(k, v):
+    if k == 's':
+        return _lua_value(scans_text(v))
     if k == 'h':
         return _lua_value(hours_text(*v))
     if k == 'd':
@@ -85,6 +101,9 @@ def text(store, account, now=None, market=None, pc=None):
                 e['listed'] = listed
             if daily:
                 e['d'] = daily
+        for i, pts in export.scans(store, mk).items():
+            if i in stats and pts:
+                stats[i]['s'] = pts
         lines.append('    [%s] = {' % _lua_value(mk))
         for i in sorted(stats):
             e = stats[i]
