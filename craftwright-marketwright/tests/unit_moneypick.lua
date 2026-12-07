@@ -172,4 +172,54 @@ check(tip:find("Bought out 2m ago: 500 at " .. CW.Money(100) .. ", now " .. CW.M
 MW.History.Reset = function() return nil end
 check(P.Spike(rb.row) == nil, "not bought out, no history: nothing")
 
+-- whether the profit holds if the price falls back (CW.Profit.Hold): the materials at today's price, the bolt at the
+-- lower of its lowest (3s) and its usual
+local USUAL = { [2996] = { 200, 5 } }
+MW.History.Get = function(id) local u = USUAL[id] if u then return u[1], nil, SERVER, u[2] end return realGet(id) end
+local function money(lin)
+  PRICES[2589] = lin
+  CraftwrightMoney:Hide()
+  CW.UI.ShowMoney()
+  rb = rowOf(2996)
+  rb.scripts.OnEnter(rb)
+  return table.concat(TIP, " / ")
+end
+-- linen at 40c: bolts cost 80c; usual 2s: at 2s each still makes 1s 90c less 80c
+tip = money({ 35, 900, 40 })
+local h = P.Hold(rb.row)
+check(h and h.over and h.holds and math.abs(h.hold - 110) < 0.01 and math.abs(h.upside - 95) < 0.01,
+  "over its usual 2s: holds at 1s 10c, 95c of it the price being up (got " .. tostring(h and h.hold) .. ")")
+check(tip:find("Holds if the price falls back: at its usual " .. CW.Money(200) .. ", each still makes " .. CW.Money(110) .. ".", 1, true)
+  and tip:find(CW.Money(95) .. " of each is the price being over its usual.", 1, true), "the tooltip says it holds (got " .. tip .. ")")
+check(rb.each.color == plainColor, "holds: the profit's usual colour")
+-- linen at 80c: bolts cost 1s 60c; usual 1s 60c: at that, each loses 8c (1s 52c back)
+USUAL[2996] = { 160, 5 }
+tip = money({ 75, 900, 80 })
+h = P.Hold(rb.row)
+check(h and h.over and not h.holds and math.abs(h.hold + 8) < 0.01 and not P.Spike(rb.row), "under twice its usual: no spike, but it doesn't hold")
+check(tip:find("Only while the price stays up: at its usual " .. CW.Money(160) .. ", each loses 8c.", 1, true), "the tooltip says so (got " .. tip .. ")")
+check(rb.each.color ~= plainColor, "the profit in the warning colour")
+-- usual 4s: 3s is under it, the profit doesn't lean on a high price; linen 20% under its own usual 1s
+USUAL[2996], USUAL[2589] = { 400, 5 }, { 100, 5 }
+tip = money({ 75, 900, 80 })
+h = P.Hold(rb.row)
+check(h and math.abs(h.hold - (300 * 0.95 - 160)) < 0.01, "under its usual: what it makes at today's 3s (got " .. tostring(h and h.hold) .. ")")
+check(h and not h.over and h.holds and #h.cheap == 1 and h.cheap[1].id == 2589 and math.abs(h.cheap[1].under - 0.2) < 1e-6, "under its usual; linen 20% under its own")
+check(tip:find("Under its usual " .. CW.Money(400) .. " now: the profit doesn't lean on a high price.", 1, true)
+  and tip:find("Linen Cloth is 20% under its usual " .. CW.Money(100) .. ": buying now locks that in.", 1, true), "the tooltip says both (got " .. tip .. ")")
+check(rb.each.color == plainColor, "under its usual: the usual colour")
+-- far over its usual: the spike's lines say it, once
+USUAL[2996], USUAL[2589] = { 100, 5 }, nil
+tip = money({ 35, 900, 40 })
+check(P.Spike(rb.row) and P.Hold(rb.row).over and not tip:find("Holds if the price falls back", 1, true) and not tip:find("Only while", 1, true)
+  and tip:find("At " .. CW.Money(100) .. ", each makes 15c.", 1, true), "a spike: its own lines, not the hold's too (got " .. tip .. ")")
+USUAL[2996], USUAL[2589] = { 400, 5 }, { 100, 5 }
+money({ 75, 900, 80 })
+-- linen only 10% under: not said; 2 days of prices: too few to say anything
+USUAL[2589] = { 88, 5 }
+check(#P.Hold(rb.row).cheap == 0, "10% under: not worth saying")
+USUAL[2996] = { 400, 2 }
+check(P.Hold(rb.row) == nil, "2 days of prices: nothing")
+MW.History.Get = realGet
+
 print(fails == 0 and "MONEY PICK OK" or ("MONEY PICK FAILS " .. fails))

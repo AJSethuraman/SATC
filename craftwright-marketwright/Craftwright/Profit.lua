@@ -192,6 +192,36 @@ function P.SpikeHint(s, n)
   return P.SpikeTimes(s) .. " times its usual price: try " .. n
 end
 
+-- Whether a craft's profit holds if its price falls back: the materials at what they cost now (buying them now fixes
+-- that), the craft at the lower of its lowest now and its usual (Marketwright's 14-day average, once it has
+-- P.SPIKE_DAYS of prices), less the house's 5% and the deposits lost. nil until it has the days. Returns {
+--   usual, days, over (the lowest is over its usual), hold (each makes this at the lower price; under 0: loses),
+--   holds (hold > 0), upside (each makes this much more while the price stays over its usual),
+--   cheap = { { id, usual, each, under (0.2: 20% under) } } materials P.CHEAP or more under their own usual }.
+P.CHEAP = 0.15
+function P.Hold(row)
+  local mw = MW()
+  if not (row and row.item and row.low and row.sell and mw and mw.History and mw.History.Get) then return nil end
+  local ok, usual, _, _, days = pcall(mw.History.Get, row.item)
+  if not (ok and usual and usual > 0 and (days or 0) >= P.SPIKE_DAYS) then return nil end
+  local over = row.low > usual
+  local floor = math.min(row.low, usual) * 0.95
+  local h = { usual = usual, days = days, over = over or nil }
+  h.hold = floor - (row.cost or 0) - (row.depositLoss or 0)
+  h.holds = h.hold > 0
+  h.upside = over and (row.low - usual) * 0.95 or 0
+  h.cheap = {}
+  for _, m in ipairs(row.mats or {}) do
+    if m.each and not CW.Vendor(m.id) then
+      local okM, mu, _, _, md = pcall(mw.History.Get, m.id)
+      if okM and mu and mu > 0 and (md or 0) >= P.SPIKE_DAYS and m.each <= mu * (1 - P.CHEAP) then
+        h.cheap[#h.cheap + 1] = { id = m.id, usual = mu, each = m.each, under = 1 - m.each / mu }
+      end
+    end
+  end
+  return h
+end
+
 function P.Order(row, crafts)
   local who = row and row.who and row.who[1]
   if not (who and who.name and row.spell and crafts and crafts > 0) then return nil end

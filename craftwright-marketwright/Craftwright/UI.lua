@@ -2432,6 +2432,26 @@ local function MoneyTip(self)
       .. (spike.test and (" Try " .. spike.test .. (spike.test == 1 and " craft" or " crafts") .. " first: about "
         .. CW.Profit.TEST_HOURS .. " hours of sales.") or ""), T.warn)
   end
+  -- whether it holds if the price falls back to its usual (the spike lines above say it when it's far over)
+  local hold = CW.Profit.Hold(row)
+  if hold then
+    local M, a = CW.Money, math.floor(hold.hold + 0.5)
+    if hold.over and not spike then
+      if hold.holds then
+        Line("Holds if the price falls back: at its usual " .. M(hold.usual) .. ", each still makes " .. M(a) .. ".", T.good)
+      else
+        Line("Only while the price stays up: at its usual " .. M(hold.usual) .. ", each " .. (a >= 0 and ("makes " .. M(a)) or ("loses " .. M(-a))) .. ".", T.warn)
+      end
+    elseif not hold.over and hold.holds then
+      Line("Under its usual " .. M(hold.usual) .. " now: the profit doesn't lean on a high price.", T.good)
+    end
+    if hold.over and hold.holds and hold.upside >= 1 then
+      Line("  " .. M(math.floor(hold.upside + 0.5)) .. " of each is the price being over its usual.", T.dim)
+    end
+    for _, c in ipairs(hold.cheap) do
+      Line(CW.ItemName(c.id) .. " is " .. math.floor(c.under * 100 + 0.5) .. "% under its usual " .. M(c.usual) .. ": buying now locks that in.", T.good)
+    end
+  end
   if row.net and row.cost and row.net < row.cost - 0.5 then
     Double("Cost each, after what you hold", CW.Money(row.net) .. " (of " .. CW.Money(row.cost) .. ")", T.text, T.good)
   end
@@ -2715,7 +2735,7 @@ local function BuildMoney()
                   { "TIME", "time", "RIGHT" }, { "G/HR", "gph", "RIGHT" }, { "SPEND", "dayCost", "RIGHT" }, { "A DAY", "day", "RIGHT" } }
   local tips = {
     spend = { "Cost each", "What one costs you in materials, after what you hold in your bags, bank and mailbox (those count as paid for). Green: some are yours." },
-    each = { "Profit each (margin)", "What one brings in at the lowest listing, less the house's 5%, less its materials. In brackets, that over what its materials cost: 100% and every gold you put in comes back as two. Orange: from materials you have, over selling them back." },
+    each = { "Profit each (margin)", "What one brings in at the lowest listing, less the house's 5%, less its materials. In brackets, that over what its materials cost: 100% and every gold you put in comes back as two. Orange: from materials you have, over selling them back. Yellow: only while its price stays over its usual." },
     sells = { "Sells a day", "How many sold a day in the scans: yours and your guildmates'." },
     turn = { "Turn", "A day's sales over what's listed on average lately. 2: what's up sells through twice a day. Under 0.33: more than 3 days' sales are waiting (orange)." },
     time = { "Time to craft", "How long crafting your share of a day's sales takes you: the game's cast time, then your own once Craftwright has timed you. Buying, listing and the trip are in G/HR." },
@@ -3013,7 +3033,9 @@ function UI.RenderMoney()
           SetColor(r.spend, grey or ((net and row.cost and net < row.cost - 0.5) and T.good or T.text))
           UI.Fit(r.spend, net and UI.ShortMoney(net) or "?")
         end
-        SetColor(r.each, grey or (CW.Profit.Spike(row) and T.warn) or (row.fromHeld and T.accent or T.good))
+        local hold = CW.Profit.Hold(row)
+        SetColor(r.each, grey or ((CW.Profit.Spike(row) or (hold and hold.over and not hold.holds)) and T.warn)
+          or (row.fromHeld and T.accent or T.good))
         UI.Fit(r.each, UI.ProfitText(row.shown or row.profit, row.margin))
         if thenKey and tiers[i + moneyOffset] % 2 == 0 then r.band:Show() else r.band:Hide() end
         SetColor(r.sells, grey or T.text)
