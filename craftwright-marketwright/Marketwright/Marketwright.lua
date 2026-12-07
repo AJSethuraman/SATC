@@ -1730,10 +1730,38 @@ local function HammerpriceTypical(id)
   return ok and type(v) == "number" and v > 0 and v or nil
 end
 
+-- Rows another add-on adds under Marketwright's (Craftwright: what it costs to craft). fn(id) -> { { left, right,
+-- tone } }, tone "good", "warn" or "dim". They show even for an item no scan has seen.
+local tipRows = {}
+function MW.OnTip(fn) if type(fn) == "function" then tipRows[#tipRows + 1] = fn end end
+local TONE = { good = { 0.45, 0.85, 0.45 }, warn = { 1, 0.55, 0.15 }, dim = MUTED }
+local function ExtraRows(id)
+  local out = {}
+  for _, fn in ipairs(tipRows) do
+    local ok, rows = pcall(fn, id)
+    if ok and type(rows) == "table" then
+      for _, r in ipairs(rows) do if type(r) == "table" and r[1] and r[2] then out[#out + 1] = r end end
+    end
+  end
+  return out
+end
+
 local function TooltipLines(tt, id)
   if not (DB and DB.tooltip and id and MW.On()) then return end
+  local function row(left, right, c)
+    c = c or VALUE
+    tt:AddDoubleLine("  " .. left, right, MUTED[1], MUTED[2], MUTED[3], c[1], c[2], c[3])
+  end
+  local extra = ExtraRows(id)
+  local function Extra() for _, r in ipairs(extra) do row(r[1], r[2], TONE[r[3]] or VALUE) end end
+  local function OnlyExtra()
+    if #extra == 0 then return end
+    tt:AddLine(" ")
+    tt:AddLine("Marketwright", LABEL[1], LABEL[2], LABEL[3])
+    Extra()
+  end
   local low, listed, typical, at = MW.Item(id)
-  if not at then return end
+  if not at then return OnlyExtra() end
   local perDay = MW.SoldPerDay(id)
   local history, seenAt = false, nil
   if not low then
@@ -1742,11 +1770,7 @@ local function TooltipLines(tt, id)
     if usual then typical, seenAt = usual, t else typical = HammerpriceTypical(id) end
     history = true
   end
-  if not low and not typical and not perDay then return end
-  local function row(left, right, c)
-    c = c or VALUE
-    tt:AddDoubleLine("  " .. left, right, MUTED[1], MUTED[2], MUTED[3], c[1], c[2], c[3])
-  end
+  if not low and not typical and not perDay then return OnlyExtra() end
   tt:AddLine(" ")
   -- whose: a guildmate's scan when the price is from it; a search of yours (newer than the scan) is yours
   local m = Market()
@@ -1795,6 +1819,7 @@ local function TooltipLines(tt, id)
   elseif perDay then
     row("Sells", perDay > 0 and aDay(perDay) or "none in your scans", perDay >= 0.05 and VALUE or MUTED)
   end
+  Extra()
 end
 
 -- Hammerprice's item tooltip off while Marketwright's is on, unless you keep both (/mw hp).

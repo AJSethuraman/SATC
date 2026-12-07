@@ -149,6 +149,23 @@ tip = {}
 fakeTip.GetItem = function() return "Bait", "|Hitem:5555::|h[Bait]|h" end
 hook(fakeTip)
 check(tip[3] == "  Price | 1s  (51 listed, lowest 10c)", "typical with the lowest beside it (got " .. tostring(tip[3]) .. ")")
+-- rows another add-on adds (Craftwright's craft cost): last, under ours; and alone for an item no scan has seen
+MW.OnTip(function(id) if id == 5555 or id == 7777 then return { { "Craft", "3c in materials", "good" } } end end)
+MW.OnTip(function() error("a broken one shows nothing and stops nothing") end)
+tip = {}
+hook(fakeTip)
+check(tip[#tip] == "  Craft | 3c in materials" and tip[3]:find("^  Price"), "another add-on's row, last (got " .. table.concat(tip, " / ") .. ")")
+tip = {}
+fakeTip.GetItem = function() return "Never Seen", "|Hitem:7777::|h[Never Seen]|h" end
+hook(fakeTip)
+check(tip[#tip] == "  Craft | 3c in materials", "none listed: the row still comes last (got " .. table.concat(tip, " / ") .. ")")
+MarketwrightDB.tooltip = false
+tip = {}
+fakeTip.GetItem = function() return "Never Seen", "|Hitem:7777::|h[Never Seen]|h" end
+hook(fakeTip)
+check(#tip == 0, "tooltip lines off: none of them")
+MarketwrightDB.tooltip = true
+fakeTip.GetItem = function() return "Bait", "|Hitem:5555::|h[Bait]|h" end
 -- the Forge's answer (MarketwrightBrain): what weeks of sweeps and searches say, one fact a line
 MW.Brain = { markets = { [MW.MarketKey()] = { [2589] = { sold = 412.4, days = 9, hrs = 31.5, est = 0.6, reups = 11, takedowns = 1 }, [5555] = { sold = 0.3, days = 1, hrs = 2 } },
                          ["Elsewhere-Alliance"] = { [5556] = { sold = 9, days = 2 } } } }
