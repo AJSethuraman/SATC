@@ -104,7 +104,12 @@ local function Good(c, id)
     for _, d in ipairs(days or {}) do
       if d[1] == c.today then t = d elseif d[1] == c.today - 1 then y = d end
     end
-    local now = (t and t[2]) or tonumber(e.typ) or tonumber(e.low)
+    -- Today is the last scan, as a quote is the last trade: the Forge's typ and listed are the newest scan that had
+    -- the item, and when today has a figure for it that scan was today's. Not the middle of today's scans: on 7 Dec
+    -- 2026 Vulture Gizzard was 3g 50s with 180 up in the morning and 2g 19s with 756 up at 3:43 pm, the middle said
+    -- +62% with supply halved and its card said 756 listed (the owner: "Vulture gizzard does not look like that").
+    -- Yesterday stays the middle of yesterday's scans.
+    local now = (t and t[2] and tonumber(e.typ)) or (t and t[2]) or tonumber(e.typ) or tonumber(e.low)
     -- the Forge's listed is the newest scan that HAD the item: when none of today's did, that's an old count, and
     -- what's up now isn't known (it may have sold out), so it isn't shown as today's supply
     if not t then listed = nil end
@@ -112,7 +117,7 @@ local function Good(c, id)
       local sold = MW.ForgeSold(id)
       local usual = tonumber(e.usual)
       g = { id = id, now = now, was = y and y[2] or nil, sold = sold, usual = usual, listed = listed,
-            lt = t and t[3] or nil, ly = y and y[3] or nil }
+            lt = t and t[3] and listed or nil, ly = y and y[3] or nil }
       g.p = Pct(g.now, g.was)
       g.lp = Pct(g.lt, g.ly)
       g.cover = (listed and sold and sold > 0) and listed / sold or nil

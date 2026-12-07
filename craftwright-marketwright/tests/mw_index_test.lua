@@ -46,16 +46,17 @@ Item(8925, "Crystal Vial", 7, "Trade Goods", "Other")
 Item(14048, "Bolt of Runecloth", 7, "Trade Goods", "Cloth")
 
 local TODAY = 20794
--- the Forge's figures: usual, sold a day, listed now, yesterday's and today's middle price and listed
+-- the Forge's figures: usual, sold a day, listed at the last scan, yesterday's middle price and listed, today's last price
+-- (and today's middle listed, which only says today has a figure: the window reads the last scan)
 local FORGE = {}
 local function Forge(id, usual, sold, listed, py, ly, pt, lt)
   FORGE[id] = { sold = sold, hrs = 20, usual = usual, udays = 2, typ = pt, low = pt, listed = listed,
                 d = (TODAY - 1) .. ":" .. py .. ":" .. ly .. "," .. TODAY .. ":" .. pt .. ":" .. lt }
 end
-Forge(13444, 30000, 200, 38, 30000, 60, 33000, 40)      -- +10%, supply -33%: confirmed
+Forge(13444, 30000, 200, 38, 30000, 60, 33000, 40)      -- +10%, supply 60 to 38: confirmed
 Forge(13446, 20000, 100, 100, 20000, 100, 22000, 100)   -- +10%, supply flat: diverging
 Forge(12359, 10000, 300, 210, 10000, 200, 9000, 200)    -- -10%, supply flat: markdown
-Forge(12808, 30000, 50, 320, 30000, 200, 25000, 300)    -- -17%, supply +50%: oversupplied, 6 days of it
+Forge(12808, 30000, 50, 320, 30000, 200, 25000, 300)    -- -17%, supply +60%: oversupplied, 6 days of it
 Forge(14047, 2000, 5000, 300, 2000, 400, 2000, 400)     -- flat; 300 listed against 5,000 a day: short supply
 Forge(2589, 100, 100, 900, 100, 900, 100, 900)
 Forge(8831, 5000, 100, 50, 5000, 80, 6000, 50)          -- +20%, supply -37%: confirmed
@@ -102,8 +103,8 @@ local ids = {}
 for _, g in ipairs(d.goods) do ids[#ids + 1] = g.id end
 check(#d.goods == 9 and not d.byId[2589] and not d.byId[12784], "goods: under 40g a day and gear left out (got " .. table.concat(ids, ",") .. ")")
 local g = d.byId[13444]
-check(near(g.p, 10) and near(g.lp, -100 / 3) and g.why == "Confirmed" and near(g.cover, 38 / 200) and near(g.moved, 600000) and near(g.gold, 6000000),
-  "Major Mana: +10%, supply down a third, confirmed")
+check(near(g.p, 10) and near(g.lp, 100 * (38 / 60 - 1)) and g.lt == 38 and g.why == "Confirmed" and near(g.cover, 38 / 200) and near(g.moved, 600000) and near(g.gold, 6000000),
+  "Major Mana: +10%, supply 60 to 38, confirmed")
 check(d.byId[13446].why == "Diverging" and d.byId[12359].why == "Markdown" and d.byId[12808].why == "Oversupplied"
   and d.byId[14047].why == nil and d.byId[8831].why == "Confirmed", "each signal")
 check(d.sectors[1].name == "Metal & Stone" and near(d.sectors[1].w, 3000000 + 45000000 + 20000000), "sectors: the most gold first")
@@ -254,5 +255,25 @@ for _, e in pairs(FORGE) do e.d = nil end
 MW.Brain = { at = SERVER - 3600, scans = 100, days = 2 }
 X.Show()
 check(seen()["The Forge hasn't sent its day-by-day figures yet."], "no day-by-day figures yet: says so")
+
+-- today is the last scan, not the middle of today's: Vulture Gizzard on 7 Dec 2026, the Forge's own figures. Scarce at
+-- 3g 50s in the morning, 756 up at 2g 19s by 3:43 pm; the middle of the day said +62% and supply halved.
+FORGE = {}
+Item(8396, "Vulture Gizzard", 7, "Trade Goods", "Other")
+FORGE[8396] = { sold = 316.9, hrs = 40.9, usual = 23360, udays = 2, typ = 21944, low = 21944, listed = 756,
+                d = "20793:21569:365,20794:35000:180" }
+MW.Brain = { at = SERVER - 1800, scans = 114, days = 2 }
+local dz = X.Compute()
+local gz = dz and dz.byId[8396]
+check(gz and gz.now == 21944 and gz.was == 21569 and near(gz.p, 100 * (21944 / 21569 - 1)) and gz.lt == 756 and gz.ly == 365
+  and near(gz.lp, 100 * (756 / 365 - 1)) and gz.why == nil and near(gz.cover, 756 / 316.9),
+  "Vulture Gizzard: the last scan against yesterday, flat on price and supply doubled (got " .. tostring(gz and gz.now) .. ", " .. tostring(gz and gz.why) .. ")")
+-- no figure today: what's up now isn't known
+FORGE[8396].d = "20792:21569:365,20793:21000:300"
+FORGE[1] = { sold = 10, hrs = 40, usual = 100, typ = 100, low = 100, listed = 5, d = "20794:100:5" }   -- today, from another item
+MW.Brain = { at = SERVER - 900, scans = 114, days = 2 }
+dz = X.Compute()
+gz = dz and dz.Good(8396)
+check(gz and gz.listed == nil and gz.lt == nil and gz.now == 21944 and gz.was == 21000, "no figure today: no supply, the last price")
 
 print(fails == 0 and "INDEX OK" or ("INDEX FAILS " .. fails))
