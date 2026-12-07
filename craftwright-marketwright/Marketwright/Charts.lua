@@ -22,6 +22,8 @@ MW.Charts = C
 C.WEEK = 7
 C.BLOCK = 6 * 3600   -- the 3-day view: 12 blocks of 6 hours, from 12a, 6a, 12p, 6p your time
 C.BLOCKS = 12
+C.BLOCK3 = 3 * 3600  -- sold each 3 hours: the last 2 days, 16 blocks from 12a, 3a, 6a ... your time
+C.BLOCKS3 = 16
 
 local function ItemName(id)
   local name
@@ -161,33 +163,35 @@ local function Spans(from)
   return out
 end
 
--- Where the block holding t starts: 12a, 6a, 12p or 6p your time.
-local function BlockStart(t)
+-- Where the block holding t starts: 12a, 6a, 12p or 6p your time (size: seconds a block, C.BLOCK unless given).
+local function BlockStart(t, size)
+  local bh = (size or C.BLOCK) / 3600
   local h, mi, se = tonumber(date("%H", t)), tonumber(date("%M", t)), tonumber(date("%S", t))
-  local c = t - ((h % (C.BLOCK / 3600)) * 3600 + mi * 60 + se)
+  local c = t - ((h % bh) * 3600 + mi * 60 + se)
   -- on the days the clock goes back or ahead, the hour on it is off by one from the time gone: put it right
   local ch = tonumber(date("%H", c))
-  if ch % (C.BLOCK / 3600) ~= 0 then
+  if ch % bh ~= 0 then
     for _, shift in ipairs({ 3600, -3600 }) do
       local c2 = c + shift
-      if c2 <= t and tonumber(date("%H", c2)) % (C.BLOCK / 3600) == 0 and date("%M%S", c2) == "0000" then return c2 end
+      if c2 <= t and tonumber(date("%H", c2)) % bh == 0 and date("%M%S", c2) == "0000" then return c2 end
     end
   end
   return c
 end
 C.BlockStart = BlockStart
 
--- An item's last 3 days in 6-hour blocks: { start, now, blocks = { { t, hours (how long; the last one: so far),
+-- An item's last 3 days in 6-hour blocks (opts.block, opts.blocks: another size and count): { start, now, size, blocks = { { t, hours (how long; the last one: so far),
 -- sold (about how many, nil: no scans then), mine, cover (hours seen) } }, prices = C.Points, sold, mine, net }. Sold
 -- in a block: the rate from the stretches that cover it (averaged where they overlap), over the whole block.
 function C.Blocks(id, opts)
   local now = I.Now()
-  local starts = { BlockStart(now) }
-  for k = 2, C.BLOCKS do starts[k] = BlockStart(starts[k - 1] - 1) end   -- back a block at a time (clock changes too)
+  local size, count = opts and opts.block or C.BLOCK, opts and opts.blocks or C.BLOCKS
+  local starts = { BlockStart(now, size) }
+  for k = 2, count do starts[k] = BlockStart(starts[k - 1] - 1, size) end   -- back a block at a time (clock changes too)
   local list = {}
-  for k = C.BLOCKS, 1, -1 do list[#list + 1] = starts[k] end
+  for k = count, 1, -1 do list[#list + 1] = starts[k] end
   local start = list[1]
-  local out = { start = start, now = now, blocks = {}, sold = 0, mine = 0, net = 0 }
+  local out = { start = start, now = now, size = size, blocks = {}, sold = 0, mine = 0, net = 0 }
   for k, t0 in ipairs(list) do
     local t1 = list[k + 1] or now
     out.blocks[k] = { t = t0, hours = (t1 - t0) / 3600, mine = 0 }
@@ -293,6 +297,16 @@ local shownId, shownOpts, chartMode   -- the item shown and how ("week", "days",
 local function DayName(day) return date("!%a", day * 86400) end
 local function HourName(t) return (date("%I%p", t):gsub("^0", ""):gsub("M$", ""):lower()) end
 local function Num(x) return x >= 10 and tostring(math.floor(x + 0.5)) or tostring(math.floor(x * 10 + 0.5) / 10) end
+-- A count for a bar: "840", "2.1k", "28k" (whole numbers in both Lua versions: no "2.0k").
+local function Short(n)
+  if n >= 10000 then return string.format("%dk", math.floor(n / 1000 + 0.5)) end
+  if n >= 1000 then
+    local t = math.floor(n / 100 + 0.5)
+    return t % 10 == 0 and string.format("%dk", math.floor(t / 10)) or string.format("%.1fk", t / 10)
+  end
+  return string.format("%d", math.floor(n + 0.5))
+end
+C.Short = Short
 
 -- A chart area: bars (n columns), dots and lines; labels under it. What's drawn starts x0 in and takes the rest.
 local function MakeChart(parent, y, h, x0)
@@ -533,10 +547,14 @@ local function Build()
   end
   cf.g1 = MakeChart(cf, 0, G_H, GUT)
   cf.g2 = MakeChart(cf, 0, G_H, GUT)
-  cf.gh1 = Text(cf, "GameFontNormalSmall", 140, "LEFT", T.faint)
+  cf.gh1 = Text(cf, "GameFontNormalSmall", 220, "LEFT", T.faint)
   cf.gh2 = Text(cf, "GameFontNormalSmall", 140, "LEFT", T.faint)
   cf.g3 = MakeChart(cf, 0, G_H, GUT)
   cf.gh3 = Text(cf, "GameFontNormalSmall", 160, "LEFT", T.faint)
+  cf.g4 = MakeChart(cf, 0, G_H, 0)   -- sold each 3 hours: no price scale, so the bars and their numbers have the room
+  cf.gh4 = Text(cf, "GameFontNormalSmall", 220, "LEFT", T.faint)
+  cf.lg4 = {}
+  cf.bsum = Text(cf, "GameFontHighlightSmall", CIW, "LEFT", T.dim)
   cf.lsum1 = Text(cf, "GameFontHighlightSmall", CIW, "LEFT", T.text)
   cf.lsum2 = Text(cf, "GameFontHighlightSmall", CIW, "LEFT", T.dim)
   cf.lg1, cf.lg2, cf.lg3 = {}, {}, {}
@@ -942,6 +960,14 @@ function C.GraphsShown(on)
     for _, x in ipairs({ cf.g3, cf.gh3, cf.lsum1, cf.lsum2 }) do x:Hide() end
     for _, pool in ipairs({ cf.lg1, cf.lg2, cf.lg3 }) do for _, e in ipairs(pool) do e.sq:Hide() e.fs:Hide() end end
   end
+  if not on then C.ThreeShown(false) end
+end
+
+-- Shows or hides the sold-each-3-hours graph (the week's view only).
+function C.ThreeShown(on)
+  if not cf then return end
+  for _, x in ipairs({ cf.g4, cf.gh4, cf.bsum }) do x:SetShown(on) end
+  if not on then for _, e in ipairs(cf.lg4) do e.sq:Hide() e.fs:Hide() end end
 end
 
 -- Shows or hides an item's days' table.
@@ -970,6 +996,42 @@ function C.PageShown(on)
     cf.line1:Show()
     cf:SetHeight(CH_H)
   end
+end
+
+-- Sold each 3 hours over the last 2 days, from y down: a bar for each with its number, the one now pale (still
+-- filling) and any scans saw under half of pale too, the hours under them and the days under those, and the busiest
+-- named. The owner, 6 Dec 2026: "the sales graph is just so hard to read, i want to see sales per day and 3 hours
+-- still". The y under it.
+function C.ShowThree(id, y)
+  C.ThreeShown(true)
+  local data = C.Blocks(id, { block = C.BLOCK3, blocks = C.BLOCKS3 })
+  local n = #data.blocks
+  local sold, labels, mine, faint = {}, {}, {}, {}
+  local best
+  for k, b in ipairs(data.blocks) do
+    sold[k], mine[k] = b.sold, b.mine
+    labels[k] = b.sold and Short(b.sold) or ""
+    faint[k] = b.sold and (k == n or (b.cover or 0) < b.hours / 2) or nil
+    if b.sold and not faint[k] and (not best or b.sold > data.blocks[best].sold) then best = k end
+  end
+  Legend(cf.gh4, cf.lg4, y, "SOLD EACH 3 HOURS, LAST 2 DAYS", {})
+  y = y - 16
+  local g = cf.g4
+  g:ClearAllPoints()
+  g:SetPoint("TOPLEFT", P, y)
+  SetBars(g, sold, labels, mine, n, faint)
+  BlockLabels(g, data.blocks)
+  y = y - G_H - 20 - LABEL_ROW
+  cf.bsum:ClearAllPoints()
+  cf.bsum:SetPoint("TOPLEFT", P, y)
+  if best then
+    local b = data.blocks[best]
+    Fit(cf.bsum, "Busiest: " .. HourName(b.t) .. " to " .. HourName(b.t + C.BLOCK3) .. " " .. date("%a", b.t)
+      .. ", about " .. Short(b.sold) .. ". Pale: still filling, or few scans.")
+  else
+    Fit(cf.bsum, "None seen sold in the last 2 days yet.")
+  end
+  return y - 18
 end
 
 -- An item's graphs from y down: how many sold (everyone's and yours) and its prices, a day at a time for the week
@@ -1002,17 +1064,20 @@ function C.ShowGraphs(id, opts, mode, y)
     n = #data.days
     for i, d in ipairs(data.days) do
       sold[i], mine[i] = d.sold, d.mine
-      labels[i] = d.sold and Num(d.sold) or ""
+      labels[i] = d.sold and Short(d.sold) or ""
+      if i == #data.days and d.sold then faint[i] = true end   -- today: still filling
       local x = (i - 0.5) / n
       low[i], typ[i], cost[i] = { x, d.low }, { x, d.typical }, { x, d.cost }
     end
     xlabels = function(c) DayLabels(c, data.days) end
     local h = math.floor(data.hours + 0.5)
-    sum = h >= 1 and ("This week: " .. math.floor(data.sold + 0.5) .. " seen sold in " .. h .. (h == 1 and " hour" or " hours") .. " of scans.")
+    sum = h >= 1 and ("This week: " .. math.floor(data.sold + 0.5) .. " seen sold in " .. h .. (h == 1 and " hour" or " hours") .. " of your scans.")
       or "This week: no scans yet to count sales from."
-      .. (data.mine > 0 and (" You sold " .. data.mine .. " for " .. MW.Money(data.net) .. ".") or "")
+    local forge = MW.ForgeSold and MW.ForgeSold(id)
+    if forge then sum = sum .. " The Forge: about " .. Short(forge) .. " a day." end
+    sum = sum .. (data.mine > 0 and (" You sold " .. data.mine .. " for " .. MW.Money(data.net) .. ".") or "")
   end
-  Legend(cf.gh1, cf.lg1, y, mode == "days" and "SOLD EACH 6 HOURS" or "SOLD A DAY", { { T.accentD, "Everyone" }, { T.good, "Yours" } })
+  Legend(cf.gh1, cf.lg1, y, mode == "days" and "SOLD EACH 6 HOURS" or "SOLD EACH DAY, THIS WEEK", { { T.accentD, "Everyone" }, { T.good, "Yours" } })
   y = y - 16
   cf.g1:ClearAllPoints()
   cf.g1:SetPoint("TOPLEFT", P, y)
@@ -1020,6 +1085,7 @@ function C.ShowGraphs(id, opts, mode, y)
   xlabels(cf.g1)
   local under = mode == "days" and 20 + LABEL_ROW or 20   -- the 3 days: hours, then days, under each graph
   y = y - G_H - under
+  if mode ~= "days" then y = C.ShowThree(id, y) else C.ThreeShown(false) end
   local key = { { T.text, "Lowest" }, { T.blue, "Typical" } }
   if opts.cost then key[3] = { T.bad, "Materials" } end
   Legend(cf.gh2, cf.lg2, y, "PRICE EACH", key)
@@ -1036,12 +1102,6 @@ function C.ShowGraphs(id, opts, mode, y)
   y = y - 16
   return y, mode == "days" and "Typical: middle of the cheapest 15%. Blank: no scan. Pale: few scans."
     or "Typical: the middle of the cheapest 15%. Blank days had no scan."
-end
-
-local function Short(n)
-  if n >= 10000 then return math.floor(n / 1000 + 0.5) .. "k" end
-  if n >= 1000 then return (math.floor(n / 100 + 0.5) / 10) .. "k" end
-  return tostring(math.floor(n + 0.5))
 end
 
 -- What's listed now at each price, from y down: bars of how many at each price (yours in green), a line where half of
@@ -1132,6 +1192,18 @@ function C.ShowTable(p, opts, y)
     or "No days scanned yet. Fills in as you and your guild scan."
 end
 
+-- Taller than the screen (a long page: both sales graphs, the price, what's listed): drawn smaller to fit, never cut
+-- off at the top or bottom. Back to full size when it fits.
+C.SCREEN_ROOM = 40
+function C.FitScreen()
+  local sh = UIParent and UIParent.GetHeight and UIParent:GetHeight()
+  local h = cf:GetHeight()
+  local s = 1
+  if sh and sh > 0 and h and h > 0 and h > sh - C.SCREEN_ROOM then s = (sh - C.SCREEN_ROOM) / h end
+  cf:SetScale(s)
+  return s
+end
+
 -- An item's page: its words, then its graphs (mode "week" or "days") or its days' table ("table"). Without a mode,
 -- the one shown last.
 function C.Show(id, opts, mode)
@@ -1192,6 +1264,7 @@ function C.Show(id, opts, mode)
   cf.note:SetPoint("TOPLEFT", P, y - 6)
   Fit(cf.note, note)
   cf:SetHeight(-(y - 6) + 26)
+  C.FitScreen()
   cf:Show()
   cf:Raise()
 end

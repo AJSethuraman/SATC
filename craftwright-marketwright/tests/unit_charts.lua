@@ -164,6 +164,47 @@ m.pairs["Di@1"] = nil
 CW.UI.ShowChart(rows[1], "week")
 for _, l in ipairs(g1.days) do check(not l:IsShown(), "no day lines on the week") end
 overflow("week again")
+-- the week also shows sold each 3 hours, the last 2 days: 16 bars, each with its number, the one now pale, the busiest
+-- said. The owner, 6 Dec 2026: "i want to see sales per day and 3 hours still".
+check(MC.Short(840) == "840" and MC.Short(2000) == "2k" and MC.Short(2400) == "2.4k" and MC.Short(28058) == "28k",
+  "bar numbers: 840, 2k, 2.4k, 28k (got " .. MC.Short(2000) .. ", " .. MC.Short(28058) .. ")")
+local B3 = 3 * 3600
+local cur3 = MC.BlockStart(now, B3)
+check(tonumber(os.date("%H", cur3)) % 3 == 0 and os.date("%M%S", cur3) == "0000" and now - cur3 < B3, "a 3-hour block starts at 12a, 3a, 6a ...")
+m.pairs["Ed@1"] = { a = cur3 - 4 * B3, b = cur3 - 3 * B3, enc = "csv", data = "2853:2400" }   -- all of block 12 of 16
+m.pairs["Fi@1"] = { a = cur3, b = now, enc = "csv", data = "2853:3000" }                     -- the block now, so far
+CW.UI.ShowChart(rows[1], "week")
+local g4 = MarketwrightCharts.g4
+check(g4 and g4:IsShown(), "the 3-hour graph on the week")
+local d3 = MC.Blocks(2853, { block = B3, blocks = 16 })
+check(#d3.blocks == 16 and d3.blocks[16].t == cur3 and d3.blocks[12].t == cur3 - 4 * B3 and math.abs(d3.blocks[12].sold - 2400) < 0.01,
+  "16 blocks of 3 hours; block 12 sold 2,400 (got " .. tostring(d3.blocks[12].sold) .. ")")
+check(g4.bars[12]:IsShown() and not g4.bars[12].pale and g4.vals[12].text == "2.4k", "its bar says 2.4k (got " .. tostring(g4.vals[12].text) .. ")")
+check(g4.bars[16]:IsShown() and g4.bars[16].pale, "the block now: pale, still filling")
+local hours3 = 0
+for _, fs in ipairs(g4.labels) do if fs:IsShown() and fs.text:find("^%d+[ap]$") then hours3 = hours3 + 1 end end
+check(hours3 == 16, "an hour under every block (got " .. hours3 .. ")")
+local busy
+for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text:find("^Busiest: ") then busy = fs.text end end
+local hn = function(t) return (os.date("%I%p", t):gsub("^0", ""):gsub("M$", ""):lower()) end
+check(busy == "Busiest: " .. hn(cur3 - 4 * B3) .. " to " .. hn(cur3 - 3 * B3) .. " " .. os.date("%a", cur3 - 4 * B3)
+  .. ", about 2.4k. Pale: still filling, or few scans.", "the busiest named, not the pale one now (got " .. tostring(busy) .. ")")
+check(g1.bars[7]:IsShown() and g1.bars[7].pale, "today's bar: pale, still filling")
+overflow("week with 3 hours")
+CW.UI.ShowChart(rows[1], "days")
+check(not g4:IsShown(), "the 3 days: no 3-hour graph (its own 6-hour one)")
+m.pairs["Ed@1"], m.pairs["Fi@1"] = nil, nil
+CW.UI.ShowChart(rows[1], "week")
+-- a page taller than the screen is drawn smaller, to fit; one that fits, full size
+local CF = MarketwrightCharts
+local realUIH = UIParent.GetHeight
+UIParent.GetHeight = function() return CF:GetHeight() / 2 + MC.SCREEN_ROOM end
+CW.UI.ShowChart(rows[1], "week")
+check(math.abs((CF.scale or 1) - 0.5) < 0.001, "twice the screen's height: half size (got " .. tostring(CF.scale) .. ")")
+UIParent.GetHeight = function() return 2000 end
+CW.UI.ShowChart(rows[1], "week")
+check(CF.scale == 1, "room to spare: full size")
+UIParent.GetHeight = realUIH
 -- any item: its own chart, opened from a right-click at the auction house, Ctrl+right-click anywhere, or /mw price
 ITEMS[3355] = { name = "Wild Steelbloom", icon = 1, stack = 20, sell = 1 }
 local oldItem = MW.Item

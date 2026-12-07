@@ -138,11 +138,12 @@ check(L and L.from == "search" and #L.lots == 1 and L.lots[1].n == 3 and L.lots[
 MW.Flips.S.books[858].t = SERVER - 99999
 check(MC.Listed(858).from == "scan", "a search older than the scan: the scan's")
 MW.Flips = F0
-check(exact["SOLD A DAY"] and exact["Everyone"] and exact["Yours"], "the sales graph and its key")
+check(exact["SOLD EACH DAY, THIS WEEK"] and exact["Everyone"] and exact["Yours"], "the sales graph and its key")
+check(exact["SOLD EACH 3 HOURS, LAST 2 DAYS"], "and sold each 3 hours under it")
 check(exact["PRICE EACH"] and exact["Lowest"] and exact["Typical"] and not exact["Materials"], "the price graph's key, no materials without a cost")
 check(exact["1s 20c"] == 1 and (exact["90c"] or 0) == 2, "the scale: 1s 20c at the top, 90c at the bottom (and over Friday's dot)")
 check(exact["95c"] == 1 and exact["1s"] == 2 and exact["1s 10c"] == 1, "each day's lowest written over its dot")
-check(exact["Wed"] == 2 and exact["Tue"] == 2, "the days under both graphs")
+check((exact["Wed"] or 0) >= 2 and (exact["Tue"] or 0) >= 2, "the days under both graphs")
 check(not exact["LOWEST"], "no table with the graphs")
 for _, fs in ipairs(seen) do
   if fs.boxW then
@@ -164,7 +165,7 @@ local function Texts()
 end
 MC.Show(858, nil, "days")
 local tx, ex = Texts()
-check(ex["SOLD EACH 6 HOURS"] and ex["PRICE EACH"] and not ex["SOLD A DAY"], "the last 3 days: its graphs")
+check(ex["SOLD EACH 6 HOURS"] and ex["PRICE EACH"] and not ex["SOLD EACH DAY, THIS WEEK"] and not ex["SOLD EACH 3 HOURS, LAST 2 DAYS"], "the last 3 days: its graphs")
 check(ex["Typical: middle of the cheapest 15%. Blank: no scan. Pale: few scans."], "the 3 days' note")
 check(ex["The last 3 days: none seen sold."], "no stretches between scans: none seen sold, not about 0")
 MC.Show(858, nil, "table")
@@ -179,7 +180,7 @@ for _, f in ipairs(ALLFRAMES) do if rawget(f, "text") and type(f.text) == "table
 check(frame.weekBtn and frame.weekBtn:IsVisible(), "a Week button")
 if frame.weekBtn then frame.weekBtn.scripts.OnClick(frame.weekBtn) end
 tx, ex = Texts()
-check(ex["SOLD A DAY"] and not ex["LOWEST"], "Week: the graphs back")
+check(ex["SOLD EACH DAY, THIS WEEK"] and ex["SOLD EACH 3 HOURS, LAST 2 DAYS"] and not ex["LOWEST"], "Week: the graphs back")
 for _, fs in ipairs(FONTSTRINGS) do
   if fs:IsVisible() and fs.boxW and fs.text and fs.text ~= "" then
     if fs:GetUnboundedStringWidth() > fs.boxW + 0.5 then fails = fails + 1 print(("OVERFLOW %q"):format(fs.text)) end
