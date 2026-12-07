@@ -675,32 +675,36 @@ function Kit.MinimapButton(o)
   if not (Minimap and CreateFrame) then return nil end
   local ok, b = pcall(CreateFrame, "Button", o.name, Minimap)
   if not ok or not b then return nil end
-  b:SetSize(28, 28)
+  -- Drawn the way the game draws its own minimap buttons: its round dark disc, its gold ring and its round glow, all
+  -- art that is already a circle. Until 7 Dec 2026 it was coloured squares cut round with a mask, which the game
+  -- doesn't always apply, so they could show as squares (the owner: "neat circular symbols which is the norm anyway").
+  b:SetSize(31, 31)
   b:SetFrameStrata("MEDIUM")
   if b.SetFrameLevel then b:SetFrameLevel(8) end
   b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   b:RegisterForDrag("LeftButton")
-  local mask = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
-  local function Round(t) if t.SetMask then pcall(t.SetMask, t, mask) end end
-  b.ring = Kit.Tex(b, "BACKGROUND", T.accent)
-  b.ring:SetAllPoints()
-  Round(b.ring)
-  b.bg = Kit.Tex(b, "BORDER", T.head)
-  b.bg:SetPoint("TOPLEFT", 2, -2) b.bg:SetPoint("BOTTOMRIGHT", -2, 2)
-  Round(b.bg)
-  b.hi = b:CreateTexture(nil, "HIGHLIGHT")
-  b.hi:SetPoint("TOPLEFT", 2, -2) b.hi:SetPoint("BOTTOMRIGHT", -2, 2)
-  b.hi:SetColorTexture(1, 1, 1, 0.12)
-  Round(b.hi)
-  b.letter = Kit.Text(b, "GameFontNormal", 24, "CENTER", T.accent)
-  b.letter:SetPoint("CENTER", 0, 0)
+  b.bg = b:CreateTexture(nil, "BACKGROUND")
+  b.bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+  b.bg:SetSize(20, 20)
+  b.bg:SetPoint("TOPLEFT", 7, -5)
+  b.ring = b:CreateTexture(nil, "OVERLAY")
+  b.ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+  b.ring:SetSize(53, 53)
+  b.ring:SetPoint("TOPLEFT")
+  b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+  -- the add-on's letter in the middle of the disc, in the theme's accent; it sinks a pixel while pressed
+  b.letter = Kit.Text(b, "GameFontNormal", 18, "CENTER", T.accent)
+  local function Seat(dx, dy) b.letter:ClearAllPoints() b.letter:SetPoint("CENTER", b.bg, "CENTER", dx, dy) end
+  Seat(0, 0)
   Kit.Fit(b.letter, o.letter)
+  b:SetScript("OnMouseDown", function() Seat(1, -1) end)
+  b:SetScript("OnMouseUp", function() Seat(0, 0) end)
   local function Place()
     local s = o.store()
     local a = math.rad(s.minimapAngle or o.angle or 200)
     local x, y = math.cos(a), math.sin(a)
     local shape = GetMinimapShape and GetMinimapShape() or "ROUND"
-    local r = (Minimap:GetWidth() or 140) / 2 + 6
+    local r = (Minimap:GetWidth() or 140) / 2 + 5
     if shape == "SQUARE" then
       local m = math.max(math.abs(x), math.abs(y))
       x, y = x / m, y / m
@@ -711,6 +715,7 @@ function Kit.MinimapButton(o)
   end
   b.Place = Place
   b:SetScript("OnDragStart", function(self)
+    Seat(0, 0)
     self:SetScript("OnUpdate", function()
       local mx, my = Minimap:GetCenter()
       local cx, cy = GetCursorPosition()
