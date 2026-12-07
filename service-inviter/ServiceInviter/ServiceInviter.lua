@@ -342,61 +342,69 @@ local function Evaluate(norm, dedicated, T)
     end
 
     -- Lockpicking, water, stones, buffs: their own words, if someone here can do them.
-    for _, it in ipairs(T.items or {}) do
-        local w = HasAny(norm, it.words)
-        if w then return true, it.label .. " ('" .. w .. "'), buy=" .. buy, it.key end
-    end
-
+    -- A line that asks for a summon or a port is that first: until 6 Dec 2026 the buff words won
+    -- even then, and "wtb summon to TB, might take me a min" became a free blessing ("might").
     local wantsSum  = HasAny(norm, SUMMON_WORDS) ~= nil
     local wantsPort = HasAny(norm, PORT_WORDS) ~= nil
-    local waived = false
-    if not (wantsSum or wantsPort) then
-        if dedicated then wantsSum, wantsPort, waived = true, true, true
-        else return false, "no summon/port word" end
+    local item
+    for _, it in ipairs(T.items or {}) do
+        local w = HasAny(norm, it.words)
+        if w then item = { true, it.label .. " ('" .. w .. "'), buy=" .. buy, it.key } break end
     end
+    if item and not (wantsSum or wantsPort) then return unpack(item) end
+    -- the summon/port answer below, unless it found nothing to sell and a buff word did
+    local ok, why, key, place = (function()
+        local waived = false
+        if not (wantsSum or wantsPort) then
+            if dedicated then wantsSum, wantsPort, waived = true, true, true
+            else return false, "no summon/port word" end
+        end
 
-    -- A place after "from" / "in" / "at" is where they ARE, not where they want to go:
-    -- "port to UC from TB" is a UC request. Drop "from <place>" before matching.
-    for _, d in ipairs(dests) do
-        for _, w in ipairs(d.words) do
-            for _, pre in ipairs({ " from ", " in ", " at " }) do
-                local n, count = norm:gsub(pre .. w .. " ", " ")
-                if count > 0 then norm = n end
+        -- A place after "from" / "in" / "at" is where they ARE, not where they want to go:
+        -- "port to UC from TB" is a UC request. Drop "from <place>" before matching.
+        for _, d in ipairs(dests) do
+            for _, w in ipairs(d.words) do
+                for _, pre in ipairs({ " from ", " in ", " at " }) do
+                    local n, count = norm:gsub(pre .. w .. " ", " ")
+                    if count > 0 then norm = n end
+                end
             end
         end
-    end
 
-    -- "port to TB in UC": an explicit "to <place>" is the destination; any other place
-    -- named (in/at UC) is where they are standing, so it does not count.
-    -- Only the FIRST "to <place>" counts: "port to UC then to TB" wants UC next, and a summon
-    -- to TB doesn't do that (the owner, 13 Nov 2026: "it shouldn't invite").
-    local toKeys, anyTo, firstAt = {}, false, nil
-    for _, d in ipairs(dests) do
-        for _, w in ipairs(d.words) do
-            for _, pre in ipairs({ " to ", " 2 " }) do
-                local at = norm:find(pre .. w .. " ", 1, true)
-                if at and (not firstAt or at < firstAt) then firstAt, toKeys = at, { [d.key] = true } anyTo = true end
+        -- "port to TB in UC": an explicit "to <place>" is the destination; any other place
+        -- named (in/at UC) is where they are standing, so it does not count.
+        -- Only the FIRST "to <place>" counts: "port to UC then to TB" wants UC next, and a summon
+        -- to TB doesn't do that (the owner, 13 Nov 2026: "it shouldn't invite").
+        local toKeys, anyTo, firstAt = {}, false, nil
+        for _, d in ipairs(dests) do
+            for _, w in ipairs(d.words) do
+                for _, pre in ipairs({ " to ", " 2 " }) do
+                    local at = norm:find(pre .. w .. " ", 1, true)
+                    if at and (not firstAt or at < firstAt) then firstAt, toKeys = at, { [d.key] = true } anyTo = true end
+                end
             end
         end
-    end
 
-    local sawDest = false
-    for _, d in ipairs(dests) do
-        if (not anyTo or toKeys[d.key]) and HasAny(norm, d.words) then
-            sawDest = sawDest or d.label
-            -- a summon fetches them from anywhere, so it answers a port request too;
-            -- a port (a mage) needs them to come to you, so it does not answer a summon request
-            if T.sum[d.key] then
-                if wantsSum then return true, "summon to " .. d.label .. ", buy=" .. buy, "summons", d.label end
-                if wantsPort then return true, "port request to " .. d.label .. ", you summon there, buy=" .. buy, "summons", d.label end
+        local sawDest = false
+        for _, d in ipairs(dests) do
+            if (not anyTo or toKeys[d.key]) and HasAny(norm, d.words) then
+                sawDest = sawDest or d.label
+                -- a summon fetches them from anywhere, so it answers a port request too;
+                -- a port (a mage) needs them to come to you, so it does not answer a summon request
+                if T.sum[d.key] then
+                    if wantsSum then return true, "summon to " .. d.label .. ", buy=" .. buy, "summons", d.label end
+                    if wantsPort then return true, "port request to " .. d.label .. ", you summon there, buy=" .. buy, "summons", d.label end
+                end
             end
         end
-    end
-    if waived and not sawDest then return false, "no place named (needs one when there is no summon/port word)" end
-    if (wantsSum or wantsPort) and T.sumAny then return true, "summon (any destination), buy=" .. buy, "summons" end
-    -- No place named ("WTB summon"): never assume where they want to go.
-    return false, sawDest and "that destination/service is not checked" or "no place named",
-        (wantsSum or wantsPort) and "summons" or nil, sawDest or nil
+        if waived and not sawDest then return false, "no place named (needs one when there is no summon/port word)" end
+        if (wantsSum or wantsPort) and T.sumAny then return true, "summon (any destination), buy=" .. buy, "summons" end
+        -- No place named ("WTB summon"): never assume where they want to go.
+        return false, sawDest and "that destination/service is not checked" or "no place named",
+            (wantsSum or wantsPort) and "summons" or nil, sawDest or nil
+    end)()
+    if not ok and item then return unpack(item) end
+    return ok, why, key, place
 end
 
 ----------------------------------------------------------------------
@@ -648,8 +656,10 @@ local function LiveTargets(g)
                         T.dests = {}
                         for _, x in ipairs(DESTS) do T.dests[#T.dests + 1] = x end
                     end
-                    -- "The Barrens" is just "barrens" in chat
-                    local name = it.where:lower()
+                    -- "The Barrens" is just "barrens" in chat. Spelled the way a buyer's line is
+                    -- read (Norm): until 6 Dec 2026 "un'goro crater" kept its apostrophe, the
+                    -- buyer's "Un'Goro Crater" lost it, and the two never matched.
+                    local name = Norm(it.where):gsub("^%s+", ""):gsub("%s+$", "")
                     local words = { name }
                     if name:find("^the ") then words[2] = name:gsub("^the ", "") end
                     T.dests[#T.dests + 1] = { key = key, label = it.where, words = words }
@@ -828,6 +838,9 @@ Core.LivePrice = function(key, base, saved, where)
     if mode == "ignore" then Jobs.priceWhy = "your max (rival rule is Ignore)" return base end
     local floor = tonumber(saved.floor)
     if not floor then Jobs.priceWhy = "your max (no min set, so it never moves)" return base end
+    -- a min above the max is held at the max: until 6 Dec 2026 a 40s min with a 25s price
+    -- raised the price to 40s whenever a rival showed up
+    floor = math.min(floor, base)
     local r = Jobs.Rival(where)
     if not r then Jobs.priceWhy = "your max (no other seller for " .. Core.Short(where) .. " in any channel in the last 5 min)" return base end
     local cut = tonumber(saved.undercut) or 5
@@ -978,8 +991,15 @@ function Jobs.New(name, text, why, channel)
     end
     jobs[#jobs + 1] = job
     jobByName[name] = job
+    -- a full list drops its oldest row, but never someone being served: invited, in the group,
+    -- being summoned or landed. Until 6 Dec 2026 it dropped the oldest whatever it was, so a busy
+    -- Trade pushed out a customer waiting in the group for their summon.
+    local serving = { invited = true, joined = true, summoned = true, arrived = true }
     while #jobs > MAX_JOBS do
-        local gone = table.remove(jobs, 1)
+        local at
+        for i, j in ipairs(jobs) do if not serving[j.status] then at = i break end end
+        if not at then break end   -- everyone on it is being served: the list grows until they're done
+        local gone = table.remove(jobs, at)
         if jobByName[gone.name] == gone then jobByName[gone.name] = nil end
     end
     jobsChanged(true)
@@ -1236,6 +1256,15 @@ end
 function Jobs.Joined(name)
     local j = jobByName[name]
     if j and (j.status == "invited" or j.status == "asked") then Jobs.Set(name, "joined") return true end
+    -- back in the group after leaving (a teammate invited them again): where they were before.
+    -- Until 6 Dec 2026 the row stayed "Left", so they could not be summoned.
+    if j and j.status == "left" and j.leftFrom then
+        local was = j.leftFrom == "invited" and "joined" or j.leftFrom
+        j.leftFrom, j.owes, j.tdone = nil, nil, nil
+        j.status, j.ts = was, GetTime()   -- not Jobs.Set: a summon already counted isn't counted again
+        jobsChanged()
+        return true
+    end
     return false
 end
 function Jobs.Left(name)
@@ -1244,6 +1273,7 @@ function Jobs.Left(name)
         -- left after the summon, unpaid: the row stays with Paid and Scam until you pick one (the
         -- owner, 14 Nov 2026: "when someone leaves it takes away the option to pick scam?")
         if (j.status == "summoned" or j.status == "arrived") and JobPrice(j) then j.owes = true end
+        j.leftFrom = j.status
         Jobs.Set(name, "left")
     end
 end
@@ -1339,6 +1369,16 @@ local function OnInviteCall(name)
         local now = GetTime()
         local existing = jobByName[short]
         if existing and existing.status == "invited" and now - existing.t < 3 then return end
+        -- a buyer already on the list for something (an Invite or Re-invite on their row, or your own
+        -- /invite of them) keeps their row: what they asked for, where, and the price they were told.
+        -- Until 6 Dec 2026, past two minutes after they spoke, the row's own /invite replaced it with
+        -- "(manual invite)" and they were whispered the menu instead of their summon.
+        if existing and existing.service and (existing.status == "asked" or existing.status == "busy"
+            or existing.status == "noanswer" or existing.status == "declined")
+            and not (Jobs.TeamOn() and Jobs.POC() and Jobs.POC() ~= Jobs.Me()) then
+            Jobs.InviteClicked(existing)
+            return
+        end
         local said = lastSaid[short]
         local job
         if said and now - said.t < 120 then
@@ -1526,7 +1566,10 @@ local function Handle(text, sender, guid)
     if Jobs.IsWorker(short) then D("skip: " .. short .. " is one of your workers") return end
     if Jobs.Scammer(short) then
         D("didn't pay last time")
-        if not Jobs.Get(short) then P("|cffff8080skipped|r " .. short .. ": didn't pay last time (/si unscam " .. short .. " to clear)") end
+        -- said only when they ask to buy: until 6 Dec 2026 every line they said in a watched
+        -- channel ("LF2M UBRS") printed it
+        local asks = KeywordHit(text, curChannel == "whisper") or Evaluate(Norm(text), InExtraChannel(curChannel), LiveTargets())
+        if asks and not Jobs.Get(short) then P("|cffff8080skipped|r " .. short .. ": didn't pay last time (/si unscam " .. short .. " to clear)") end
         return
     end
     if short == FullName("player") then return end
@@ -1547,7 +1590,7 @@ local function Handle(text, sender, guid)
     end
     local ded = InExtraChannel(curChannel)
     local T = LiveTargets()
-    local ok, why, svc, dest
+    local ok, why, svc, dest, joined   -- joined: the lines a split request was put together from
     if answered then ok, why = true, "answered your ad " .. answered .. "s ago"
     elseif kw then ok, why = true, "keyword '" .. kw .. "'"
     elseif Opt("enabled") or ServiceInviterDB.dryrun then ok, why, svc, dest = Evaluate(norm, ded, T)
@@ -1560,7 +1603,7 @@ local function Handle(text, sender, guid)
         for _, f in ipairs(frags) do
             if now - f.t < LIMIT.FRAGMENT_WINDOW then fresh[#fresh + 1] = f end
         end
-        fresh[#fresh + 1] = { t = now, n = norm }
+        fresh[#fresh + 1] = { t = now, n = norm, text = text }
         while #fresh > LIMIT.MAX_FRAGMENTS do table.remove(fresh, 1) end
         fragments[short] = fresh
 
@@ -1568,8 +1611,19 @@ local function Handle(text, sender, guid)
             local parts = {}
             for _, f in ipairs(fresh) do parts[#parts + 1] = f.n end
             ok, why, svc, dest = Evaluate(" " .. table.concat(parts, " ") .. " ", ded, T)
-            if ok then why = "fragments: " .. why end
+            if ok then why = "fragments: " .. why joined = fresh end
         end
+    end
+    -- what the buyer said about price and head count: in this line, or, for a request put together
+    -- from several lines, the latest of them that says it. Until 6 Dec 2026 only this line was
+    -- read, so "wtb summon to TB 20s" (refused) and then "anyone?" was invited at the full price.
+    local function said(read)
+        local v = read(text)
+        for i = #(joined or {}) - 1, 1, -1 do
+            if v ~= nil then break end
+            v = read(joined[i].text or "")
+        end
+        return v
     end
 
     -- A buyer naming less than your price is not invited (the owner, 13 Nov 2026, on "wtb tb sum
@@ -1577,7 +1631,7 @@ local function Handle(text, sender, guid)
     -- near miss, so you can still invite them yourself.
     if ok and svc then
         local price = Core.Setting(ServiceInviterDB, svc, dest).price
-        local offer = Core.OfferedPrice(text)
+        local offer = said(Core.OfferedPrice)
         if price and offer and offer < price then
             ok, why = false, "offers " .. Money(offer) .. ", under your " .. Money(price)
         end
@@ -1585,7 +1639,7 @@ local function Handle(text, sender, guid)
     -- a summon is one person at a time (the owner, 13 Nov 2026, on "WTB port for 2 to UC": "we
     -- would not want to accept multiple people for our summon"); a portal takes a group
     if ok and svc == "summons" then
-        local heads = Core.PartySize(text)
+        local heads = said(Core.PartySize)
         if heads then ok, why = false, "asks for " .. heads .. " people; a summon is one at a time" end
     end
     -- no shards left for them once the queue is summoned: stop inviting summon buyers
@@ -1613,6 +1667,12 @@ local function Handle(text, sender, guid)
     if not ok then return end
 
     local quote = Core.Setting(ServiceInviterDB, svc or "summons", dest).price   -- this channel's price, now
+    -- an Asked buyer who now says just "inv": what they asked for, at the price they were told.
+    -- Until 6 Dec 2026 the row was rebuilt from "inv" alone and lost the city and the service.
+    local asked = Jobs.Get(short)
+    if not svc and asked and asked.status == "asked" and asked.service then
+        svc, dest, quote = asked.service, asked.dest, asked.price
+    end
     -- a whisper naming no city ("inv", answering the ad): the lowest of the cities you sell, which
     -- is the price the ad shows; with one city, that's where they're going
     if curChannel == "whisper" and not dest and (svc or "summons") == "summons" then
@@ -1979,8 +2039,10 @@ f.Handle = function(_, event, text, sender, arg3, channelName, _, _, _, chanInde
                 npc = Ambiguate and Ambiguate(npc, "none") or npc
                 if Jobs.Get(npc) then who = npc end
             end
-            if not who and pendingTrade and Jobs.Get(pendingTrade) then who = pendingTrade end
-            if not who then
+            -- the guesses below are only for when the game doesn't say who it is: until 6 Dec 2026
+            -- a guildmate's 50s trade was credited to the one customer waiting to pay
+            if not who and not npc and pendingTrade and Jobs.Get(pendingTrade) then who = pendingTrade end
+            if not who and not npc then
                 -- last resort: if exactly one customer has arrived, it is them
                 local only, count = nil, 0
                 for _, j in ipairs(jobs) do if j.status == "arrived" then only = j.name count = count + 1 end end
@@ -2001,15 +2063,32 @@ f.Handle = function(_, event, text, sender, arg3, channelName, _, _, _, chanInde
         local who, money = dealName, dealMoney
         dealName, dealMoney = nil, 0
         if who and Jobs.Get(who) then
+            local j = Jobs.Get(who)
             local silver = math.floor(money / 100)
-            local need = JobPrice(Jobs.Get(who))
-            if silver > 0 and silver >= (need or 0) then
-                Jobs.Get(who).amount = silver
+            local need = JobPrice(j)
+            -- what they've traded so far adds up: 20s and then 15s is 35s paid. Until 6 Dec 2026
+            -- each trade was judged alone, so paying in two trades never counted, a tip after
+            -- paying was called short, and a didn't-pay who then paid stayed on that list.
+            local got = (j.got or 0) + silver
+            if silver <= 0 then
+            elseif j.status == "paid" or j.status == "done" then
+                j.got = got
+                j.amount = (j.amount or 0) + silver
+                Stats().silver = Stats().silver + silver
+                P(Colored(who, j.class) .. " tipped " .. Money(silver) .. ".")
+            elseif got >= (need or 0) then
+                j.got = got
+                j.amount = got
+                local wasScam = j.status == "scammed"
+                if wasScam then Jobs.Unscam(who) end   -- paid after all
                 Jobs.Set(who, "paid")
-                Thank(Jobs.Get(who))
-                P(Colored(who, Jobs.Get(who).class) .. (need and " paid " or " tipped ") .. Money(silver) .. ". Marked Paid. Press x on their row to remove them.")
-            elseif silver > 0 then
-                P(who .. " traded " .. Money(silver) .. ", less than the " .. Money(need) .. " price. Not marked Paid.")
+                Thank(j)
+                P(Colored(who, j.class) .. (need and " paid " or " tipped ") .. Money(got) .. ". Marked Paid." ..
+                    (wasScam and " Off the didn't-pay list." or "") .. " Press x on their row to remove them.")
+            else
+                j.got = got
+                P(who .. " traded " .. Money(silver) .. ((got > silver) and (", " .. Money(got) .. " in all") or "") ..
+                    ", " .. Money(need - got) .. " short of the " .. Money(need) .. " price. Not marked Paid.")
             end
         end
         return
@@ -2341,17 +2420,28 @@ function Jobs.AdNotice(text)
     if type(text) ~= "string" or IsSecret(text) then return end
     local p = Jobs.adPending
     local l = text:lower()
+    -- a line about someone joining or leaving is never about your chat, whatever their name. And
+    -- "mute" and "silence" count as whole words only: until 6 Dec 2026 "Mutenroshi joins the
+    -- party." printed that your chat was muted.
+    for _, pat in ipairs(JOIN_PATTERNS) do if text:match(pat) then return end end
+    for _, pat in ipairs(LEAVE_PATTERNS) do if text:match(pat) then return end end
+    local words = " " .. l:gsub("%A+", " ") .. " "
+    local function word(...)
+        for _, w in ipairs({ ... }) do if words:find(" " .. w .. " ", 1, true) then return true end end
+        return false
+    end
+    local muted = word("mute", "muted", "silence", "silenced")
     -- only what's about chat counts as the game's answer, not "X has joined the raid group" (the
     -- owner's screenshot, 15 Nov 2026)
-    local about = l:find("mute") or l:find("silence") or l:find("suspend") or l:find("speak") or l:find("channel")
+    local about = muted or l:find("suspend") or l:find("speak") or l:find("channel")
         or l:find("rate limit") or l:find("too quickly") or l:find("too fast") or l:find("throttl") or l:find("not allowed")
     if p and about and GetTime() - p.t < 4 then p.why = text end
-    if l:find("unmute") then return end
+    if word("unmute", "unmuted") then return end
     -- said, never acted on: nothing switches the ad off by itself (the owner, 15 Nov 2026: "stop
     -- killing it after 2 attempts - impossible to troubleshoot")
     local now = GetTime()
     if (Jobs.adSaidAt or 0) > now - 10 then return end
-    if l:find("mute") or l:find("silence") or l:find("suspended your chat") then
+    if muted or l:find("suspended your chat") then
         Jobs.adSaidAt = now
         P("|cffff8040The game says your chat is muted or suspended.|r Ads won't show up until that's lifted.")
     elseif l:find("rate limit") or l:find("too quickly") or l:find("too fast") or l:find("throttl") then
@@ -2385,7 +2475,8 @@ function Jobs.AdMacro()
     if state ~= "ready" then return nil, state, key end
     return "/" .. id .. " " .. Jobs.ChatSafe(text), key, id, name, text
 end
--- the half of the press the game runs the macro on
+-- the half of the press the game runs the macro on. Every button that takes both halves acts on
+-- this one only, so one press acts once; a press sent once (no half named) always acts.
 function Jobs.AdHalf(down)
     if down == nil then return true end
     local onDown = GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")
@@ -3016,7 +3107,7 @@ function Jobs.BuffPop(label, macro, spell)
         b:SetAttribute("type", "macro")
         -- right-click: skip this one (no cast)
         b:SetAttribute("type2", "macro") b:SetAttribute("macrotext2", "")
-        b:HookScript("PostClick", function(_, button) if button == "RightButton" then Jobs.SkipBuff() end end)
+        b:HookScript("PostClick", function(_, button, down) if button == "RightButton" and Jobs.AdHalf(down) then Jobs.SkipBuff() end end)
         -- the 2026 look: a 224 x 68 card with a gold edge, the spell's icon, its name, and who
         local edge = Fill(b, INK.gold, "BACKGROUND", -8) edge:SetPoint("TOPLEFT", -2, 2) edge:SetPoint("BOTTOMRIGHT", 2, -2)
         local back = Fill(b, INK.deep, "BACKGROUND", -7) back:SetAllPoints()
@@ -4096,7 +4187,14 @@ function Jobs.SendPrices()
     for _, def in ipairs(Core.SERVICES) do
         local saved = (type(db.services) == "table" and db.services[def.key]) or {}
         local function enc(v) if v == false then return "free" end return v == nil and "" or tostring(v) end
-        Jobs.TeamSay("PRICE", def.key, enc(saved.price), enc(saved.floor), enc(saved.mode or (saved.match and "undercut") or nil), enc(saved.undercut))
+        -- no price of your own set: the one you sell at (the default) goes, not a blank, so every copy
+        -- quotes it whatever it has saved (6 Dec 2026). Copies of any age read a number.
+        local price = saved.price
+        if price == nil and def.kind ~= "buff" then
+            price = def.price
+            if def.key == "summons" and type(db.price) == "number" then price = db.price end
+        end
+        Jobs.TeamSay("PRICE", def.key, enc(price), enc(saved.floor), enc(saved.mode or (saved.match and "undercut") or nil), enc(saved.undercut))
     end
 end
 function Jobs.HearPrices(f, who)
@@ -4120,6 +4218,16 @@ end
 Core.PriceOverride = function(db, key)
     if db ~= ServiceInviterDB then return nil end
     return (Jobs.TeamPrices(key))
+end
+-- Your own setting for a service, without the point of contact's prices: what Setup shows and
+-- saves. Until 6 Dec 2026 Setup showed theirs in your price box, and Save kept it as yours.
+function Jobs.OwnSetting(key)
+    local o = Core.PriceOverride
+    Core.PriceOverride = nil
+    local ok, st = pcall(Core.Setting, ServiceInviterDB, key)
+    Core.PriceOverride = o
+    if not ok then error(st, 0) end
+    return st
 end
 -- A chat tab of its own for the addon's lines (the owner, 14 Nov 2026: "i still want to be able
 -- to put the SI stuff in a separate chat window i can customize"). A tab named SI is used by
@@ -4806,7 +4914,10 @@ OnCast = function(event, unit, spellID, spellName)
     local function forThisLock(j)
         return j.status == "joined" and (not castZone or not j.dest or j.dest == castZone)
     end
-    if not (job and forThisLock(job)) and not event:find("SUCCE", 1, true) then
+    -- a second ritual on a customer already being summoned (the first one failed) is still theirs:
+    -- until 6 Dec 2026 it went to the next one waiting, marked summoned with no ritual cast
+    local recast = job and job.status == "summoned" and (not castZone or not job.dest or job.dest == castZone)
+    if not (job and (forThisLock(job) or recast)) and not event:find("SUCCE", 1, true) then
         -- target is not someone waiting for this warlock: use whoever has waited longest for them
         local waiting
         for _, j in ipairs(jobs) do if forThisLock(j) then waiting = j break end end
@@ -4889,7 +5000,10 @@ local function CheckArrivals()
                 Jobs.Set(nm, "joined")
             elseif Opt("enabled") or Opt("kwon") then
                 lastInvite[nm] = now pending[nm] = now
-                j.t = now
+                -- the retry gets the same wait for the game's answer as a first invite: until 6
+                -- Dec 2026 the first invite's clock ran on, and the row went back to Asked with
+                -- "wasn't invited" while the retry was still out
+                j.t, j.inviteSent = now, now
                 Jobs.Set(nm, "invited")
                 DoInvite(nm)
                 D("retrying invite for " .. nm)
@@ -4904,7 +5018,10 @@ local function CheckArrivals()
             -- No timer: a summon they never took isn't an arrival (the owner, 14 Nov 2026: "so
             -- they register as arrived after simply receiving the summon").
             local z = u and ZoneOf(u)
-            local there = visible or (j.dest and z and z == j.dest)
+            -- when both the city and where they stand are known, that decides it: until 6 Dec 2026
+            -- a buyer standing next to you, still in Orgrimmar, counted as landed in Thunder Bluff
+            local there
+            if j.dest and z then there = z == j.dest else there = visible end
             if there then
                 Jobs.Set(j.name, "arrived")
                 -- unasked, only if you want that (the owner, 14 Nov 2026: "can i set it to not auto
@@ -5013,6 +5130,21 @@ function Jobs.Scam(name)
     if Jobs.TeamOn() then Jobs.SayHi(false) end   -- the team's copies come and get it now
     P("|cffff8080" .. name .. " recorded as not paying|r (" .. e.n .. (e.n == 1 and " time" or " times") .. "). Called out if they join again; never invited.")
     RemoveFromGroup(name)
+end
+-- Paid after all (/si unscam, or a trade that pays in full): off the didn't-pay list. Kept as
+-- "cleared", so the team's copies clear it too. Returns the name as written, or nil if not on it.
+function Jobs.Unscam(name)
+    local tot, key = Jobs.Scammer(name)
+    if not key then return nil end
+    ServiceInviterDB.scammers = type(ServiceInviterDB.scammers) == "table" and ServiceInviterDB.scammers or {}
+    local mine
+    for k in pairs(ServiceInviterDB.scammers) do if k:lower() == key:lower() then mine = k end end
+    local e = ServiceInviterDB.scammers[mine or key] or { n = 0, owed = 0 }
+    e.cleared = math.max(Now(), tot.last or 0)
+    e.rev = Jobs.Bump()
+    ServiceInviterDB.scammers[mine or key] = e
+    if Jobs.TeamOn() then Jobs.SayHi(false) end
+    return key
 end
 -- The /uninvite a row's Paid and x buttons run: only when you may, and only for someone in the group.
 local function KickMacro(job)
@@ -5201,7 +5333,9 @@ local function ApplyNext()
         w.nextBtn:SetAttribute("macrotext", "/target " .. n .. "\n/cast Ritual of Summoning")
     elseif step == "offer" then
         w.nextBtn:SetText("Offer extras to " .. job.name)
-        w.nextBtn:SetAttribute("macrotext", ((IsInRaid and IsInRaid()) and "/raid " or "/p ") .. OfferText(job.name))
+        -- with its bars doubled like every other line we send: until 6 Dec 2026 a "|" in the pay
+        -- message went out bare in this one, and the game dropped the line
+        w.nextBtn:SetAttribute("macrotext", ((IsInRaid and IsInRaid()) and "/raid " or "/p ") .. Jobs.ChatSafe(OfferText(job.name)))
     else
         w.nextBtn:SetText("Trade " .. job.name)
         w.nextBtn:SetAttribute("macrotext", "/target " .. n .. "\n/run InitiateTrade(\"target\")")
@@ -5365,7 +5499,10 @@ local function BuildJobsUI()
     nb:RegisterForClicks("AnyUp", "AnyDown")
     nb:SetAttribute("type", "macro")
     nb:SetText("Nothing to do")
-    nb:HookScript("PostClick", function(self)
+    nb:HookScript("PostClick", function(self, _, down)
+        -- once a press: the game runs this on both halves of it, and the macro on only one.
+        -- Until 6 Dec 2026 the other half acted too, on the next customer (Jobs.AdHalf).
+        if not Jobs.AdHalf(down) then return end
         local job, step = self.job, self.step
         if not job then return end
         if step == "invite" then Jobs.InviteClicked(job)
@@ -5442,30 +5579,32 @@ local function BuildJobsUI()
             return b
         end
         row.summon = Slot(AX, 92, "Summon")
-        row.summon:HookScript("PostClick", function() if row.job then Jobs.Set(row.job.name, "summoned") RefreshJobs() end end)
+        -- every row button acts once a press, on the half the game runs its macro on (6 Dec 2026:
+        -- in combat the row can't redraw, so the second half recorded a didn't-pay twice)
+        row.summon:HookScript("PostClick", function(_, _, down) if row.job and Jobs.AdHalf(down) then Jobs.Set(row.job.name, "summoned") RefreshJobs() end end)
         row.offer = Slot(AX, 92, "Offer")
-        row.offer:HookScript("PreClick", function()
-            if row.job then row.offer:SetAttribute("macrotext", ((IsInRaid and IsInRaid()) and "/raid " or "/p ") .. OfferText(row.job.name)) end
+        row.offer:HookScript("PreClick", function(_, _, down)
+            if row.job and Jobs.AdHalf(down) then row.offer:SetAttribute("macrotext", ((IsInRaid and IsInRaid()) and "/raid " or "/p ") .. Jobs.ChatSafe(OfferText(row.job.name))) end
         end)
-        row.offer:HookScript("PostClick", function() if row.job then row.job.offered = true RefreshJobs() end end)
+        row.offer:HookScript("PostClick", function(_, _, down) if row.job and Jobs.AdHalf(down) then row.job.offered = true RefreshJobs() end end)
         row.trade = Slot(AX, 92, "Trade")
-        row.trade:HookScript("PostClick", function()
-            if row.job then pendingTrade = row.job.name D("Trade clicked for " .. row.job.name .. " (macro: " .. tostring(row.trade:GetAttribute("macrotext")) .. ")") end
+        row.trade:HookScript("PostClick", function(_, _, down)
+            if row.job and Jobs.AdHalf(down) then pendingTrade = row.job.name D("Trade clicked for " .. row.job.name .. " (macro: " .. tostring(row.trade:GetAttribute("macrotext")) .. ")") end
         end)
         -- Invite / Re-invite: the game's /invite on your click (an addon's own invite becomes a
         -- mere suggestion when you're not the leader)
         row.reinvite = Slot(AX, 92, "Re-invite")
-        row.reinvite:HookScript("PostClick", function() if row.job then Jobs.InviteClicked(row.job) RefreshJobs() end end)
+        row.reinvite:HookScript("PostClick", function(_, _, down) if row.job and Jobs.AdHalf(down) then Jobs.InviteClicked(row.job) RefreshJobs() end end)
         -- Paid (hidden since 3.0.1, kept for a trade that pays) and Scam run the game's
         -- /uninvite (set in ApplyRow), so the removal is yours and the game doesn't block it
         row.paid = Slot(BX2, 72, "Paid", "plain")
-        row.paid:HookScript("PreClick", function() if row.job then Thank(row.job) end end)
-        row.paid:HookScript("PostClick", function() if row.job then FinishJob(row.job.name) RefreshJobs() end end)
+        row.paid:HookScript("PreClick", function(_, _, down) if row.job and Jobs.AdHalf(down) then Thank(row.job) end end)
+        row.paid:HookScript("PostClick", function(_, _, down) if row.job and Jobs.AdHalf(down) then FinishJob(row.job.name) RefreshJobs() end end)
         row.scam = Slot(BX2, 72, "Scam", "plain")
-        row.scam:HookScript("PostClick", function() if row.job then Jobs.Scam(row.job.name) RefreshJobs() end end)
+        row.scam:HookScript("PostClick", function(_, _, down) if row.job and Jobs.AdHalf(down) then Jobs.Scam(row.job.name) RefreshJobs() end end)
         row.remove = Slot(RX, 28, "x", "bare")
-        row.remove:HookScript("PostClick", function()
-            if not row.job then return end
+        row.remove:HookScript("PostClick", function(_, _, down)
+            if not row.job or not Jobs.AdHalf(down) then return end
             -- x = done with this customer: out of the group too, if you may
             RemoveFromGroup(row.job.name)
             Jobs.Remove(row.job.name)
@@ -6350,7 +6489,7 @@ local function BuildSetupUI()
         boxes.payname:SetText(d.name or "")
         -- every service
         for _, def in ipairs(Core.SERVICES) do
-            local st, k = Core.Setting(db, def.key), "svc_" .. def.key .. "_"
+            local st, k = Jobs.OwnSetting(def.key), "svc_" .. def.key .. "_"   -- yours, not the point of contact's
             checks[k .. "on"]:SetChecked(st.on)
             checks[k .. "invite"]:SetChecked(st.invite)
             if not boxes[k .. "g"] then   -- a free service: no price, nobody to pay
@@ -6914,18 +7053,8 @@ SlashCmdList["SERVICEINVITER"] = function(arg)
         Jobs.Scam(j and j.name or rest)
         RefreshJobs()
     elseif cmd == "unscam" then
-        -- kept as "cleared", so the team's copies clear it too
-        local tot, key = Jobs.Scammer(rest)
-        if key then
-            ServiceInviterDB.scammers = type(ServiceInviterDB.scammers) == "table" and ServiceInviterDB.scammers or {}
-            local mine
-            for k in pairs(ServiceInviterDB.scammers) do if k:lower() == key:lower() then mine = k end end
-            local e = ServiceInviterDB.scammers[mine or key] or { n = 0, owed = 0 }
-            e.cleared = math.max(Now(), tot.last or 0)
-            e.rev = Jobs.Bump()
-            ServiceInviterDB.scammers[mine or key] = e
-            if Jobs.TeamOn() then Jobs.SayHi(false) end
-            P(key .. " is off the didn't-pay list")
+        local key = Jobs.Unscam(rest)
+        if key then P(key .. " is off the didn't-pay list")
         else P("nobody called " .. rest .. " on the list") end
     elseif cmd == "shards" then
         local r = rest:lower()
@@ -6978,7 +7107,8 @@ SlashCmdList["SERVICEINVITER"] = function(arg)
         ServiceInviterDB.raidalert = not (ServiceInviterDB.raidalert ~= false)
         P("raid line " .. (ServiceInviterDB.raidalert ~= false and "ON" or "off"))
     elseif cmd == "whisper" then
-        local r = rest:gsub("%s+", "")
+        -- the ends trimmed, the space inside kept: until 6 Dec 2026 "Yeet Lock" was saved as "YeetLock"
+        local r = rest:gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " ")
         if r == "" then P("ritual whisper goes to: " .. (WhisperTo() or "nobody") .. "   (/si whisper <name>  or  /si whisper off)")
         elseif r:lower() == "off" then ServiceInviterDB.whisperto = false P("ritual whisper off")
         else ServiceInviterDB.whisperto = r P("ritual whisper goes to " .. r) end

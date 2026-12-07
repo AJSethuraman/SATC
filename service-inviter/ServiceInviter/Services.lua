@@ -76,14 +76,17 @@ function C.Setting(db, key, where)
     local saved = (type(db) == "table" and type(db.services) == "table" and db.services[key]) or {}
     -- on a team, the point of contact's prices (max, min, how to meet a rival) replace yours;
     -- the rest of the setting stays your own (see Jobs.TeamPrices)
+    -- A blank in theirs is blank, not yours: until 6 Dec 2026 a price or min the point of contact
+    -- left empty fell through to your own saved one, so the team quoted two prices.
     local o = C.PriceOverride and C.PriceOverride(db, key)
     if o then
         local base = saved
+        local theirs = { price = true, floor = true, mode = true, undercut = true, match = true }
         saved = setmetatable({ price = o.price, floor = o.floor, mode = o.mode, undercut = o.undercut, match = false },
-            { __index = base })
+            { __index = function(_, k) if not theirs[k] then return base[k] end end })
     end
     local price = def.price
-    if key == "summons" and saved.price == nil and type(db) == "table" and type(db.price) == "number" then price = db.price end
+    if key == "summons" and not o and saved.price == nil and type(db) == "table" and type(db.price) == "number" then price = db.price end
     if saved.price ~= nil then price = saved.price or nil end
     if type(price) == "number" and price <= 0 then price = nil end   -- 0 is free (Lua counts 0 as true)
     if def.kind == "buff" then price = nil end   -- blessings are always free (the owner, 14 Nov 2026: "we will never charge for blessings")
@@ -128,27 +131,31 @@ end
 -- "50c", "25s50c" -- copper too, the owner: "need to know c too"), or nil when they name
 -- none. A bare number is not a price ("lvl 25", "5 summons").
 local UNIT = { g = 100, gold = 100, s = 1, silver = 1, sil = 1, c = 0.01, copper = 0.01, cop = 0.01 }
-local function TokenPrice(t)            -- "1g50s25c" -> 150.25; nil unless the whole token is money
+local function TokenPrice(t)            -- "1g50s25c" -> 150.25, "0.25g" -> 25; nil unless the whole token is money
     local sum, any = 0, false
-    local rest = t:gsub("(%d+)(%a+)", function(n, u)
+    local rest = t:gsub("(%d*%.?%d+)(%a+)", function(n, u)
         if UNIT[u] then sum, any = sum + tonumber(n) * UNIT[u], true return "" end
     end)
     if any and rest == "" then return sum end
     return nil
 end
+-- A point between two digits stays ("0.25g" is 25 silver, as /si price reads it); until 6 Dec 2026
+-- it was dropped like any other mark, so "0.25g" read as 25 gold and passed as far above the price.
 function C.OfferedPrice(text)
     local toks = {}
-    for t in tostring(text or ""):lower():gsub("[^%w]", " "):gmatch("%S+") do toks[#toks + 1] = t end
+    local s = tostring(text or ""):lower():gsub("(%d)%.(%d)", "%1\001%2"):gsub("[^%w\001]", " "):gsub("\001", ".")
+    for t in s:gmatch("%S+") do toks[#toks + 1] = t end
     local i, total, found = 1, 0, false
     while i <= #toks do
         local t, used = toks[i], 1
         local amount = TokenPrice(t)
-        if not amount and t:match("^%d+$") and UNIT[toks[i + 1] or ""] then amount, used = tonumber(t) * UNIT[toks[i + 1]], 2 end
+        if not amount and t:match("^%d*%.?%d+$") and UNIT[toks[i + 1] or ""] then amount, used = tonumber(t) * UNIT[toks[i + 1]], 2 end
         if amount then total, found = total + amount, true
         elseif found then break end            -- "1g 50s" adds up; stop at the next word
         i = i + used
     end
-    return found and total or nil
+    -- to the copper, so 0.1 gold is 10 silver and not 10.000000000000002
+    return found and math.floor(total * 100 + 0.5) / 100 or nil
 end
 
 -- How many people a request is for ("for 2", "x2", "2x", "2 ppl", "3 of us"), or nil for

@@ -10,7 +10,7 @@ changed and released is `guild-addons/CLAUDE.md`. What 1.0.0 changed: the last s
   `ServiceInviter/Kit.lua`, the guild add-ons' shared kit (a copy of `guild-addons/kit/Kit.lua`: change the master).
 - **The installer:** `Install-ServiceInviter.bat` is **built** from the source by `python build.py`.
   Never edit it by hand.
-- **Tests:** `pytest -q`, 468 tests, offline (Lua 5.1 through `lupa`, the game faked in
+- **Tests:** `pytest -q`, 498 tests, offline (Lua 5.1 through `lupa`, the game faked in
   `tests/stubs.lua`).
 - **Layout photos:** `python tools/layout/check.py` draws every window from the real code. Run it
   after any change to a window.
