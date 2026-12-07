@@ -52,6 +52,7 @@ unit_mailrace.lua
 unit_make.lua
 unit_money2.lua
 unit_moneylearn.lua
+unit_onhand.lua
 unit_moneywatch.lua
 unit_open.lua
 unit_optsplace.lua

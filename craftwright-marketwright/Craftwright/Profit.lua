@@ -501,14 +501,21 @@ P.Holding = Holding
 
 -- Making `crafts` of a row with what you hold: what you'd still pay, for what, and the materials you'd make yourself
 -- (a material someone in scope makes: made from the raw materials you hold, or all of it when making is the cheaper
--- way). Returns { spend, buys = { [id] = n }, makes = { [id] = crafts }, missing = what's short that no vendor sells }.
+-- way). Returns { spend, buys = { [id] = n }, makes = { [id] = crafts }, missing = what's short that no vendor sells,
+-- took = { [id] = n } what it uses of what you hold }.
 function P.Batch(row, crafts, held, strict)
   local K = CW.K
   local pool = {}
   held = held or {}
-  local out = { spend = 0, buys = {}, makes = {}, missing = 0 }
+  local out = { spend = 0, buys = {}, makes = {}, missing = 0, took = {} }
   local function have(id) if pool[id] == nil then pool[id] = Holding(held, id) end return pool[id] end
-  local function take(id, n) local h = have(id) local t = math.min(h, n) pool[id] = h - t return n - t end
+  local function take(id, n)
+    local h = have(id)
+    local t = math.min(h, n)
+    pool[id] = h - t
+    if t > 0 then out.took[id] = (out.took[id] or 0) + t end
+    return n - t
+  end
   local function buy(id, n, each)
     if n <= 0 then return end
     out.buys[id] = (out.buys[id] or 0) + n
@@ -748,4 +755,104 @@ function P.Find(scope, minPerDay, person, learn)
     return a.shown > b.shown
   end)
   return rows
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- What you hold, turned into money (the money list's On hand)
+
+-- The crafts to make from what you hold in scope (You: bags, bank and mailbox; Your characters: theirs too; Guild: the
+-- guild bank as well), buying nothing but what a vendor sells, and what's left of their materials to sell as it is.
+-- Only crafts that bring more than selling their materials would. Best return on the materials first (what crafting
+-- adds over what they'd sell for), each no more than about P.ONHAND_DAYS of your share of its sales, less what you
+-- have up and in your bags (a test batch when it's far over its usual price: P.Spike).
+-- Returns {
+--   crafts = { row copies with onN (crafts), onBrings (they sell for, after the 5%), onMats (what the materials used
+--              would sell for), onSpend (vendor materials bought), onAdds (onBrings - onMats - onSpend), onT (crafting
+--              time), onHands (crafting and listing), onGph },
+--   rest = { { rest = true, item, n, each, worth } } what's left of those materials (none a vendor sells),
+--   before (selling them all as they are), adds (crafting the list first adds this), after = before + adds }.
+P.ONHAND_DAYS = 3
+function P.OnHand(scope)
+  local rows = P.Find(scope)
+  local held = { scope = scope }
+  local cands = {}
+  for _, f in ipairs(rows) do
+    if f.perDay and (f.profitHeld or 0) > 0 and (f.have or 0) >= 1 then cands[#cands + 1] = f end
+  end
+  -- the return on the materials: what crafting adds over what they'd sell for
+  local function ret(f)
+    local w = f.sell - f.profitHeld
+    return w > 0 and f.profitHeld / w or math.huge
+  end
+  table.sort(cands, function(a, b)
+    local x, y = ret(a), ret(b)
+    if x ~= y then return x > y end
+    return a.profitHeld > b.profitHeld
+  end)
+  -- every material they use, as you hold it before any is used
+  local start, order = {}, {}
+  local function note(id)
+    if start[id] == nil then start[id] = Holding(held, id) order[#order + 1] = id end
+  end
+  for _, f in ipairs(cands) do
+    for _, m in ipairs(f.mats) do
+      note(m.id)
+      local mr = m.maker and CW.K.Known.Recipe(m.maker)
+      if mr then for j = 1, #(mr.reagents or {}), 2 do note(mr.reagents[j]) end end
+    end
+  end
+  local plan = { crafts = {}, rest = {}, before = 0, adds = 0 }
+  local mw = MW()
+  local Tm = CW.Time
+  for _, f in ipairs(cands) do
+    local makes = math.max(1, f.makes or 1)
+    local up = (mw and mw.AH and mw.AH.Listed and mw.AH.Listed(f.item)) or 0
+    local units = math.ceil((f.slice or f.perDay) * P.ONHAND_DAYS - 1e-9) - up - CW.Count(f.item)
+    local spike = P.Spike(f)
+    if spike and spike.testUnits then units = math.min(units, spike.testUnits) end
+    local k = units > 0 and math.ceil(units / makes) or 0
+    if f.cooldown then k = math.min(k, P.ONHAND_DAYS * #(f.who or {})) end
+    if k > 0 then k = math.min(k, P.Have(f, held)) end
+    if k >= 1 then
+      local b = P.Batch(f, k, held)
+      local used = 0
+      for id, n in pairs(b.took) do
+        used = used + n * (P.Worth(id) or 0)
+        held[id] = held[id] - n
+      end
+      local c = {}
+      for key, v in pairs(f) do c[key] = v end
+      c.onN, c.onBrings, c.onMats, c.onSpend = k, k * makes * f.sell, used, b.spend
+      c.onAdds = c.onBrings - used - b.spend
+      -- crafting them (and the materials made on the way), then listing them
+      local each = Tm and Tm.Craft(f.spell)
+      local t = each and k * each or nil
+      for id, n in pairs(b.makes) do
+        local sp
+        for _, m in ipairs(f.mats) do if m.id == id then sp = m.maker end end
+        local e2 = t and sp and Tm.Craft(sp)
+        t = e2 and t + n * e2 or nil
+      end
+      c.onT = t
+      if t then
+        local stack = CW.StackSize and CW.StackSize(f.item) or 1
+        local lists = (stack or 1) > 1 and math.ceil(k * makes / stack) or k * makes
+        local listEach = Tm.Click("list")
+        c.onHands = t + (listEach and lists * listEach or 0)
+        c.onGph = c.onHands > 0 and c.onAdds / (c.onHands / 3600) or nil
+      end
+      plan.crafts[#plan.crafts + 1] = c
+      plan.adds = plan.adds + c.onAdds
+    end
+  end
+  for _, id in ipairs(order) do
+    if not CW.Vendor(id) then
+      local w = P.Worth(id) or 0
+      plan.before = plan.before + start[id] * w
+      if held[id] > 0 then plan.rest[#plan.rest + 1] = { rest = true, item = id, n = held[id], each = w, worth = held[id] * w } end
+    end
+  end
+  table.sort(plan.rest, function(a, b) return a.worth > b.worth end)
+  plan.after = plan.before + plan.adds
+  return plan
 end

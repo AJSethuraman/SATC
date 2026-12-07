@@ -2049,6 +2049,7 @@ local M_TOP, M_BOTTOM = -122, 34
 local PROF_W = 118   -- the profession picker
 local WHO_W = 118    -- the crafter picker
 local LEARN_W = 72   -- recipes to learn: their own list
+local ONHAND_W = 64  -- what you hold, turned into money
 local PRICES_W = 200 -- whose scan the prices are from, right of the counts
 local MPW = 672
 local MPIW = MPW - 2 * P
@@ -2230,6 +2231,13 @@ function UI.AskCount(row, anchor, forWho)
       UI.Fit(K.hint, "A day's sales: " .. suggest .. (suggest == 1 and " craft" or " crafts"))
     end
     K.go:SetLabel("Add")
+  elseif row.onN then
+    -- On hand: what the plan makes from what you hold
+    suggest = row.onN
+    UI.Fit(K.title, "How many to make?")
+    SetColor(K.hint, T.faint)
+    UI.Fit(K.hint, "From what you hold: " .. suggest .. (suggest == 1 and " craft" or " crafts"))
+    K.go:SetLabel("Make")
   else
     suggest = CW.Profit.MakeCount(row)
     UI.Fit(K.title, "How many to make?")
@@ -2389,6 +2397,16 @@ end
 local function MoneyTip(self)
   local row = self.row
   if not row then return end
+  if row.rest then
+    TipItem(self, row.item)
+    GameTooltip:AddLine(" ")
+    Double("Left after the crafts", UI.ShortCount(row.n))
+    Double("Sells for, after the house's 5%", CW.Money(row.each) .. " each")
+    Double("All of them", CW.Money(row.worth), T.text, T.good)
+    Line("Right-click for its page.", T.accent)
+    GameTooltip:Show()
+    return
+  end
   TipItem(self, row.item)
   GameTooltip:AddLine(" ")
   Double("Sells at the lowest listing", CW.Money(row.low))
@@ -2549,6 +2567,13 @@ local function MakeMoneyRow(i)
   if r.RegisterForClicks then r:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
   r:SetScript("OnClick", function(self, button)
     local row = self.row
+    if row and row.rest then
+      -- a material left over: its own page, no craft cost on it
+      local mw = rawget(_G, "Marketwright")
+      local C = button == "RightButton" and mw and mw.Charts
+      if C then GameTooltip:Hide() C.Show(row.item, { anchor = mf }) end
+      return
+    end
     if row and button == "RightButton" then GameTooltip:Hide() UI.ShowChart(row) return end
     if not row then return end
     if row.blocked then
@@ -2645,6 +2670,7 @@ local function BuildMoney()
   mf.learnBtn:SetScript("OnClick", function()
     local db = CW.DB()
     db.moneyLearn = not db.moneyLearn or nil
+    if db.moneyLearn then db.moneyOnHand = nil end
     moneyOffset = 0
     mf.rows = nil
     UI.RenderMoney()
@@ -2657,6 +2683,26 @@ local function BuildMoney()
     GameTooltip:Show()
   end)
   mf.learnBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  -- what you hold, turned into money: the crafts to make from it, and the rest sold as it is
+  mf.onBtn = SmallButton(mf, ONHAND_W, 20, "On hand")
+  mf.onBtn:SetPoint("LEFT", mf.learnBtn, "RIGHT", 4, 0)
+  mf.onBtn:SetScript("OnClick", function()
+    local db = CW.DB()
+    db.moneyOnHand = not db.moneyOnHand or nil
+    if db.moneyOnHand then db.moneyLearn = nil end
+    moneyOffset = 0
+    mf.rows, mf.plan = nil, nil
+    UI.RenderMoney()
+  end)
+  mf.onBtn:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("Turn what you hold into money", 1, 1, 1)
+    Line("The crafts to make from what you hold (You: bags, bank and mailbox; Your characters: theirs too; Guild: the guild bank as well), buying nothing but vendor materials, and what's left of their materials to sell as it is.", T.dim)
+    Line("Only crafts that bring more than their materials would, each up to about " .. CW.Profit.ONHAND_DAYS .. " days of your share of its sales.", T.dim)
+    Line("Click a craft to make it.", T.accent)
+    GameTooltip:Show()
+  end)
+  mf.onBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
   mf.prices = Text(mf, "GameFontHighlightSmall", PRICES_W, "RIGHT", T.dim)
   mf.prices:SetPoint("TOPRIGHT", -P, -76)
   mf.detail = Text(mf, "GameFontHighlightSmall", MPIW - PRICES_W - 8, "LEFT", T.dim)
@@ -2686,11 +2732,19 @@ local function BuildMoney()
     local t = Text(b, "GameFontNormalSmall", c[2], h[3], T.faint)
     t:SetAllPoints()
     UI.Fit(t, h[1])
-    b.t, b.key = t, h[2]
+    b.t, b.key, b.label = t, h[2], h[1]
     mf.heads[#mf.heads + 1] = b
     local tip = tips[h[2]]
     local sort = MSORT[h[2]]
     b:SetScript("OnEnter", function(self)
+      local on = CW.DB().moneyOnHand and UI.ONHAND_HEADS[h[2]]
+      if on then
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(on[1], 1, 1, 1)
+        Line(on[2], T.dim)
+        GameTooltip:Show()
+        return
+      end
       if not (tip or sort) then return end
       GameTooltip:SetOwner(self, "ANCHOR_TOP")
       GameTooltip:SetText(tip and tip[1] or h[1], 1, 1, 1)
@@ -2706,6 +2760,7 @@ local function BuildMoney()
     if sort then
       if b.RegisterForClicks then b:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
       b:SetScript("OnClick", function(_, button)
+        if CW.DB().moneyOnHand then return end   -- On hand: in the order to make them
         -- PROFIT, right-clicked: the margin in its brackets
         local key, ksort = h[2], sort
         if button == "RightButton" then
@@ -2761,6 +2816,19 @@ local function BuildMoney()
     local t = self.sum
     if not t then return end
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    if t.onHand then
+      GameTooltip:SetText("What you hold, turned into money", 1, 1, 1)
+      Double("Selling the materials as they are", CW.Money(t.before))
+      Double("Crafting these first, then selling the rest", CW.Money(t.after), T.text, T.good)
+      Double("Crafting adds", CW.Money(t.adds), T.text, T.good)
+      if t.hands > 0 then
+        Double("Your time for it", (t.about and "about " or "") .. CW.Time.Text(t.hands), T.text, T.text)
+        Double("Gold an hour of that", CW.Money(t.adds / (t.hands / 3600)), T.text, T.good)
+      end
+      Line("At the lowest listings, less the 5% cut. The trip to the auction house isn't counted.", T.dim)
+      GameTooltip:Show()
+      return
+    end
     GameTooltip:SetText("A day of everything listed", 1, 1, 1)
     Double("Materials to buy (SPEND)", CW.Money(t.cost))
     Double("Profit, after that comes back (A DAY)", CW.Money(t.day), T.text, T.good)
@@ -2798,6 +2866,9 @@ function UI.RenderMoney()
   local db = CW.DB()
   local scope = db.moneyScope or "mine"
   for _, b in ipairs(mf.scopes) do b:SetOn(b.scope == scope) end
+  for _, h in ipairs(mf.heads) do if h.label then UI.Fit(h.t, h.label) end end
+  mf.onBtn:SetOn(db.moneyOnHand and true or false)
+  if db.moneyOnHand then return UI.RenderOnHand(scope) end
   -- one crafter, if picked and in scope
   local person = db.moneyWho
   local crafters = CW.Profit.Crafters(scope)
@@ -3009,6 +3080,139 @@ function UI.RenderMoney()
   elseif left > 0 then foot = "Left from leveling: " .. left .. " items, " .. CW.Money(worth) .. ". Orange rows beat selling them back."
   else foot = "Green names: you. White: your other characters. Blue: guildmates." end
   UI.Fit(mf.foot, foot)
+end
+
+-- On hand: the money list's columns, read for what you hold. The crafts in the order to make them (best return on the
+-- materials first), then what's left of their materials, sold as it is.
+UI.ONHAND_HEADS = {
+  spend = { "MAKE", "Crafts to make from what you hold." },
+  each = { "ADDS EACH", "What one brings over selling its materials as they are, after the house's 5%." },
+  time = { "TIME", "How long crafting them takes you: the game's cast time, then your own once Craftwright has timed you." },
+  gph = { "G/HR", "ADDS over your time crafting and listing them." },
+  dayCost = { "MATS", "What the materials they use would sell for as they are." },
+  day = { "ADDS", "What crafting them brings over selling those materials." },
+}
+function UI.RenderOnHand(scope)
+  local db = CW.DB()
+  if not mf.plan or not mf.at or GetTime() - mf.at > MONEY_FRESH or mf.scope ~= scope or CW.Profit.cache == nil then
+    local ok, plan = pcall(CW.Profit.OnHand, scope)
+    if not ok then CW.Log("on hand error: %s", tostring(plan)) plan = { crafts = {}, rest = {}, before = 0, adds = 0, after = 0 } end
+    mf.plan, mf.at, mf.scope, mf.rows = plan, GetTime(), scope, nil
+    CW.Profit.cache = true
+  end
+  local plan = mf.plan
+  mf.learnBtn:SetOn(false)
+  mf.whoBtn:Hide()
+  if whoMenu and whoMenu:IsShown() then whoMenu:Hide() end
+  mf.learnBtn:ClearAllPoints()
+  mf.learnBtn:SetPoint("TOPLEFT", mf.learnAt[1], -46)
+  -- one profession, if picked and among these crafts
+  local skill = db.moneySkill
+  if skill then
+    local any = false
+    for _, r in ipairs(plan.crafts) do if r.skill == skill then any = true break end end
+    if not any then skill = nil end
+  end
+  mf.prof:SetLabel(skill or "All professions")
+  mf.prof:SetOn(skill ~= nil)
+  local rows = {}
+  for _, r in ipairs(plan.crafts) do if not skill or r.skill == skill then rows[#rows + 1] = r end end
+  local nCrafts = #rows
+  for _, r in ipairs(plan.rest) do rows[#rows + 1] = r end
+  for _, h in ipairs(mf.heads) do
+    local on = UI.ONHAND_HEADS[h.key]
+    if on then UI.Fit(h.t, on[1]) end
+    if h.key == "who" then h:SetShown(true)
+    elseif h.key == "name" then h:SetWidth(MCOL.name[2]) h.t.boxW = MCOL.name[2] h.t:SetWidth(MCOL.name[2]) end
+    Color(h.t, T.faint)
+  end
+  mf.solo = false
+  UI.Fit(mf.prices, "")
+  UI.Fit(mf.detail, nCrafts .. (nCrafts == 1 and " craft" or " crafts") .. " from what you hold  ·  "
+    .. #plan.rest .. (#plan.rest == 1 and " material" or " materials") .. " left to sell as is")
+  UI.Fit(mf.how, "Most added on the materials first. Orange: what's left, sold as it is.")
+  local fits = math.floor((PH + M_TOP - M_BOTTOM) / ROW_H) - 1
+  moneyOffset = math.max(0, math.min(moneyOffset, #rows - fits))
+  mf.onScreen = {}
+  for i = 1, fits do
+    local row = rows[i + moneyOffset]
+    if row then mf.onScreen[#mf.onScreen + 1] = row end
+    local r = moneyRows[i] or (row and MakeMoneyRow(i))
+    if r then
+      if row then
+        r.row = row
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", P, -(i - 1) * ROW_H)
+        r.icon:Set(CW.ItemIcon(row.item))
+        if r.name.boxW ~= MCOL.name[2] then r.name.boxW = MCOL.name[2] r.name:SetWidth(MCOL.name[2]) end
+        r.who:Show()
+        r.band:Hide()
+        r.flag:Hide()
+        UI.SellsMark(r, false)
+        UI.Fit(r.name, CW.ItemName(row.item))
+        if row.rest then
+          SetColor(r.name, T.dim)
+          SetColor(r.who, T.warn)
+          UI.Fit(r.who, "Sell as is")
+          SetColor(r.spend, T.dim)
+          UI.Fit(r.spend, UI.ShortCount(row.n))
+          SetColor(r.each, T.dim)
+          UI.Fit(r.each, UI.ShortMoney(row.each))
+          UI.Fit(r.sells, "") UI.Fit(r.turn, "") UI.Fit(r.time, "") UI.Fit(r.gph, "")
+          SetColor(r.dayCost, T.warn)
+          UI.Fit(r.dayCost, CW.Money(row.worth))
+          UI.Fit(r.day, "")
+        else
+          SetColor(r.name, CanMake(row) and T.text or T.dim)
+          local first = row.who[1]
+          SetColor(r.who, first.me and T.good or (first.mine and T.text or T.blue))
+          UI.Fit(r.who, first.name .. (#row.who > 1 and (" +" .. (#row.who - 1)) or ""))
+          SetColor(r.spend, T.text)
+          UI.Fit(r.spend, tostring(row.onN))
+          SetColor(r.each, T.accent)
+          UI.Fit(r.each, UI.ShortMoney(row.onAdds / (row.onN * math.max(1, row.makes or 1))))
+          SetColor(r.sells, T.text)
+          UI.Fit(r.sells, row.perDay >= 10 and UI.ShortCount(row.perDay) or tostring(math.floor(row.perDay * 10 + 0.5) / 10))
+          SetColor(r.turn, row.turn and row.turn < 1 / 3 and T.warn or T.dim)
+          UI.Fit(r.turn, UI.TurnText(row.turn))
+          SetColor(r.time, T.dim)
+          UI.Fit(r.time, row.onT and CW.Time.Short(row.onT) or "?")
+          SetColor(r.gph, T.text)
+          UI.Fit(r.gph, row.onGph and UI.ShortMoney(row.onGph) or "?")
+          SetColor(r.dayCost, T.text)
+          UI.Fit(r.dayCost, CW.Money(row.onMats))
+          SetColor(r.day, T.good)
+          UI.Fit(r.day, CW.Money(row.onAdds))
+        end
+        r:Show()
+      else
+        r:Hide()
+      end
+    end
+  end
+  for i = fits + 1, #moneyRows do moneyRows[i]:Hide() end
+  -- the total: selling it all as it is, against crafting the list first
+  local hands, about = 0, false
+  for i = 1, nCrafts do
+    if rows[i].onHands then hands = hands + rows[i].onHands else about = true end
+  end
+  local adds, mats = 0, 0
+  for i = 1, nCrafts do adds, mats = adds + rows[i].onAdds, mats + rows[i].onMats end
+  mf.total.sum = { onHand = true, before = plan.before, adds = adds, after = plan.before + adds, hands = hands, about = about, n = nCrafts }
+  mf.total:SetShown(nCrafts > 0)
+  UI.Fit(mf.total.name, "All " .. nCrafts .. (hands > 0 and (": " .. (about and "~" or "") .. CW.Time.Short(hands) .. " of your time") or ""))
+  UI.Fit(mf.total.margin, "")
+  SetColor(mf.total.gph, about and T.dim or T.text)
+  UI.Fit(mf.total.gph, hands > 0 and UI.ShortMoney(adds / (hands / 3600)) or "")
+  UI.Fit(mf.total.dayCost, CW.Money(mats))
+  UI.Fit(mf.total.day, CW.Money(adds))
+  local empty = ""
+  if #rows == 0 then
+    empty = "Nothing you hold makes more crafted than sold as it is, at today's prices."
+  end
+  UI.Fit(mf.empty, empty)
+  UI.Fit(mf.foot, nCrafts > 0 and ("Sold as it is: " .. CW.Money(plan.before) .. ". Crafting these first: " .. CW.Money(plan.before + adds) .. ".")
+    or "Green names: you. White: your other characters. Blue: guildmates.")
 end
 
 -- The profession picker's list: All, then each profession in the list now.
