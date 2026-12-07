@@ -93,3 +93,4 @@ mw_errors_test.lua
 unit_bookcheck.lua
 mw_ahmove_test.lua
 mw_resets_test.lua
+mw_forgehours_test.lua

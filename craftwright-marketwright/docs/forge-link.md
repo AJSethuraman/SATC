@@ -91,7 +91,7 @@ MarketwrightBrain = {
   markets = {           -- by market key (Horde, Alliance and a neutral house are each their own), then by item
     ["Forever-Horde"] = {
       [2589] = { sold = 412.5, days = 9, hrs = 31.5, hrs_close = 20, est = 0.3, takedowns = 3, reups = 11,
-                 sellers = 14, low = 52, typ = 61 },
+                 sellers = 14, low = 52, typ = 61, h = "1795899600:0,2.5,3,...,12" },
     },
   },
 }
@@ -99,6 +99,8 @@ MarketwrightBrain = {
 
 `sold` is sales a day from full scans only, weighed by the hour of day: between two of the collector's own scans, the listings gone before their time could run out, less the item's share of takedowns (from searches, counted by price); between other full scans, the drop at the share learned from the collector's. Sweeps give prices only: their count of an item wobbles by itself. `hrs` the hours watched, `hrs_close` how many of them were pairs of scans under 20 minutes apart; `est` the share of `sold` that came from long gaps or guildmates' totals. A full scan can't see a sale replaced by a new listing of the same size and price, so `sold` is a floor; `forge/backtest.py` checks it against the searches and your own sales. Marketwright reads it at login (`MW.Brain`). A new add-on folder is picked up on /reload (warcraft.wiki.gg,
 TOC_format: "Newly created/added files (and even complete addons) are detected when doing a /reload").
+
+`h` is the sales counted in each UTC hour of the last 7 days, for the item page's charts: `"T0:n1,n2,...,n168"`, `T0` the first hour's start in epoch seconds (a whole hour), then 168 counts oldest first, the last the hour holding the newest full scan. Each count is to 1 decimal with a trailing `.0` dropped (`3`, `2.5`, `0`). They are the same sales `sold` comes from, unweighed: each pair of scans' sales spread evenly over the seconds between them, so a pair a day apart spreads thin over 24 hours. Only for items that sell 1 or more a day (`analyze.HOURS_MIN`), to keep the brain small. Marketwright reads it with `MW.ForgeHours(id)` (`t0`, and an array of the 168 counts; nil when there is none or it doesn't read right). The guild's copy (`F`, above) doesn't carry it: a guildmate's `MW.ForgeHours` is nil.
 
 ## Taildrop
 

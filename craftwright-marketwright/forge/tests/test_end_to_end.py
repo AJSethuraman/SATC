@@ -59,6 +59,11 @@ def test_game_to_forge_and_back(tmp_path):
     assert linen is not None and float(linen.sold) > 0, 'linen: a listing with days left gone in 15 minutes, sold'
     assert wool is not None and int(wool.takedowns) >= 1 and int(wool.reups) >= 1, 'wool: taken down, then re-posted'
     assert int(wool.sellers) == 2
+    # linen's sales each hour, as the item page reads them: the 20 gone in the 15 minutes before the newest look
+    t0, counts = lua.eval('function(id) local t0, c = Marketwright.ForgeHours(id) return t0, c end')(2589)
+    counts = [counts[k] for k in range(1, 169)]
+    assert t0 is not None and t0 % 3600 == 0 and len(counts) == 168 and None not in counts
+    assert abs(sum(counts) - 20) <= 0.1 and abs(counts[-1] + counts[-2] - 20) <= 0.1
 
     # the same saved file again changes nothing, and a newer one with nothing new keeps the acknowledgement
     again = inbox / 'Marketwright-ACC-1796500001.lua'

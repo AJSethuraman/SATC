@@ -1,7 +1,10 @@
 """What the archive says about each item: how many sell a day, how often sellers take listings down and put them back
 up, how many sell it, and its price lately.
 
-    items(store, market=None) -> { id: { sold, days, hrs, takedowns, reups, sellers, low, typ } }
+    items(store, market=None) -> { id: { sold, days, hrs, takedowns, reups, sellers, low, typ[, h] } }
+
+`h` is (t0, [168 counts]): the sales counted in each UTC hour of the last 7 days, oldest first, t0 the first hour's
+start; only for an item that sells 1 or more a day (see HOURS below).
 
 The rules, kept simple on purpose:
 
@@ -150,6 +153,8 @@ WINDOW = 14 * DAY     # the last two weeks, as Marketwright's own count
 SHARE_MIN = 10        # units of searched sales and takedowns before an item's own share is used
 GLOBAL_MIN = 50       # ... and across all items before any share is
 WEIGH_MIN = 50        # units sold in close looks before the hours of the day are weighed
+HOURS = 168           # sales each hour for the item page's charts: the last 7 days, ending with the newest look's hour
+HOURS_MIN = 1         # ... only for an item that sells this many a day or more, to keep the brain small
 # The least time a listing can have left in each band (warcraft.wiki.gg Enum.AuctionHouseTimeLeftBand: Short 30
 # minutes, Medium 2 hours, Long 12 hours, Very long 2 days). Band 0 is Short.
 BAND_LEAST = {0: 0, 1: 30 * 60, 2: 2 * 3600, 3: 12 * 3600}
@@ -243,6 +248,18 @@ def _spread(a, b, w):
         total += (nxt - t) * w[_hour(t)]
         t = nxt
     return total
+
+
+def _hourly(a, b, s, h0, out):
+    """s sales between a and b, spread evenly over the seconds between: each UTC hour's share added to out[k], k
+    counted in hours from the hour starting at h0. Hours outside out are left out."""
+    t = a
+    while t < b:
+        nxt = min(b, (t // 3600 + 1) * 3600)
+        k = (t - h0) // 3600
+        if 0 <= k < len(out):
+            out[k] += s * (nxt - t) / (b - a)
+        t = nxt
 
 
 def _p_scans(db, mk, since):
@@ -403,9 +420,11 @@ def market_items(store, mk, now=None):
 
     # --- each item, pair by pair
     hour_sold = defaultdict(float)
+    h0 = (looks[-1] // 3600 - (HOURS - 1)) * 3600 if looks else 0   # the first of the last 168 hours
     for i in set(total) | {i for u in own.values() for i in u}:
         at = total.get(i, {})
         measured = estimated = 0.0
+        hourly = [0.0] * HOURS
         for a, b in usable:
             if (a, b) in own:
                 s = max(0, own[(a, b)].get(i, 0) - bought(i, a, b)) * (1 - down_share(i))
@@ -420,8 +439,11 @@ def market_items(store, mk, now=None):
                 estimated += s
             if b - a <= SHORT_GAP:
                 hour_sold[_hour(a)] += s
+            if b > h0:
+                _hourly(a, b, s, h0, hourly)
         e = out.setdefault(i, {'lows': []})
         e['measured'], e['estimated'] = measured, estimated
+        e['hourly'] = (h0, hourly)
 
     # --- how busy each hour of the day is, from the pairs close together
     hour_cov = defaultdict(float)
@@ -453,6 +475,8 @@ def market_items(store, mk, now=None):
             e['hrs'] = round(c_all / 3600, 1)
             e['hrs_close'] = round(c_close / 3600, 1)
             e['est'] = round(e['estimated'] / sold, 2) if sold else 0
+            if e['sold'] >= HOURS_MIN:
+                e['h'] = e['hourly']
     for i in days:
         out.setdefault(i, {'lows': []}).setdefault('days', days[i])
     return out
@@ -501,7 +525,7 @@ def items(store, market=None, now=None):
     final = {}
     for i, e in out.items():
         r = {}
-        for k in ('sold', 'hrs', 'hrs_close', 'est', 'takedowns', 'reups', 'sellers', 'low'):
+        for k in ('sold', 'hrs', 'hrs_close', 'est', 'takedowns', 'reups', 'sellers', 'low', 'h'):
             if e.get(k) is not None:
                 r[k] = e[k]
         if e.get('typ'):

@@ -112,3 +112,60 @@ def test_sweeps_give_prices_not_sales(tmp_path):
     e = analyze.items(st)[14047]
     assert e['sold'] == 0 and e['hrs'] == round(900 / 3600, 1)
     assert e['low'] == 476   # the newest sweep's lowest: sweeps still give prices
+
+
+# --- sales each hour, for the item page's charts (h) ----------------------------------------------------------------
+
+def _hours_archive(tmp_path, scans, item=2589):
+    """scans: [(t, listings of 5)], our own full scans; and searches where every unit sold, so none is taken down."""
+    st = Store(str(tmp_path / 'a.sqlite'))
+    b, n = [], 1
+    for t, k in scans:
+        b += fx.our_scan(n, t, [(item, 5, 305, 4)] * k)
+        n += 2
+    b.append(fx.all_sold(n, scans[-1][0] - 100, item=99))
+    st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
+    return st
+
+
+def test_hourly_spread_evenly_over_the_hours_a_pair_spans(tmp_path):
+    h = 500 * 3600
+    # half past one hour to half past the next: 5 gone, 2.5 in each
+    st = _hours_archive(tmp_path, [(h + 1800, 4), (h + 5400, 3)])
+    e = analyze.items(st)[2589]
+    t0, counts = e['h']
+    assert len(counts) == analyze.HOURS == 168
+    assert t0 == (h + 3600) - 167 * 3600 and t0 % 3600 == 0   # ends with the hour holding the newest look
+    assert counts[-2:] == [2.5, 2.5] and sum(counts) == 5
+    assert e['sold'] == round(5 * DAY / 3600, 1)               # the figures already sent: unchanged
+
+
+def test_hourly_the_last_168_hours_only(tmp_path):
+    n = 600 * 3600 + 1800          # the newest look, half past an hour
+    h0 = (n // 3600 - 167) * 3600  # the first of the last 168 hours
+    st = _hours_archive(tmp_path, [
+        (n - 10 * DAY, 4), (n - 10 * DAY + 600, 3),   # 10 days ago: in the day's figure, not the hours
+        (h0 - 1800, 4), (h0 + 1800, 2),               # across the window's start: half of 10 in it
+        (n - 600, 4), (n, 3)])                        # the newest hour
+    e = analyze.items(st)[2589]
+    t0, counts = e['h']
+    assert t0 == h0
+    assert counts[0] == 5 and counts[-1] == 5 and sum(counts) == 10
+    assert e['sold'] == round(20 * DAY / (600 + 3600 + 600), 1)   # all 20 in the sales a day
+
+
+def test_hourly_only_for_an_item_selling_one_a_day_or_more(tmp_path, monkeypatch):
+    t = 700 * 3600
+    st = Store(str(tmp_path / 'a.sqlite'))
+    b = (fx.our_scan(1, t, [(2589, 5, 305, 4)] * 4 + [(2592, 1, 99, 4)] * 2 + [(4306, 3, 50, 4)])
+         + fx.our_scan(3, t + 600, [(2589, 5, 305, 4)] * 3 + [(2592, 1, 99, 4)] + [(4306, 3, 50, 4)])
+         + [fx.all_sold(5, t + 500, item=99)])
+    st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
+    got = analyze.items(st)
+    assert got[2589]['sold'] == 720 and got[2592]['sold'] == 144 and got[4306]['sold'] == 0
+    assert 'h' in got[2589] and 'h' in got[2592] and 'h' not in got[4306]   # none sold: none
+    monkeypatch.setattr(analyze, 'HOURS_MIN', 720)
+    got = analyze.items(st)
+    assert 'h' in got[2589], 'at the cut: kept'
+    assert 'h' not in got[2592], 'under it: left out'
+    assert got[2592]['sold'] == 144, 'the rest of the item as before'

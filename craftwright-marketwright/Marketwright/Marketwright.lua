@@ -481,6 +481,50 @@ function MW.ForgeSold(id)
   return tonumber(e.sold), hrs, tonumber(e.est) or 0
 end
 
+-- One item's sales each hour, as the Forge counted them: t0 (the first hour's start, epoch seconds, a UTC hour) and
+-- an array of MW.FORGE_HOURS counts, oldest first. nil when the Forge sent none for it (it sends them only for items
+-- that sell 1 or more a day, and the guild's copy of its figures carries none) or they don't read right. The array
+-- is kept for the next call: read it, don't change it. Kept per item until the brain changes (another table, or a
+-- new `at`) or the figures come from another table. The brain's field: h = "t0:n1,n2,...,n168" (docs/forge-link.md).
+MW.FORGE_HOURS = 168
+do
+  local cache = { got = {} }
+
+  local function Parse(h)
+    if type(h) ~= "string" then return nil end
+    local t0, rest = h:match("^(%d+):(.*)$")
+    t0 = tonumber(t0)
+    if not t0 or t0 % 3600 ~= 0 then return nil end
+    local counts = {}
+    for v in (rest .. ","):gmatch("([^,]*),") do
+      if not (v:match("^%d+$") or v:match("^%d+%.%d+$")) then return nil end
+      counts[#counts + 1] = tonumber(v)
+      if #counts > MW.FORGE_HOURS then return nil end
+    end
+    if #counts ~= MW.FORGE_HOURS then return nil end
+    return { t0 = t0, counts = counts }
+  end
+
+  function MW.ForgeHours(id)
+    local items = MW.ForgeItems()
+    if not items then return nil end
+    local br = MW.Brain
+    local at = br and br.at
+    if cache.items ~= items or cache.brain ~= br or cache.at ~= at then
+      cache.items, cache.brain, cache.at, cache.got = items, br, at, {}
+    end
+    id = tonumber(id) or id
+    local got = cache.got[id]
+    if got == nil then
+      local e = items[id]
+      got = type(e) == "table" and Parse(e.h) or false
+      cache.got[id] = got
+    end
+    if not got then return nil end
+    return got.t0, got.counts
+  end
+end
+
 -- How many of an item sell in a day, and how many hours of watching that's from. Once the Forge has figures for this
 -- auction house, only the Forge's (MW.ForgeSold): comparing full scans 15 minutes or more apart counts every listing
 -- cancelled or run out as sold, and on 6 Dec said Blinding Powder sold 9,214 a day. The owner: "I don't want to keep

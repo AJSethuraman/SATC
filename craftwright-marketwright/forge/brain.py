@@ -29,6 +29,21 @@ def _lua_value(v):
     return '"' + s + '"'
 
 
+def _num(v):
+    """A count to 1 decimal, a trailing .0 dropped: 3.0 -> '3', 0.04 -> '0', 2.36 -> '2.4'."""
+    s = '%.1f' % v
+    return s[:-2] if s.endswith('.0') else s
+
+
+def hours_text(t0, counts):
+    """An item's sales each hour, as the game reads it (MW.ForgeHours): "t0:n1,n2,...", oldest first."""
+    return '%d:%s' % (t0, ','.join(_num(c) for c in counts))
+
+
+def _field(k, v):
+    return _lua_value(hours_text(*v)) if k == 'h' else _lua_value(v)
+
+
 def text(store, account, now=None, market=None, pc=None):
     now = int(now or time.time())
     obid, acked = store.newest_outbox(account, pc)
@@ -49,7 +64,7 @@ def text(store, account, now=None, market=None, pc=None):
         lines.append('    [%s] = {' % _lua_value(mk))
         for i in sorted(stats):
             e = stats[i]
-            lines.append('      [%d] = { %s },' % (i, ', '.join('%s = %s' % (k, _lua_value(e[k])) for k in sorted(e))))
+            lines.append('      [%d] = { %s },' % (i, ', '.join('%s = %s' % (k, _field(k, e[k])) for k in sorted(e))))
         lines.append('    },')
     lines += ['  },', '}', '']
     return '\n'.join(lines)

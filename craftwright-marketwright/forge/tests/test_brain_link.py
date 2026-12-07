@@ -47,6 +47,32 @@ def test_brain_loads_in_lua(tmp_path):
     assert '## Interface: 16001' in toc and 'Brain.lua' in toc
 
 
+def test_hours_text():
+    assert brain.hours_text(1796400000, [0, 2.5, 3.0, 0.04, 12.36, 1 / 3]) == '1796400000:0,2.5,3,0,12.4,0.3'
+
+
+def test_brain_carries_the_sales_each_hour(tmp_path):
+    st = Store(str(tmp_path / 'a.sqlite'))
+    t = 1796497200 + 1800   # half past an hour
+    b = (fx.our_scan(1, t, [(2589, 5, 305, 4)] * 4) + fx.our_scan(3, t + 60, [(2589, 5, 305, 4)] * 3)
+         + [fx.all_sold(5, t - 600)])
+    st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
+    text = brain.text(st, 'ACC', now=t + 100)
+    lua = lua_runtime()
+    lua.execute(text)
+    e = lua.globals().MarketwrightBrain['markets'][fx.MARKET][2589]
+    h = e.h
+    assert isinstance(h, str)
+    t0, _, rest = h.partition(':')
+    counts = rest.split(',')
+    assert int(t0) == 1796497200 - 167 * 3600 and int(t0) % 3600 == 0   # the newest look's hour is the last
+    assert len(counts) == 168 and counts[-1] == '5' and set(counts[:-1]) == {'0'}   # 5 gone in that hour
+    assert e.sold == round(5 * 86400 / 60, 1) and e.typ == 61   # the rest as before
+    # the line otherwise as it was: every field in name order, h among them
+    line = [l for l in text.splitlines() if l.strip().startswith('[2589]')][0]
+    assert line.startswith('      [2589] = { days = 1, est = 0, h = "%s", hrs = ' % h)
+
+
 def test_no_outbox_no_ack(tmp_path):
     st = Store(str(tmp_path / 'a.sqlite'))
     st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(None, items=[(5, 1, 1, 1)], scan_at=9))), 'ACC')
