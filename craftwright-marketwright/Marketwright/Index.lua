@@ -6,8 +6,9 @@
 --            divergences, short supply and overstock across every sector. Click a sector for its goods, a heading to
 --            sort, a good for its card (price, volume, supply, signal, and the spreads it's part of).
 --   Chains   crafts as spreads, like a refiner's crack spread: what comes out less what goes in at today's prices,
---            against yesterday's, times what sells a day. Needs Craftwright (its book of recipes). Click one for what
---            each material costs and its signal.
+--            against yesterday's, times what sells a day. Needs Craftwright (its book of recipes). By profession, the
+--            way goods go by sector: each one's gold a day, its change, widening and narrowing, and its best. Click a
+--            profession for its chains, a chain for what each material costs and its signal.
 --   Movers   top gainers and losers by gold volume (the change in price times the volume), split by signal, and what
 --            is in short supply.
 --
@@ -17,7 +18,8 @@
 --   Markdown      price down more than 3%, supply not up: someone listed under the market
 --   Oversupplied  price down, supply up more than 10%
 --
---   Marketwright.Index.Compute()   { goods, byId, sectors, all, today, chains (nil without Craftwright), Good(id) }, or
+--   Marketwright.Index.Compute()   { goods, byId, sectors, all, today, chains and profs (nil without Craftwright),
+--                                   Good(id) }, or
 --                                   nil and why ("forge": no Forge figures; "days": none day by day yet)
 --   Marketwright.Index.Show(tab)    the window; tab "sectors", "chains" or "movers" (default the one shown last)
 
@@ -189,6 +191,40 @@ function X.Chains(c)
   return out
 end
 
+-- Chains by profession, the way goods go by sector: what each profession's positive spreads make a day across the
+-- market (w), that against yesterday's (chg, %), how many are widening and narrowing (as the asks count them), and its
+-- best. Cooldowns are left out: they're under Cooldowns, and a transmute's gold a day isn't anyone's to take. The
+-- owner, 7 Dec 2026: "We should have a view for crafts. Like sectors would be engineering, leather working, etc".
+function X.Professions(chains)
+  local by, out = {}, {}
+  for _, ch in ipairs(chains or {}) do
+    if not ch.cd and ch.skill then
+      local p = by[ch.skill]
+      if not p then
+        p = { name = ch.skill, n = 0, pos = 0, w = 0, wt = 0, wy = 0, wid = 0, nar = 0 }
+        by[ch.skill] = p
+        out[#out + 1] = p
+      end
+      p.n = p.n + 1
+      if ch.gap > 0 then
+        p.pos = p.pos + 1
+        p.w = p.w + ch.aday
+        if not p.best or ch.aday > p.best.aday then p.best = ch end
+      end
+      -- against yesterday: only the chains with a spread yesterday, each counted what it made (a loss counts nothing)
+      if ch.gy then
+        p.wt = p.wt + math.max(ch.aday, 0)
+        p.wy = p.wy + math.max(ch.gy * ch.sold / ch.made, 0)
+      end
+      if ch.gap > 0 and ch.change and ch.change > 0 then p.wid = p.wid + 1 end
+      if ch.gy and ch.gy > 0 and ch.change and ch.change < 0 then p.nar = p.nar + 1 end
+    end
+  end
+  for _, p in ipairs(out) do p.chg = p.wy > 0 and 100 * (p.wt / p.wy - 1) or nil end
+  table.sort(out, function(a, b) if a.w ~= b.w then return a.w > b.w end return a.name < b.name end)
+  return out
+end
+
 function X.Compute()
   local items = MW.ForgeItems()
   if not items then return nil, "forge" end
@@ -225,6 +261,7 @@ function X.Compute()
     return a.name < b.name
   end)
   c.chains = X.Chains(c)
+  c.profs = c.chains and X.Professions(c.chains)
   c.chainOf = {}
   for _, ch in ipairs(c.chains or {}) do c.chainOf[ch.id] = ch end
   c.Good = function(id) return Good(c, id) end
@@ -327,7 +364,7 @@ local function ToneOf(key) return T[key] or T.dim end
 X.tab = "sectors"
 X.st = {
   sectors = { q = nil, sector = nil, sort = "gold", dir = -1, off = 0 },
-  chains = { q = "best", sort = "aday", dir = -1, off = 0 },
+  chains = { q = nil, prof = nil, sort = "aday", dir = -1, off = 0, profs = { off = 0 } },
   movers = { side = "up", why = nil, sort = "moved", dir = -1, off = 0 },
 }
 
@@ -711,6 +748,7 @@ local function BuildSectors(p)
       if not self.ch then return end
       local cs = X.st.chains
       cs.picked, cs.q, cs.off = self.ch.id, nil, 0
+      if self.ch.cd then cs.q = "cd" else cs.prof = self.ch.skill end   -- the list it's in, under its card
       X.Show("chains")
     end)
     Kit.Tip(b, "Open this chain", { "On the Chains screen: what each material costs and its signal." })
@@ -870,6 +908,14 @@ local function BuildChains(p)
       Draw()
     end, a[3])
   end
+  -- the professions, like the sectors: click one for its chains
+  p.profs = Table(p, {
+    { key = "name", label = "Profession", w = 110 },
+    { key = "chg", label = "Chg", w = 56, align = "RIGHT" },
+    { key = "gold", label = "Gold a day", w = 76, align = "RIGHT" },
+    { key = "wn", label = "Wid / Nar", w = 64 },
+    { key = "best", label = "Best" },
+  }, 6, ROW, st.profs)
   p.head = Head(p)
   -- a chain's card
   local cd = CreateFrame("Frame", nil, p)
@@ -1033,28 +1079,51 @@ end
 local function DrawChains(p, d)
   local st = X.st.chains
   if not d.chains then
-    p.chips:Hide() p.list:Hide() p.card:Hide()
+    p.chips:Hide() p.profs:Hide() p.list:Hide() p.card:Hide()
     p.head:Set("Needs Craftwright", "", "Chains come from Craftwright's book of recipes. Turn it on to see them.")
     p.foot:Set(X.Source(d))
     return Flow(p, { { p.head, 8 }, { p.foot, 0 } })
   end
-  p.chips:Show() p.list:Show()
+  p.chips:Show() p.profs:Show() p.list:Show()
+  local profs = d.profs or {}
+  if st.prof and not AskOf(CH_ASK, st.q) then
+    local found = false
+    for _, pr in ipairs(profs) do if pr.name == st.prof then found = true end end
+    if not found then st.prof = nil end
+  end
+  if not st.q and not st.prof then st.prof = profs[1] and profs[1].name end
   p.chips:Set(st.q)
+  local rows = {}
+  for _, pr in ipairs(profs) do
+    local best = pr.best and MadeName(pr.best)
+    rows[#rows + 1] = {
+      cells = { name = { pr.name }, chg = { X.Chg(pr.chg), Tone(pr.chg) }, gold = { X.Gold(pr.w), T.dim },
+                wn = { pr.wid .. " / " .. pr.nar, T.faint }, best = { best or "-", best and T.dim or T.faint } },
+      on = not st.q and st.prof == pr.name,
+      pick = function() st.q, st.prof, st.sort, st.dir, st.picked, st.off = nil, pr.name, "aday", -1, nil, 0 Draw() end,
+      tip = { pr.name, pr.n .. (pr.n == 1 and " chain, " or " chains, ") .. pr.pos .. " with a positive spread: " .. X.Gold(pr.w) .. " a day across the market.",
+              "Chg " .. X.Chg(pr.chg) .. " against what the same chains made yesterday.",
+              pr.wid .. " widening and " .. pr.nar .. " narrowing since yesterday.",
+              best and ("Best: " .. best .. ", " .. X.Signed(pr.best.aday) .. " a day.") or "None with a positive spread.",
+              { "Click for its chains.", T.accent } },
+    }
+  end
+  p.profs:Fill(rows)
   local a = AskOf(CH_ASK, st.q)
   local list = {}
   for _, c in ipairs(d.chains) do
-    if (a and a[4](c)) or (not a and not c.cd) then
+    if (a and a[4](c)) or (not a and not c.cd and c.skill == st.prof) then
       if MadeName(c) then list[#list + 1] = c end
     end
   end
   list = SortList(list, st.sort, st.dir, function(c) return ItemName(c.id) end)
-  p.head:Set(a and a[2] or "Every chain", Count(math.min(#list, p.list.n), #list, #list == 1 and "chain" or "chains"),
+  p.head:Set(a and a[2] or (st.prof or "Every chain"), Count(math.min(#list, p.list.n), #list, #list == 1 and "chain" or "chains"),
     a and a[3] or "Most gold a day first: the spread times the volume.")
   local entries = {}
   for _, c in ipairs(list) do
     local v, vt = X.Verdict(c)
     entries[#entries + 1] = {
-      cells = { out = { MadeName(c), T.text, MatsIn(c) },
+      cells = { out = { MadeName(c) .. (a and c.skill and ("  " .. Paint(c.skill, T.faint)) or ""), T.text, MatsIn(c) },
                 cin = { MW.Money(c.cin), T.blue }, oout = { MW.Money(c.oout), T.accent },
                 gap = { X.Signed(c.gap), c.gap < 0 and T.bad or (c.change and c.change > 0) and T.good or T.text, "yday " .. X.Signed(c.gy) },
                 change = { X.Signed(c.change), Tone(c.change) },
@@ -1071,11 +1140,11 @@ local function DrawChains(p, d)
   if not ch then st.picked = nil end
   p.card:SetShown(ch and true or false)
   if ch then ChainCard(p, d, ch) end
-  p.foot:Set("Click a chain for what each material costs, a heading to sort.",
+  p.foot:Set("Click a profession for its chains, a chain for what each material costs, a heading to sort.",
     "Spread: what comes out less what goes in at today's prices, before the auction house's cut.",
     "Chg: against yesterday's spread. Gold a day: the spread times the volume.",
     X.Source(d))
-  return Flow(p, { { p.chips, 10 }, { p.head, 4 }, { p.card, 8 }, { p.list, 10 }, { p.foot, 0 } })
+  return Flow(p, { { p.chips, 10 }, { p.profs, 10 }, { p.head, 4 }, { p.card, 8 }, { p.list, 10 }, { p.foot, 0 } })
 end
 
 ---------------------------------------------------------------------------------------------------------------------

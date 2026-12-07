@@ -43,6 +43,7 @@ Item(2589, "Linen Cloth", 7, "Trade Goods", "Cloth")          -- 1g a day: under
 Item(8831, "Purple Lotus", 7, "Trade Goods", "Herb")
 Item(12784, "Arcanite Reaper", 2, "Weapon", "Two-Handed Axes", "INVTYPE_2HWEAPON", 1)   -- gear: not a good
 Item(8925, "Crystal Vial", 7, "Trade Goods", "Other")
+Item(14048, "Bolt of Runecloth", 7, "Trade Goods", "Cloth")
 
 local TODAY = 20794
 -- the Forge's figures: usual, sold a day, listed now, yesterday's and today's middle price and listed
@@ -61,17 +62,20 @@ Forge(8831, 5000, 100, 50, 5000, 80, 6000, 50)          -- +20%, supply -37%: co
 Forge(12360, 1500000, 30, 30, 1500000, 30, 1400000, 30) -- -7%: markdown
 Forge(12363, 800000, 25, 20, 800000, 20, 800000, 20)
 Forge(12784, 1000000, 10, 5, 1000000, 5, 1000000, 5)
+Forge(14048, 12000, 100, 40, 12000, 40, 12000, 40)    -- flat: a second profession's chain, moving nothing else
 local FORGE_ON = true
 MW.ForgeItems = function() return FORGE_ON and FORGE or nil end
 MW.Brain = { at = SERVER - 3600, scans = 100, days = 2 }
 
--- Craftwright's book: two potions from Purple Lotus and a vial, a transmute on a cooldown, and one whose ore isn't priced
+-- Craftwright's book: two potions from Purple Lotus and a vial, a transmute on a cooldown, one whose ore isn't priced,
+-- and Tailoring's bolt from 4 Runecloth
 Craftwright = {
   Book = {
     Known = {
-      Skills = function() return { "Alchemy", "Mining" } end,
+      Skills = function() return { "Alchemy", "Mining", "Tailoring" } end,
       Recipes = function(skill)
         if skill == "Mining" then return { { spell = 16153, item = 12359, makes = 1, reagents = { 10620, 1 } } } end
+        if skill == "Tailoring" then return { { spell = 18401, item = 14048, makes = 1, reagents = { 14047, 4 } } } end
         return {
           { spell = 17580, item = 13444, makes = 1, reagents = { 8831, 2, 8925, 1 } },
           { spell = 17556, item = 13446, makes = 1, reagents = { 8831, 4, 8925, 1 } },
@@ -96,7 +100,7 @@ check(d and d.today == TODAY, "today: the Forge's newest day")
 local function near(a, b) return a and math.abs(a - b) < 1e-6 end
 local ids = {}
 for _, g in ipairs(d.goods) do ids[#ids + 1] = g.id end
-check(#d.goods == 8 and not d.byId[2589] and not d.byId[12784], "goods: under 40g a day and gear left out (got " .. table.concat(ids, ",") .. ")")
+check(#d.goods == 9 and not d.byId[2589] and not d.byId[12784], "goods: under 40g a day and gear left out (got " .. table.concat(ids, ",") .. ")")
 local g = d.byId[13444]
 check(near(g.p, 10) and near(g.lp, -100 / 3) and g.why == "Confirmed" and near(g.cover, 38 / 200) and near(g.moved, 600000) and near(g.gold, 6000000),
   "Major Mana: +10%, supply down a third, confirmed")
@@ -108,9 +112,18 @@ for _, s in ipairs(d.sectors) do if s.name == "Potion" then pot = s end end
 check(pot and near(pot.chg, 10) and pot.adv == 2 and pot.dec == 0 and near(pot.cover, (6000000 * 0.19 + 2000000 * 1) / 8000000), "potions: +10%, 2 up")
 local cs = {}
 for _, ch in ipairs(d.chains) do cs[ch.id] = ch end
-check(#d.chains == 3 and not cs[12359], "chains: the bar from unpriced ore left out")
+check(#d.chains == 4 and not cs[12359], "chains: the bar from unpriced ore left out")
 check(cs[13444] and cs[13444].cin == 12500 and cs[13444].gap == 20500 and cs[13444].gy == 19500 and cs[13444].change == 1000
   and cs[13444].aday == 4100000, "Major Mana: 2 lotus and a vendor vial in, the spread and yesterday's")
+-- by profession: Alchemy's mana potion makes 4,100,000 a day (the healing potion loses, the transmute is a cooldown);
+-- yesterday the same two made 3,900,000. Tailoring's bolt: 4,000 a bolt, 100 a day, flat.
+local pa, pt = d.profs[1], d.profs[2]
+check(#d.profs == 2 and pa.name == "Alchemy" and pt.name == "Tailoring", "professions: the most gold a day first, Mining's unpriced bar none")
+check(pa.n == 2 and pa.pos == 1 and near(pa.w, 4100000) and near(pa.chg, 100 * (4100000 / 3900000 - 1)) and pa.wid == 1 and pa.nar == 0
+  and pa.best.id == 13444, "Alchemy: 2 chains (no cooldown), 1 positive, 410g a day, +5.1%, 1 widening, its best")
+check(pt.n == 1 and near(pt.w, 400000) and near(pt.chg, 0) and pt.wid == 0 and pt.nar == 0 and pt.best.id == 14048, "Tailoring: flat")
+local none = X.Professions({ { id = 1, skill = "Cooking", gap = -5, gy = nil, change = nil, aday = -500, sold = 100, made = 1 } })
+check(#none == 1 and none[1].w == 0 and none[1].chg == nil and none[1].best == nil and none[1].pos == 0, "a profession losing on everything: none best, no change")
 check(X.Verdict(cs[13444]) == "Short supply" and X.Verdict(cs[13446]) == "Negative spread" and X.Verdict(cs[12360]) == "Every 47h", "verdicts")
 
 -- the window
@@ -171,21 +184,30 @@ check(sp.card.spreads[1]:IsShown() and sp.card.spreads[1].what.text == "Goes int
 ok, cut = nothingCut()
 check(ok, "nothing cut short with the card open (got " .. cut .. ")")
 -- a spread on the card: its chain
+X.st.chains.prof = "Tailoring"   -- another profession open on Chains: the chain still opens in its own
 sp.card.spreads[2]:Click()
 local cp = wf.panels.chains
 check(X.tab == "chains" and cp:IsVisible() and X.st.chains.picked == 13446 and cp.card:IsVisible(), "the card's spread opens its chain")
+check(X.st.chains.prof == "Alchemy" and rowsOf(cp.profs, "name") == "Alchemy,Tailoring" and cp.profs.rows[1].on:IsShown()
+  and cp.head.title.text == "Alchemy", "under it, its profession's chains (got " .. rowsOf(cp.profs, "name") .. ")")
+check(cp.profs.rows[1].cells.gold.a.text == "410g" and cp.profs.rows[1].cells.chg.a.text == "+5.1%" and cp.profs.rows[1].cells.wn.a.text == "1 / 0"
+  and cp.profs.rows[1].cells.best.a.text == "Major Mana Potion", "Alchemy's row (got " .. cp.profs.rows[1].cells.chg.a.text .. ")")
 check(cp.card.title.text == "Major Healing Potion" and cp.card.mats[1].cells.name.text == "4 Purple Lotus" and cp.card.mats[2].cells.why.text == "Vendor"
   and cp.card.v.text == "Negative spread", "the chain's card: what goes in")
 check(cp.card.notes[1]:IsShown() and cp.card.notes[1].text:find("Purple Lotus is in a confirmed rally", 1, true), "a note: a material in a rally")
 -- chains: the asks
 chip(cp.chips, "Best spreads"):Click()
-check(rowsOf(cp.list, "out") == "Major Mana Potion" and cp.list.rows[1].cells.out.b.text == "2 Purple Lotus, Crystal Vial", "best spreads (got " .. rowsOf(cp.list, "out") .. ")")
+check(clean(rowsOf(cp.list, "out")) == "Major Mana Potion  Alchemy" and cp.list.rows[1].cells.out.b.text == "2 Purple Lotus, Crystal Vial"
+  and not cp.profs.rows[1].on:IsShown(), "best spreads, across every profession (got " .. clean(rowsOf(cp.list, "out")) .. ")")
 chip(cp.chips, "Cooldowns"):Click()
-check(rowsOf(cp.list, "out") == "Arcanite Bar" and cp.list.rows[1].cells.aday.a.text == "Every 47h", "cooldowns")
+check(clean(rowsOf(cp.list, "out")) == "Arcanite Bar  Alchemy" and cp.list.rows[1].cells.aday.a.text == "Every 47h", "cooldowns")
 chip(cp.chips, "Negative"):Click()
-check(rowsOf(cp.list, "out") == "Major Healing Potion", "negative spreads")
+check(clean(rowsOf(cp.list, "out")) == "Major Healing Potion  Alchemy", "negative spreads")
 chip(cp.chips, "Negative"):Click()
-check(rowsOf(cp.list, "out") == "Major Mana Potion,Major Healing Potion", "every chain but the cooldowns, most gold a day first (got " .. rowsOf(cp.list, "out") .. ")")
+check(rowsOf(cp.list, "out") == "Major Mana Potion,Major Healing Potion" and cp.head.title.text == "Alchemy", "again: back to the profession, most gold a day first (got " .. rowsOf(cp.list, "out") .. ")")
+cp.profs.rows[2].scripts.OnClick(cp.profs.rows[2])
+check(rowsOf(cp.list, "out") == "Bolt of Runecloth" and cp.head.title.text == "Tailoring" and cp.profs.rows[2].on:IsShown()
+  and not cp.profs.rows[1].on:IsShown(), "Tailoring: its chains (got " .. rowsOf(cp.list, "out") .. ")")
 ok, cut = nothingCut()
 check(ok, "nothing cut short on Chains (got " .. cut .. ")")
 -- movers
