@@ -2384,6 +2384,28 @@ function CW.BuildAHList()
   for _, t in ipairs(CW.Listables()) do
     rows[#rows + 1] = { kind = "list", id = t.id, n = t.n, head = "To list" }
   end
+  -- bought for a guildmate (Profit.lua, P.Order): what you don't hold yet
+  local okO, orders = pcall(function() return CW.Profit and CW.Profit.Orders() or {} end)
+  for _, o in ipairs(okO and orders or {}) do
+    local head = "For " .. o.name:gsub("%-.*$", "")
+    local ids = {}
+    for id in pairs(o.buys) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+      local bags, bank, mail = CW.Held(id)
+      local short = o.buys[id] - bags - bank - mail
+      if short > 0 and not CW.Vendor(id) then   -- a vendor's: bought there, not here (/cw for lists it)
+        local cost, listed = CW.BuyCost(id, short)
+        local row = { kind = "buy", id = id, n = short, want = short, cost = cost, head = head, steps = { head }, first = 0 }
+        if listed and listed < short then
+          row.n, row.few = listed, true
+          if listed <= 0 then row.none = true end
+          row.cost = listed > 0 and CW.BuyCost(id, listed) or nil
+        end
+        rows[#rows + 1] = row
+      end
+    end
+  end
   local plan = S.plan
   local function leftovers()
     -- what a craft of yours makes more from than selling it back (the money list's orange rows) isn't sold back
@@ -4427,6 +4449,24 @@ SlashCmdList.CRAFTWRIGHT = function(msg)
     DB.minimapHide = not DB.minimapHide or nil
     if CW.UI and CW.UI.Minimap then CW.UI.Minimap() end
     CW.Say("minimap button: " .. (DB.minimapHide and "hidden (/cw minimap brings it back)" or "shown"))
+    return
+  end
+  -- buying for guildmates (Profit.lua): what's on the list, or clear it
+  if (msg == "for" or msg:match("^for%s")) and CW.Profit then
+    local rest = strtrim(msg:sub(4))
+    if rest == "clear" or rest:match("^clear%s") then
+      local n = CW.Profit.OrderClear(rest:match("^clear%s+(.+)$"))
+      CW.Say(n > 0 and "the list for guildmates is cleared." or "nothing on the list for that name.")
+      return
+    end
+    local orders = CW.Profit.Orders()
+    if #orders == 0 then CW.Say("nothing bought for guildmates. Click a guildmate's craft in the crafts list to add one.") return end
+    for _, o in ipairs(orders) do
+      local made = {}
+      for _, c in ipairs(o.crafts) do made[#made + 1] = c.crafts .. " " .. (CW.ItemName(c.item) or "?") end
+      CW.Say("for " .. o.name:gsub("%-.*$", "") .. " (" .. table.concat(made, ", ") .. " crafts): " .. CW.Profit.BuysText(o.buys) .. ".")
+    end
+    CW.Say("at the auction house they're on the shopping list. /cw for clear empties it.")
     return
   end
   -- the recipe book checked against the game (Book.lua): the latest, or every finding for one profession

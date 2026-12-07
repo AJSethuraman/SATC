@@ -103,6 +103,47 @@ local items = {}
 for _, r in ipairs(bob) do items[#items + 1] = r.item check(r.haveUnknown and r.have == 0 and not r.fromHeld, "Bobsmith's: what he holds isn't known") end
 table.sort(items)
 check(table.concat(items, ",") == "2853,9999", "Bobsmith: the bracers and the breastplate (got " .. table.concat(items, ",") .. ")")
+-- buying for Bobsmith (P.Order): his breastplate's materials go on your auction house list, under his name
+local bpB
+for _, r in ipairs(bob) do if r.item == 9999 then bpB = r end end
+check(P.DayCrafts(bpB) == 1, "a day's sales of breastplates: one craft (1 a day)")
+local o = P.Order(bpB, 3)
+check(o and o.crafts == 3 and o.buys[2840] == 36 and o.buys[2880] == 6, "3 breastplates: 36 bars and 6 flux, all bought")
+o = P.Order(bpB, 2)
+check(o.crafts == 5 and o.buys[2840] == 60 and o.buys[2880] == 10, "2 more: 5 in all, 60 bars and 10 flux")
+local orders = P.Orders()
+check(#orders == 1 and orders[1].name == "Bobsmith" and orders[1].buys[2840] == 60, "the list for Bobsmith")
+check(P.BuysText(orders[1].buys) == "60 Copper Bar, 10 Weak Flux", "in words (got " .. P.BuysText(orders[1].buys) .. ")")
+local L = CW.BuildAHList()
+local forBob = {}
+for _, r in ipairs(L.rows) do if r.head == "For Bobsmith" then forBob[#forBob + 1] = r end end
+check(#forBob == 1 and forBob[1].kind == "buy" and forBob[1].id == 2840 and forBob[1].n == 20,
+  "the auction house list: 60 bars less your 40, and no flux (a vendor sells it) (got " .. #forBob .. " rows, "
+  .. tostring(forBob[1] and forBob[1].n) .. ")")
+local said = {}
+local realSay = CW.Say
+CW.Say = function(t) said[#said + 1] = t end
+SlashCmdList.CRAFTWRIGHT("for")
+check(said[1] and said[1]:find("for Bobsmith (5 Breastplate crafts): 60 Copper Bar, 10 Weak Flux.", 1, true), "/cw for (got " .. tostring(said[1]) .. ")")
+said = {}
+SlashCmdList.CRAFTWRIGHT("for clear bobsmith")
+check(#P.Orders() == 0 and said[1]:find("cleared", 1, true), "/cw for clear <name>")
+said = {}
+SlashCmdList.CRAFTWRIGHT("for")
+check(said[1] and said[1]:find("nothing bought for guildmates", 1, true), "/cw for, nothing on it")
+CW.Say = realSay
+-- from the crafts list: the count box asks in crafts, for him, and Add puts it on his list
+CW.UI.AskCount(bpB, nil, true)
+local K = CW.UI.countBox
+check(K and K.title.text == "How many crafts for Bobsmith?" and K.eb:GetText() == "1", "asked in crafts, for Bobsmith (got "
+  .. tostring(K and K.title.text) .. ", " .. tostring(K and K.eb:GetText()) .. ")")
+K.eb:SetText("4")
+K.Go()
+check(#P.Orders() == 1 and P.Orders()[1].crafts[1].crafts == 4, "Add: 4 on his list")
+CW.UI.AskCount(bpB, nil, false)
+check(K.title.text == "How many to make?" and not K.forWho, "your own: as before")
+K:Hide()
+P.OrderClear()
 local mineBr
 for _, r in ipairs(P.Find("guild")) do if r.item == 2853 then mineBr = r end end
 check(mineBr and mineBr.have == 20, "everyone: your 40 bars make 20 bracers (got " .. tostring(mineBr and mineBr.have) .. ")")

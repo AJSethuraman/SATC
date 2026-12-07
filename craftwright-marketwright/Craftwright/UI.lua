@@ -2151,7 +2151,7 @@ function UI.CountCost(row, n)
   return "Materials to buy: " .. CW.Money(b.spend)
 end
 
-function UI.AskCount(row, anchor)
+function UI.AskCount(row, anchor, forWho)
   local K = UI.countBox
   if not K then
     K = CreateFrame("Frame", "CraftwrightMakeCount", UIParent)
@@ -2191,35 +2191,57 @@ function UI.AskCount(row, anchor)
     local function set(v)
       v = math.max(1, math.min(999, math.floor(v)))
       eb:SetText(tostring(v))
-      UI.Fit(K.cost, UI.CountCost(K.row, v))
+      UI.Fit(K.cost, UI.CountCost(K.row, K.forWho and v * math.max(1, K.row.makes or 1) or v))
     end
     K.Set = set
     local function go()
       local v = n()
       if v <= 0 or not K.row then return end
       K:Hide()
-      CW.StartJob(K.row, v)
+      if K.forWho then UI.OrderFor(K.row, v) else CW.StartJob(K.row, v) end
     end
     K.Go = go
     eb:SetScript("OnEnterPressed", go)
     eb:SetScript("OnEscapePressed", function() eb:ClearFocus() K:Hide() end)
-    eb:SetScript("OnTextChanged", function(_, user) if user and K.row and n() > 0 then UI.Fit(K.cost, UI.CountCost(K.row, n())) end end)
+    eb:SetScript("OnTextChanged", function(_, user)
+      if user and K.row and n() > 0 then UI.Fit(K.cost, UI.CountCost(K.row, K.forWho and n() * math.max(1, K.row.makes or 1) or n())) end
+    end)
     K.minus:SetScript("OnClick", function() set(n() - UI.COUNT_STEP) end)
     K.plus:SetScript("OnClick", function() set(n() + UI.COUNT_STEP) end)
     K.go:SetScript("OnClick", go)
     UI.countBox = K
   end
   if mf and not K.hooked then mf:HookScript("OnHide", function() K:Hide() end) K.hooked = true end
-  local suggest = CW.Profit.MakeCount(row)
   K.row = row
-  UI.Fit(K.title, "How many to make?")
-  UI.Fit(K.hint, suggest > 0 and ("Suggested: " .. suggest) or "You have a day's worth already.")
+  K.forWho = forWho and row.who and row.who[1] and row.who[1].name or nil
+  local suggest
+  if K.forWho then
+    -- crafts, not items: a day's share of its sales for them to make
+    suggest = CW.Profit.DayCrafts(row)
+    UI.Fit(K.title, "How many crafts for " .. K.forWho:gsub("%-.*$", "") .. "?")
+    UI.Fit(K.hint, "A day's sales: " .. suggest .. (suggest == 1 and " craft" or " crafts"))
+    K.go:SetLabel("Add")
+  else
+    suggest = CW.Profit.MakeCount(row)
+    UI.Fit(K.title, "How many to make?")
+    UI.Fit(K.hint, suggest > 0 and ("Suggested: " .. suggest) or "You have a day's worth already.")
+    K.go:SetLabel("Make")
+  end
   K:ClearAllPoints()
   if anchor then K:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 24, -2) else K:SetPoint("CENTER") end
   K:Show()
   K.Set(suggest > 0 and suggest or math.max(1, row.makes or 1))
   K.eb:SetFocus()
   K.eb:HighlightText()
+end
+
+-- Added to a guildmate's list (Profit.lua, P.Order), said in chat: what's bought, and where it shows.
+function UI.OrderFor(row, crafts)
+  local o = CW.Profit.Order(row, crafts)
+  if not o then return end
+  local who = row.who[1].name:gsub("%-.*$", "")
+  CW.Msg("For " .. who .. ": " .. o.crafts .. " " .. CW.ItemName(row.item) .. (o.crafts == 1 and " craft" or " crafts")
+    .. ". Buy " .. CW.Profit.BuysText(o.buys) .. ". It's on your auction house list; /cw for shows it.", "good")
 end
 
 -- A money row's tooltip: your time for a day's share of its sales, gold an hour of it, and how long it waits to sell.
@@ -2460,7 +2482,7 @@ local function MoneyTip(self)
       Line("Click to make more anyway.", T.faint)
     end
   elseif not row.who[1].mine then
-    Line("Ask " .. row.who[1].name .. ", or send them the materials.", T.faint)
+    Line("Click to buy the materials for " .. row.who[1].name:gsub("%-.*$", "") .. ": they go on your auction house list.", T.accent)
   else
     Line("Log on " .. row.who[1].name .. " to make it.", T.faint)
   end
@@ -2514,6 +2536,8 @@ local function MakeMoneyRow(i)
     if not CanMake(row) then
       -- not one of this character's recipes: say whose, rather than doing nothing
       local who = row.who and row.who[1]
+      -- a guildmate's: buy its materials for them (Profit.lua, P.Order)
+      if who and not who.mine then GameTooltip:Hide() UI.AskCount(row, self, true) return end
       local text = (who and who.name or "Someone else") .. " makes that: pick You for yours"
       CW.Msg(text, "warn")
       if UIErrorsFrame then UIErrorsFrame:AddMessage(text, 1, 0.8, 0.25) end

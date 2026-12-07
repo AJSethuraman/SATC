@@ -139,6 +139,65 @@ function P.TipRows(id)
   return { { "Craft", text .. ", " .. M(-gain) .. " short each", "warn" } }
 end
 
+-- Buying for a guildmate: a craft of theirs, how many crafts, and the materials go on the auction house's shopping list
+-- under "For <name>" (CW.BuildAHList), to buy and mail them. The owner, 6 Dec 2026: "i want to plan a list i'll just
+-- buy and give it to my friend". Everything is bought (what you hold isn't counted here; the list takes off what you
+-- already have), and a material cheaper to make than buy is bought as what it's made from, for them to make.
+-- Saved: CraftwrightDB.orders[name][spell] = { crafts, item, buys = { [id] = n } }.
+function P.DayCrafts(row)
+  return math.max(1, math.ceil((row.slice or row.perDay or 1) / math.max(1, row.makes or 1)))
+end
+
+function P.Order(row, crafts)
+  local who = row and row.who and row.who[1]
+  if not (who and who.name and row.spell and crafts and crafts > 0) then return nil end
+  local DB = CW.DB()
+  DB.orders = DB.orders or {}
+  local o = DB.orders[who.name] or {}
+  DB.orders[who.name] = o
+  local total = (o[row.spell] and o[row.spell].crafts or 0) + crafts
+  local b = P.Batch(row, total, { scope = "none" })
+  o[row.spell] = { crafts = total, item = row.item, buys = b.buys }
+  if CW.RebuildAHList and S.ctx and S.ctx.ah then CW.RebuildAHList() end
+  return o[row.spell]
+end
+
+-- What's still to buy for each guildmate: { { name, crafts = { { item, crafts } }, buys = { [id] = n } } }, by name.
+function P.Orders()
+  local out = {}
+  for name, o in pairs(CW.DB().orders or {}) do
+    local e = { name = name, crafts = {}, buys = {} }
+    for spell, x in pairs(o) do
+      e.crafts[#e.crafts + 1] = { item = x.item, crafts = x.crafts, spell = spell }
+      for id, n in pairs(x.buys or {}) do e.buys[id] = (e.buys[id] or 0) + n end
+    end
+    table.sort(e.crafts, function(a, c) return a.spell < c.spell end)
+    if #e.crafts > 0 then out[#out + 1] = e end
+  end
+  table.sort(out, function(a, c) return a.name < c.name end)
+  return out
+end
+
+function P.OrderClear(name)
+  local DB = CW.DB()
+  if not DB.orders then return 0 end
+  local n = 0
+  for who in pairs(DB.orders) do
+    if not name or who:lower() == name:lower() or Short(who):lower() == name:lower() then DB.orders[who] = nil n = n + 1 end
+  end
+  if CW.RebuildAHList and S.ctx and S.ctx.ah then CW.RebuildAHList() end
+  return n
+end
+
+-- The buys as words: "72 Mithril Bar, 144 Solid Stone".
+function P.BuysText(buys)
+  local list = {}
+  for id, n in pairs(buys or {}) do list[#list + 1] = { id = id, n = n } end
+  table.sort(list, function(a, c) return a.id < c.id end)
+  for i, x in ipairs(list) do list[i] = x.n .. " " .. (CW.ItemName(x.id) or ("item " .. x.id)) end
+  return table.concat(list, ", ")
+end
+
 function P.Init()
   local mw = MW()
   if mw and mw.OnTip and not P.tipOn then P.tipOn = true mw.OnTip(P.TipRows) end
