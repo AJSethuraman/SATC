@@ -303,6 +303,7 @@ local function Makers(id)
   end
   return makers[id] or {}
 end
+Known.Makers = Makers   -- the recipes that make an item (the tooltip's craft cost, Profit.lua)
 
 -- Where one is cheapest to get: unit price, "vendor", "auction" or "craft", and the recipe for "craft". Crafting
 -- counts when one of your characters knows a recipe for it and its materials (priced the same way, three deep at most)

@@ -74,6 +74,35 @@ FireEvent("MERCHANT_SHOW")
 check(B.Plan.Vendor(2320) == 10 and B.Plan.Vendor(4345) == 500 and B.Plan.Vendor(2996) == 60, "a merchant's prices, each")
 check(B.Plan.Vendor(2589) == nil, "one no merchant sold: none")
 
+-- the tooltip's craft cost (Profit.lua, under Marketwright's lines): the materials at what buying them costs, each made
+local P = CW.Profit
+check(P.CraftCost(2580) == 2 * 60 + 10, "Linen Bolt Thing: 2 cloth at 60c and thread at 10c (got " .. tostring(P.CraftCost(2580)) .. ")")
+local rows = P.TipRows(2580)
+check(rows and rows[1][1] == "Craft" and rows[1][2] == "1s 30c in materials", "the row, nothing listed to weigh it against (got "
+  .. tostring(rows and rows[1][2]) .. ")")
+local mwItem = Marketwright.Item
+Marketwright.Item = function(id) if id == 2580 then return 200, 5 end return mwItem(id) end
+rows = P.TipRows(2580)
+check(rows[1][2] == "1s 30c in materials, +60c each" and rows[1][3] == "good", "against the lowest less 5%: 190c - 130c (got " .. rows[1][2] .. ")")
+Marketwright.Item = function(id) if id == 2580 then return 100, 5 end return mwItem(id) end
+rows = P.TipRows(2580)
+check(rows[1][2] == "1s 30c in materials, 35c short each" and rows[1][3] == "warn", "under what the materials cost (got " .. rows[1][2] .. ")")
+Marketwright.Item = mwItem
+check(P.TipRows(2589) == nil, "made by no recipe: no row")
+-- through Marketwright's own tooltip, before any scan: its heading and the craft row alone
+local tipped = {}
+local fakeTip = { AddDoubleLine = function(_, l, r) tipped[#tipped + 1] = l .. " | " .. r end,
+                  AddLine = function(_, l) tipped[#tipped + 1] = l end,
+                  GetItem = function() return "Linen Bolt Thing", "|Hitem:2580::|h[Linen Bolt Thing]|h" end }
+local hook = GameTooltip.scripts and GameTooltip.scripts.OnTooltipSetItem
+check(hook, "Marketwright's tooltip hook")
+if hook then hook(fakeTip) end
+check(tipped[2] == "Marketwright" and tipped[3] == "  Craft | 1s 30c in materials" and #tipped == 3,
+  "no scan yet: Marketwright's heading and the craft row (got " .. table.concat(tipped, " / ") .. ")")
+check(P.CraftCost(4239) == 4 * 60 / 3, "a recipe that makes 3: each one's share (got " .. tostring(P.CraftCost(4239)) .. ")")
+rows = P.TipRows(1251)
+check(rows and rows[1][2] == "materials not all priced", "a material with no price: says so (got " .. tostring(rows and rows[1][2]) .. ")")
+
 -- where a recipe is learned
 local s = B.Level.Source(2385)
 check(s.kind == "item" and s.items[1] == 4345 and s.item == 4345 and s.price == 500 and s.from == "vendor", "a pattern, from a vendor")

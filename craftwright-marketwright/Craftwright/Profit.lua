@@ -100,7 +100,49 @@ function P.Crafters(scope)
   return out
 end
 
-function P.Init() end
+-- Item tooltips: what one costs to craft, under Marketwright's lines (Marketwright.OnTip). The owner, 6 Dec 2026:
+-- "would be super cool if the tooltip on this would tell you how much it is to craft too ... just in the AH or
+-- inspecting it or something". Materials at what buying them costs (P.BuyPrice, as the crafts list prices them), the
+-- cheapest recipe for it, each made; against the lowest listing less the house's 5%, as the crafts list counts profit.
+function P.CraftCost(id)
+  local book = CW.Book and CW.Book.Known
+  if not (book and book.Makers and book.Recipe) then return nil, false end
+  local spells = book.Makers(id)
+  local best
+  for _, spell in ipairs(spells) do
+    local r = book.Recipe(spell)
+    local cost = r and r.reagents and #r.reagents > 0 and 0 or nil
+    for i = 1, cost and #r.reagents or 0, 2 do
+      local each = P.BuyPrice(r.reagents[i])
+      if not each then cost = nil break end
+      cost = cost + each * r.reagents[i + 1]
+    end
+    if cost then
+      cost = cost / (r.makes or 1)
+      if not best or cost < best then best = cost end
+    end
+  end
+  return best, #spells > 0
+end
+
+function P.TipRows(id)
+  local each, made = P.CraftCost(id)
+  if not made then return nil end
+  if not each then return { { "Craft", "materials not all priced", "dim" } } end
+  local mw = MW()
+  local M = mw.Money
+  local text = M(math.floor(each + 0.5)) .. " in materials"
+  local ok, low, listed = pcall(mw.Item, id)
+  if not (ok and low and (listed or 0) > 0) then return { { "Craft", text } } end
+  local gain = math.floor(low * 0.95 - each + 0.5)
+  if gain >= 0 then return { { "Craft", text .. ", +" .. M(gain) .. " each", "good" } } end
+  return { { "Craft", text .. ", " .. M(-gain) .. " short each", "warn" } }
+end
+
+function P.Init()
+  local mw = MW()
+  if mw and mw.OnTip and not P.tipOn then P.tipOn = true mw.OnTip(P.TipRows) end
+end
 
 -- A craft finished: Marketwright keeps what its materials cost then (at what buying them would cost: a vendor's
 -- price, else the auction house's), so your sales of it show a profit. Nothing when a material has no price.
