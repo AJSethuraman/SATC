@@ -1,13 +1,14 @@
--- An item's page: what to decide from, in words (its price now against its usual, how fast what's up sells, where
--- yours stand, what to list at, and what's worth buying to flip or craft), then its graphs (the week, or the last 3
--- days) or its days as a table; and your own sales this week. Open one: right-click an item in the auction house window
--- (Blizzard's or Hammerprice's), Ctrl+right-click an item anywhere else (bags, chat links, other windows), or
--- /mw price <item link or name>.
+-- An item's page, decision first: three cards (sell, craft or buy, flip or cheap now), where the price sits with what's
+-- listed piled along it, how many sell each day this week and each 3 hours of the last 2 days (the Forge's counts when
+-- it has them), how fast it sells and yours, and its price; its days as a table and its words under Table; and your own
+-- sales this week. Open one: right-click an item in the auction house window (Blizzard's or Hammerprice's),
+-- Ctrl+right-click an item anywhere else (bags, chat links, other windows), or /mw price <item link or name>.
 --
---   Marketwright.Charts.Show(id, opts, mode)   mode: "week" (graphs), "days" (the last 3 days' graphs) or "table";
---                                          none: the one shown last. opts, all optional: line1 (the line under the title);
---                                          ids (other items cost needs prices of); cost(price), materials cost each
---                                          from price(id) -> lowest, typical at that point; anchor (a frame to sit under)
+--   Marketwright.Charts.Show(id, opts, mode)   mode: "week" (the page, its price by day), "days" (the page, its price
+--                                          over the last 3 days) or "table"; none: the one shown last. opts, all
+--                                          optional: line1 (the line under the title); ids (other items cost needs
+--                                          prices of); cost(price), materials cost each from price(id) -> lowest,
+--                                          typical at that point; anchor (a frame to sit under)
 --   Marketwright.Charts.ShowMySales(anchor)
 --   Marketwright.Charts.Panel(id, opts)    the figures an item's page shows, worked out
 --   Marketwright.Charts.Week(id, opts), Blocks(id, opts), MyWeek()   the figures behind them
@@ -284,10 +285,9 @@ local function CloseButton(parent)
 end
 
 local P = 12
-local CH_W, CH_H = 460, 392
+local CH_W, CH_H = 560, 392
 local CIW = CH_W - 2 * P
 local BAR_H = 96   -- Your sales' bars
-local G_H = 78     -- an item's two graphs
 local LABEL_ROW = 13  -- the 3 days: the second line of labels under a graph (the days), this far under the first
 local FAINT_A = 0.35 -- a pale bar's strength
 local GUT = 44     -- the graphs' left edge: room for the price scale (both graphs, so their days line up)
@@ -532,7 +532,8 @@ local function Build()
   cf.sum:SetPoint("TOPLEFT", P, -336)
   cf.note = Text(cf, "GameFontHighlightSmall", CIW, "LEFT", T.faint)
   cf.note:SetPoint("TOPLEFT", P, -354)
-  -- an item's page: a heading and its words a line, then its graphs (C.ShowGraphs) or its days' table (C.ShowTable)
+  -- an item's table view: a heading and its words a line, then its days' table (C.ShowTable); Week and 3 days are the
+  -- decision page (C.ShowPage), its own frame
   cf.pl, cf.pv = {}, {}
   cf.th = {}
   for k, c in ipairs(C.TCOL) do
@@ -545,20 +546,6 @@ local function Build()
     cf.tr[r] = {}
     for k, c in ipairs(C.TCOL) do cf.tr[r][k] = Text(cf, "GameFontHighlightSmall", c[3], c[4], k == 1 and T.dim or T.text) end
   end
-  cf.g1 = MakeChart(cf, 0, G_H, GUT)
-  cf.g2 = MakeChart(cf, 0, G_H, GUT)
-  cf.gh1 = Text(cf, "GameFontNormalSmall", 220, "LEFT", T.faint)
-  cf.gh2 = Text(cf, "GameFontNormalSmall", 140, "LEFT", T.faint)
-  cf.g3 = MakeChart(cf, 0, G_H, GUT)
-  cf.gh3 = Text(cf, "GameFontNormalSmall", 160, "LEFT", T.faint)
-  cf.g4 = MakeChart(cf, 0, G_H, 0)   -- sold each 3 hours: no price scale, so the bars and their numbers have the room
-  cf.gh4 = Text(cf, "GameFontNormalSmall", 220, "LEFT", T.faint)
-  cf.lg4 = {}
-  cf.bsum = Text(cf, "GameFontHighlightSmall", CIW, "LEFT", T.dim)
-  cf.lsum1 = Text(cf, "GameFontHighlightSmall", CIW, "LEFT", T.text)
-  cf.lsum2 = Text(cf, "GameFontHighlightSmall", CIW, "LEFT", T.dim)
-  cf.lg1, cf.lg2, cf.lg3 = {}, {}, {}
-  cf.gsum = Text(cf, "GameFontHighlightSmall", CIW, "LEFT", T.text)
 end
 
 -- Where it opens: under the frame that asked, beside the auction house window, or in the middle. Once open, it stays
@@ -952,24 +939,6 @@ function C.Wrap(fs, text, w)
   return lines
 end
 
--- Shows or hides an item's graphs.
-function C.GraphsShown(on)
-  if not cf then return end
-  for _, x in ipairs({ cf.g1, cf.g2, cf.gh1, cf.gh2, cf.gsum }) do x:SetShown(on) end
-  if not on then
-    for _, x in ipairs({ cf.g3, cf.gh3, cf.lsum1, cf.lsum2 }) do x:Hide() end
-    for _, pool in ipairs({ cf.lg1, cf.lg2, cf.lg3 }) do for _, e in ipairs(pool) do e.sq:Hide() e.fs:Hide() end end
-  end
-  if not on then C.ThreeShown(false) end
-end
-
--- Shows or hides the sold-each-3-hours graph (the week's view only).
-function C.ThreeShown(on)
-  if not cf then return end
-  for _, x in ipairs({ cf.g4, cf.gh4, cf.bsum }) do x:SetShown(on) end
-  if not on then for _, e in ipairs(cf.lg4) do e.sq:Hide() e.fs:Hide() end end
-end
-
 -- Shows or hides an item's days' table.
 function C.TableShown(on)
   if not cf then return end
@@ -990,172 +959,13 @@ function C.PageShown(on)
     for _, fs in ipairs(cf.pl) do fs:Hide() end
     for _, fs in ipairs(cf.pv) do fs:Hide() end
     C.TableShown(false)
-    C.GraphsShown(false)
+    C.PageHidden()
+    cf.note:Show()
     cf.note:ClearAllPoints()
     cf.note:SetPoint("TOPLEFT", P, -354)
     cf.line1:Show()
     cf:SetHeight(CH_H)
   end
-end
-
--- Sold each 3 hours over the last 2 days, from y down: a bar for each with its number, the one now pale (still
--- filling) and any scans saw under half of pale too, the hours under them and the days under those, and the busiest
--- named. The owner, 6 Dec 2026: "the sales graph is just so hard to read, i want to see sales per day and 3 hours
--- still". The y under it.
-function C.ShowThree(id, y)
-  C.ThreeShown(true)
-  local data = C.Blocks(id, { block = C.BLOCK3, blocks = C.BLOCKS3 })
-  local n = #data.blocks
-  local sold, labels, mine, faint = {}, {}, {}, {}
-  local best
-  for k, b in ipairs(data.blocks) do
-    sold[k], mine[k] = b.sold, b.mine
-    labels[k] = b.sold and Short(b.sold) or ""
-    faint[k] = b.sold and (k == n or (b.cover or 0) < b.hours / 2) or nil
-    if b.sold and not faint[k] and (not best or b.sold > data.blocks[best].sold) then best = k end
-  end
-  Legend(cf.gh4, cf.lg4, y, "SOLD EACH 3 HOURS, LAST 2 DAYS", {})
-  y = y - 16
-  local g = cf.g4
-  g:ClearAllPoints()
-  g:SetPoint("TOPLEFT", P, y)
-  SetBars(g, sold, labels, mine, n, faint)
-  BlockLabels(g, data.blocks)
-  y = y - G_H - 20 - LABEL_ROW
-  cf.bsum:ClearAllPoints()
-  cf.bsum:SetPoint("TOPLEFT", P, y)
-  if best then
-    local b = data.blocks[best]
-    Fit(cf.bsum, "Busiest: " .. HourName(b.t) .. " to " .. HourName(b.t + C.BLOCK3) .. " " .. date("%a", b.t)
-      .. ", about " .. Short(b.sold) .. ". Pale: still filling, or few scans.")
-  else
-    Fit(cf.bsum, "None seen sold in the last 2 days yet.")
-  end
-  return y - 18
-end
-
--- An item's graphs from y down: how many sold (everyone's and yours) and its prices, a day at a time for the week
--- ("week") or 6 hours at a time for the last 3 days ("days"). The y under them, and the note to end on.
-function C.ShowGraphs(id, opts, mode, y)
-  C.GraphsShown(true)
-  local sold, labels, mine, faint, n = {}, {}, {}, {}, 0
-  local low, typ, cost = {}, {}, {}
-  local sum, xlabels
-  if mode == "days" then
-    local data = C.Blocks(id, opts)
-    n = #data.blocks
-    for k, b in ipairs(data.blocks) do
-      sold[k], mine[k] = b.sold, b.mine
-      labels[k] = b.sold and Num(b.sold) or ""
-      faint[k] = b.sold and (b.cover or 0) < b.hours / 2 or nil   -- scans saw under half of it: a guess, drawn pale
-    end
-    for _, pt in ipairs(data.prices) do
-      local k = n
-      while k > 1 and pt.t < data.blocks[k].t do k = k - 1 end
-      local x = math.min(1, math.max(0, (k - 1 + (pt.t - data.blocks[k].t) / C.BLOCK) / n))
-      low[#low + 1], typ[#typ + 1], cost[#cost + 1] = { x, pt.low }, { x, pt.typical }, { x, pt.cost }
-    end
-    xlabels = function(c) BlockLabels(c, data.blocks) end
-    local got = math.floor(data.sold + 0.5)
-    sum = (got > 0 and ("The last 3 days: about " .. got .. " sold.") or "The last 3 days: none seen sold.")
-      .. (data.mine > 0 and (" You sold " .. data.mine .. " for " .. MW.Money(data.net) .. ".") or "")
-  else
-    local data = C.Week(id, opts)
-    n = #data.days
-    for i, d in ipairs(data.days) do
-      sold[i], mine[i] = d.sold, d.mine
-      labels[i] = d.sold and Short(d.sold) or ""
-      if i == #data.days and d.sold then faint[i] = true end   -- today: still filling
-      local x = (i - 0.5) / n
-      low[i], typ[i], cost[i] = { x, d.low }, { x, d.typical }, { x, d.cost }
-    end
-    xlabels = function(c) DayLabels(c, data.days) end
-    local h = math.floor(data.hours + 0.5)
-    sum = h >= 1 and ("This week: " .. math.floor(data.sold + 0.5) .. " seen sold in " .. h .. (h == 1 and " hour" or " hours") .. " of your scans.")
-      or "This week: no scans yet to count sales from."
-    local forge = MW.ForgeSold and MW.ForgeSold(id)
-    if forge then sum = sum .. " The Forge: about " .. Short(forge) .. " a day." end
-    sum = sum .. (data.mine > 0 and (" You sold " .. data.mine .. " for " .. MW.Money(data.net) .. ".") or "")
-  end
-  Legend(cf.gh1, cf.lg1, y, mode == "days" and "SOLD EACH 6 HOURS" or "SOLD EACH DAY, THIS WEEK", { { T.accentD, "Everyone" }, { T.good, "Yours" } })
-  y = y - 16
-  cf.g1:ClearAllPoints()
-  cf.g1:SetPoint("TOPLEFT", P, y)
-  SetBars(cf.g1, sold, labels, mine, n, faint)
-  xlabels(cf.g1)
-  local under = mode == "days" and 20 + LABEL_ROW or 20   -- the 3 days: hours, then days, under each graph
-  y = y - G_H - under
-  if mode ~= "days" then y = C.ShowThree(id, y) else C.ThreeShown(false) end
-  local key = { { T.text, "Lowest" }, { T.blue, "Typical" } }
-  if opts.cost then key[3] = { T.bad, "Materials" } end
-  Legend(cf.gh2, cf.lg2, y, "PRICE EACH", key)
-  y = y - 16
-  cf.g2:ClearAllPoints()
-  cf.g2:SetPoint("TOPLEFT", P, y)
-  SetLines(cf.g2, { { low, T.text }, { typ, T.blue }, { cost, T.bad } }, { series = 1, every = mode ~= "days", w = cf.g2.w / n - 2 })
-  xlabels(cf.g2)
-  y = y - G_H - under
-  y = C.ShowListed(id, y)
-  cf.gsum:ClearAllPoints()
-  cf.gsum:SetPoint("TOPLEFT", P, y)
-  Fit(cf.gsum, sum)
-  y = y - 16
-  return y, mode == "days" and "Typical: middle of the cheapest 15%. Blank: no scan. Pale: few scans."
-    or "Typical: the middle of the cheapest 15%. Blank days had no scan."
-end
-
--- What's listed now at each price, from y down: bars of how many at each price (yours in green), a line where half of
--- them are cheaper, and that in words. The owner, 6 Dec 2026: "show where the prices are centered and somehow take
--- into account the supply at that price". None seen: nothing drawn. The y under it.
-function C.ShowListed(id, y)
-  local g = cf.g3
-  local L = C.Listed(id)
-  local lad = L and C.Ladder(L.lots)
-  if not lad then
-    for _, x in ipairs({ g, cf.gh3, cf.lsum1, cf.lsum2 }) do x:Hide() end
-    for _, e in ipairs(cf.lg3) do e.sq:Hide() e.fs:Hide() end
-    return y
-  end
-  for _, x in ipairs({ g, cf.gh3, cf.lsum1, cf.lsum2 }) do x:Show() end
-  local mineAny = false
-  for _, b in ipairs(lad.bands) do if b.mine > 0 then mineAny = true end end
-  local key = { { T.accentD, "Everyone" } }
-  if mineAny then key[#key + 1] = { T.good, "Yours" } end
-  key[#key + 1] = { T.blue, "Half are cheaper" }
-  Legend(cf.gh3, cf.lg3, y, "LISTED AT EACH PRICE", key)
-  y = y - 16
-  g:ClearAllPoints()
-  g:SetPoint("TOPLEFT", P, y)
-  local vals, labels, mine = {}, {}, {}
-  for k, b in ipairs(lad.bands) do
-    vals[k], mine[k] = b.n > 0 and b.n or nil, b.mine
-    labels[k] = b.n > 0 and Short(b.n) or ""
-  end
-  local n = #lad.bands
-  SetBars(g, vals, labels, mine, n)
-  -- the middle: a line up the graph at its price, the price over it
-  local frac = lad.hi > lad.lo and math.min(1, (lad.middle - lad.lo) / (lad.hi - lad.lo)) or 0.5
-  local x = g.x0 + frac * g.w
-  g.mid = g.mid or Tex(g, "OVERLAY", T.blue)
-  Kit.Paint(g.mid, T.blue, 0.9)
-  g.mid:ClearAllPoints()
-  g.mid:SetPoint("BOTTOMLEFT", g, "BOTTOMLEFT", x, 0)
-  g.mid:SetSize(2, g.h)
-  g.mid:Show()
-  -- the cheapest under the first bar, the dearest drawn under the last, the middle's price at its line
-  Labels(g, { { 0.5 / n, MW.Money(lad.lo), 70 }, { (n - 0.5) / n, MW.Money(lad.hi), 70 } })
-  Midnights(g, {}, n)
-  y = y - G_H - 20
-  cf.lsum1:ClearAllPoints()
-  cf.lsum1:SetPoint("TOPLEFT", P, y)
-  Fit(cf.lsum1, "Half of the " .. Short(lad.total) .. " listed are " .. MW.Money(lad.middle) .. " or less.")
-  y = y - 15
-  local ago = C.Span(math.max(0, I.Now() - L.t) / 3600)
-  cf.lsum2:ClearAllPoints()
-  cf.lsum2:SetPoint("TOPLEFT", P, y)
-  Fit(cf.lsum2, (L.from == "search" and "From a search " or "From the scan ") .. ago .. " ago."
-    .. (lad.over > 0 and (" " .. Short(lad.over) .. " more are dearer, up to " .. MW.Money(lad.top) .. ".") or ""))
-  return y - 18
 end
 
 -- An item's days as a table from y down, newest first. The y under it, and the note to end on.
@@ -1190,6 +1000,544 @@ function C.ShowTable(p, opts, y)
   end
   return y, #p.days > 0 and "SOLD: estimated from the hours scanned. YOURS: what you sold."
     or "No days scanned yet. Fills in as you and your guild scan."
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- The decision page (Week and 3 days): what to do first, in three cards, then where the price sits, how many sell each
+-- day and each 3 hours, how fast it sells and yours, and its price. The owner, 6 Dec 2026, of the redesign they'd
+-- approved and the graph bolted onto the old page instead: "look at the literal shit you made here - why in the fuck
+-- did you not do it". The design: the "Marketwright item page redesign" canvas, its Main board.
+
+C.PAGE_GAP = 8
+local CARD_H, CARD2_H = 80, 86
+local LINE_H = 128      -- where the price sits
+local DAYS_H, THREE_H = 92, 92
+local PRICE_H = 104
+local PILES = 60        -- columns of listings piled along the price line
+local pg                -- the page's own frame: hidden as one with the table's view
+
+-- The sales each local day this week and each 3 hours of the last 2 days from the Forge's hourly counts
+-- (MW.ForgeHours: t0, counts a UTC hour each, oldest first), or nil without them.
+function C.ForgeSeries(id, now)
+  local t0, counts = nil, nil
+  if MW.ForgeHours then t0, counts = MW.ForgeHours(id) end
+  if not (t0 and type(counts) == "table" and #counts > 0) then return nil end
+  now = now or I.Now()
+  local today = I.DayOf(now)
+  local days = {}
+  for d = today - C.WEEK + 1, today do days[#days + 1] = { day = d, sold = 0 } end
+  local starts = { BlockStart(now, C.BLOCK3) }
+  for k = 2, C.BLOCKS3 do starts[k] = BlockStart(starts[k - 1] - 1, C.BLOCK3) end
+  local blocks = {}
+  for k = C.BLOCKS3, 1, -1 do blocks[#blocks + 1] = { t = starts[k], sold = 0 } end
+  for i, n in ipairs(counts) do
+    local t = t0 + (i - 1) * 3600
+    if t <= now and (tonumber(n) or 0) > 0 then
+      local di = I.DayOf(t) - (today - C.WEEK + 1) + 1
+      if days[di] then days[di].sold = days[di].sold + n end
+      if t >= blocks[1].t then
+        local k = #blocks
+        while k > 1 and t < blocks[k].t do k = k - 1 end
+        blocks[k].sold = blocks[k].sold + n
+      end
+    end
+  end
+  return { days = days, blocks = blocks }
+end
+
+-- The page's figures beyond C.Panel: the three cards, the price line's marks, the sales series and what they're from.
+-- Each card: { label, value, sub, color (its bar), valueColor }.
+function C.Decide(p, opts)
+  local M = MW.Money
+  local out = {}
+  -- SELL
+  if p.sellAt then
+    local sub = p.sellIsMine and "Yours is the lowest." or (M(p.low - p.sellAt) .. " under the lowest.")
+    if p.sellHours then
+      local what = p.sellUnits > 1 and ("A stack of " .. p.sellUnits) or "One"
+      if p.mine > 1 then what = "Your " .. MW.Commas(p.sellUnits) elseif p.mine == 1 then what = "Yours" end
+      sub = sub .. " " .. what .. (p.mine > 1 and " go" or " goes") .. " in about " .. C.Span(p.sellHours) .. "."
+    end
+    if (p.vendor or 0) > 0 and p.sellAt * (1 - C.CUT) < p.vendor then
+      out[1] = { "SELL", "Vendor it", "A vendor pays " .. M(p.vendor) .. ", more than listing nets.", T.warn, T.warn }
+    else
+      out[1] = { "SELL", (p.sellIsMine and "Keep " or "List at ") .. M(p.sellAt), sub, T.accent }
+    end
+  else
+    out[1] = { "SELL", "No price yet", p.at and "Nothing listed to price against." or "Not scanned yet.", T.line, T.faint }
+  end
+  -- CRAFT OR BUY, when Craftwright says what the materials cost; else whether to buy to resell
+  local craft
+  for _, b in ipairs(p.buy) do if b.basis == "craft" then craft = b.under end end
+  p.craft = craft
+  if craft and p.low then
+    if craft < p.low then
+      local gain = p.sellAt and (p.sellAt * (1 - C.CUT) - craft)
+      out[2] = { "CRAFT OR BUY", "Craft it", M(math.floor(craft + 0.5)) .. " in materials. Buying costs " .. M(p.low) .. "."
+        .. (gain and gain > 0 and (" +" .. M(math.floor(gain + 0.5)) .. " each after the cut.") or ""), T.blue }
+    else
+      out[2] = { "CRAFT OR BUY", "Buy it", "Buying costs " .. M(p.low) .. ", under the " .. M(math.floor(craft + 0.5)) .. " in materials.", T.blue }
+    end
+  elseif craft then
+    out[2] = { "CRAFT OR BUY", "Craft it", M(math.floor(craft + 0.5)) .. " in materials. None listed to buy.", T.blue }
+  else
+    local under = p.usual and math.floor(p.usual * (1 - C.CUT)) or nil
+    if not under then
+      out[2] = { "BUY TO RESELL", "Can't tell yet", "Needs 2 days of prices. " .. (p.rangeDays == 1 and "You have 1." or ("You have " .. p.rangeDays .. ".")), T.line, T.faint }
+    elseif p.low and p.low < under then
+      out[2] = { "BUY TO RESELL", "Buy now", "Lowest " .. M(p.low) .. ", under its usual " .. M(p.usual) .. " less the cut.", T.good, T.good }
+    else
+      out[2] = { "BUY TO RESELL", "Not now", "Resells under " .. M(under) .. ": its usual " .. M(p.usual) .. " less the cut.", T.line, T.faint }
+    end
+  end
+  -- FLIP when a vendor pays more than the lowest; else whether it's cheap now (bought out, said first)
+  local bought = MW.History and MW.History.Reset and MW.History.Reset(p.id)
+  p.bought = bought
+  if (p.vendor or 0) > 0 and p.low and p.low < p.vendor then
+    out[3] = { "FLIP", "Flip it", "A vendor pays " .. M(p.vendor) .. ". The lowest is " .. M(p.low) .. ".", T.good, T.good }
+  elseif bought then
+    out[3] = { "CHEAP NOW?", "Bought out", MW.Commas(bought.gone) .. " at " .. M(bought.from) .. " gone " .. MW.Ago(bought.t) .. ". It may fall back.", T.warn, T.warn }
+  elseif p.verdict == "cheap" then
+    out[3] = { "CHEAP NOW?", "Cheap", math.floor(-p.off * 100 + 0.5) .. "% under its usual " .. M(p.usual) .. ".", T.good, T.good }
+  elseif p.verdict == "high" then
+    out[3] = { "CHEAP NOW?", "High", math.floor(p.off * 100 + 0.5) .. "% over its usual " .. M(p.usual) .. ".", T.warn, T.warn }
+  elseif p.verdict then
+    out[3] = { "CHEAP NOW?", "About usual", "Its usual lowest is " .. M(p.usual) .. ".", T.line }
+  elseif (p.vendor or 0) > 0 and p.low then
+    out[3] = { "FLIP", "Not now", "A vendor pays " .. M(p.vendor) .. ". The lowest is " .. M(p.low) .. ".", T.line, T.faint }
+  else
+    out[3] = { "CHEAP NOW?", "Can't tell yet", "Needs 2 days of prices. " .. (p.rangeDays == 1 and "You have 1." or ("You have " .. p.rangeDays .. ".")), T.line, T.faint }
+  end
+  return out
+end
+
+-- Where the price sits: every mark on one line from nothing up, and what's listed piled at each price.
+-- { hi (the line's end), marks = { { v, label, color, above } }, piles = { n each of PILES }, wall = { n, at },
+--   over = { n, top } (listed past the line's end), margin (each, after the cut) }; nil with nothing to place.
+function C.PriceLine(p, lots)
+  local marks = {}
+  local function add(v, label, color, above) if v and v > 0 then marks[#marks + 1] = { v = v, label = label, color = color, above = above } end end
+  local M = MW.Money
+  add(p.vendor, M(p.vendor or 0) .. " vendor", T.faint)
+  add(p.craft, M(math.floor((p.craft or 0) + 0.5)) .. " to craft", T.blue)
+  if p.sellAt and not p.sellIsMine then add(p.sellAt, "list " .. M(p.sellAt), T.accent, true) end
+  add(p.low, M(p.low or 0) .. " lowest", T.text)
+  if p.typical and p.low and p.typical > p.low * 1.1 then add(p.typical, M(p.typical) .. " typical", T.dim) end
+  if #marks == 0 then return nil end
+  local lad = lots and C.Ladder(lots)
+  local hi = 0
+  for _, m in ipairs(marks) do hi = math.max(hi, m.v) end
+  if lad then hi = math.max(hi, lad.hi) end
+  hi = hi * 1.08
+  local out = { hi = hi, marks = marks, piles = {}, over = { n = 0, top = 0 } }
+  for k = 1, PILES do out.piles[k] = 0 end
+  for _, l in ipairs(lots or {}) do
+    if (l.n or 0) > 0 and (l.each or 0) > 0 then
+      if l.each > hi then
+        out.over.n, out.over.top = out.over.n + l.n, math.max(out.over.top, l.each)
+      else
+        local k = math.max(1, math.min(PILES, math.floor(l.each / hi * PILES) + 1))
+        out.piles[k] = out.piles[k] + l.n
+        if not out.wall or out.piles[k] > out.wall.n then out.wall = { n = out.piles[k], k = k, at = l.each } end
+      end
+    end
+  end
+  -- the wall's price: the cheapest listing in its pile
+  if out.wall then
+    for _, l in ipairs(lots) do
+      local k = math.max(1, math.min(PILES, math.floor((l.each or 0) / hi * PILES) + 1))
+      if k == out.wall.k and l.each and l.each < out.wall.at then out.wall.at = l.each end
+    end
+  end
+  if p.craft and p.sellAt and p.sellAt * (1 - C.CUT) > p.craft then out.margin = p.sellAt * (1 - C.CUT) - p.craft end
+  return out
+end
+
+local function Head(parent)
+  local h = { l = Text(parent, "GameFontNormalSmall", 300, "LEFT", T.faint), r = Text(parent, "GameFontHighlightSmall", CIW - 304, "RIGHT", T.faint) }
+  function h.At(y, left, right)
+    h.l:ClearAllPoints() h.l:SetPoint("TOPLEFT", P, y) Fit(h.l, left) h.l:Show()
+    h.r:ClearAllPoints() h.r:SetPoint("TOPRIGHT", -P, y) Fit(h.r, right or "") h.r:SetShown(right ~= nil)
+  end
+  return h
+end
+
+local function Card(parent, w, h)
+  local c = CreateFrame("Frame", nil, parent)
+  c:SetSize(w, h)
+  Fill(c, "BACKGROUND", T.panel)
+  Border(c, T.line)
+  c.bar = Tex(c, "ARTWORK", T.accent)
+  c.bar:SetPoint("TOPLEFT") c.bar:SetPoint("TOPRIGHT") c.bar:SetHeight(3)
+  c.lab = Text(c, "GameFontNormalSmall", w - 16, "LEFT", T.faint)
+  c.lab:SetPoint("TOPLEFT", 8, -9)
+  c.val = Text(c, "GameFontHighlightLarge", w - 16, "LEFT", T.text)
+  c.val:SetPoint("TOPLEFT", 8, -24)
+  c.sub = {}
+  for i = 1, 3 do
+    c.sub[i] = Text(c, "GameFontHighlightSmall", w - 16, "LEFT", T.dim)
+    c.sub[i]:SetPoint("TOPLEFT", 8, -46 - (i - 1) * 12)
+  end
+  function c.Set(label, value, sub, bar, valColor)
+    Kit.Paint(c.bar, bar or T.line, 1)
+    Fit(c.lab, label)
+    c.val.color = valColor or T.text
+    Kit.FitShrink(c.val, value, { "GameFontHighlightLarge", "GameFontHighlightMedium", "GameFontHighlight" })
+    local lines = C.Wrap(c.sub[1], sub or "", w - 16)
+    for i = 1, 3 do
+      local text = lines[i]
+      if i == 3 and lines[4] then text = table.concat(lines, " ", 3) end
+      Fit(c.sub[i], text or "")
+      c.sub[i]:SetShown(text ~= nil)
+    end
+  end
+  return c
+end
+
+-- A dashed-looking empty box with a line of words in the middle, where a graph has nothing to draw yet: no empty axes.
+local function Empty(parent, w, h)
+  local e = CreateFrame("Frame", nil, parent)
+  e:SetSize(w, h)
+  Fill(e, "BACKGROUND", T.panel, 0.35)
+  Border(e, T.line)
+  e.a = Text(e, "GameFontHighlight", w - 20, "CENTER", T.dim)
+  e.a:SetPoint("CENTER", 0, 8)
+  e.b = Text(e, "GameFontHighlightSmall", w - 20, "CENTER", T.faint)
+  e.b:SetPoint("CENTER", 0, -10)
+  function e.Set(a, b) Fit(e.a, a) Fit(e.b, b or "") end
+  return e
+end
+
+local function BuildPage()
+  pg = CreateFrame("Frame", nil, cf)
+  pg:SetPoint("TOPLEFT")
+  pg:SetSize(CH_W, 10)
+  local cw = math.floor((CIW - 2 * C.PAGE_GAP) / 3)
+  pg.cards = {}
+  for i = 1, 3 do pg.cards[i] = Card(pg, cw, CARD_H) end
+  pg.warn = { Text(pg, "GameFontHighlightSmall", CIW, "LEFT", T.warn), Text(pg, "GameFontHighlightSmall", CIW, "LEFT", T.warn) }
+  pg.h1, pg.h2, pg.h3, pg.h4 = Head(pg), Head(pg), Head(pg), Head(pg)
+  -- the price line
+  local ln = CreateFrame("Frame", nil, pg)
+  ln:SetSize(CIW, LINE_H)
+  Fill(ln, "BACKGROUND", T.panel, 0.6)
+  ln.axis = Tex(ln, "BORDER", T.line)
+  ln.piles = {}
+  for k = 1, PILES do ln.piles[k] = Tex(ln, "ARTWORK", T.accentD) end
+  ln.marks, ln.band = {}, Tex(ln, "ARTWORK", T.blue)
+  ln.bandText = Text(ln, "GameFontHighlightSmall", 160, "CENTER", T.blue)
+  ln.wallText = Text(ln, "GameFontHighlightSmall", 200, "LEFT", T.accent)
+  ln.over = Text(ln, "GameFontHighlightSmall", 260, "RIGHT", T.faint)
+  pg.line = ln
+  -- the sales bars and the price graph
+  pg.days = MakeChart(pg, 0, DAYS_H, 0)
+  pg.three = MakeChart(pg, 0, THREE_H, 0)
+  pg.price = MakeChart(pg, 0, PRICE_H, GUT)
+  pg.daysEmpty, pg.threeEmpty, pg.priceEmpty = Empty(pg, CIW, DAYS_H), Empty(pg, CIW, THREE_H), Empty(pg, CIW, PRICE_H)
+  pg.key = {}
+  -- how fast it sells, and yours
+  local hw = math.floor((CIW - C.PAGE_GAP) / 2)
+  pg.fast, pg.yours = Card(pg, hw, CARD2_H), Card(pg, hw, CARD2_H)
+  local f = pg.fast
+  f.track = Tex(f, "ARTWORK", T.line)
+  f.track:SetPoint("BOTTOMLEFT", 8, 22) f.track:SetSize(hw - 16, 6)
+  f.fill = Tex(f, "OVERLAY", T.accent)
+  f.fill:SetPoint("BOTTOMLEFT", 8, 22)
+  f.left = Text(f, "GameFontHighlightSmall", (hw - 16) / 2, "LEFT", T.faint)
+  f.left:SetPoint("BOTTOMLEFT", 8, 7)
+  f.right = Text(f, "GameFontHighlightSmall", (hw - 16) / 2, "RIGHT", T.faint)
+  f.right:SetPoint("BOTTOMRIGHT", -8, 7)
+  pg.foot = Text(pg, "GameFontHighlightSmall", CIW, "LEFT", T.faint)
+  pg.footLine = Tex(pg, "BORDER", T.line)
+end
+
+-- Draws the price line from its figures (C.PriceLine).
+local function DrawLine(ln, L)
+  local w, h = CIW - 24, LINE_H
+  local x0, base = 12, 40          -- the line runs 12 in from each side, 40 up from the bottom
+  local function X(v) return x0 + math.min(1, v / L.hi) * w end
+  ln.axis:ClearAllPoints() ln.axis:SetPoint("BOTTOMLEFT", x0, base) ln.axis:SetSize(w, 1) ln.axis:Show()
+  local most = 0
+  for _, n in ipairs(L.piles) do most = math.max(most, n) end
+  local room = h - base - 30
+  for k, n in ipairs(L.piles) do
+    local t = ln.piles[k]
+    t:ClearAllPoints()
+    if n > 0 and most > 0 then
+      t:SetPoint("BOTTOMLEFT", x0 + (k - 1) * w / PILES + 1, base + 1)
+      t:SetSize(math.max(2, w / PILES - 2), math.max(3, room * n / most))
+      Kit.Paint(t, k == (L.wall and L.wall.k) and T.accent or T.accentD, 1)
+      t:Show()
+    else
+      t:Hide()
+    end
+  end
+  if L.wall and L.wall.n > 0 then
+    local wx = x0 + L.wall.k * w / PILES + 4
+    ln.wallText:ClearAllPoints()
+    if wx + 200 > x0 + w then ln.wallText:SetJustifyH("RIGHT") ln.wallText:SetPoint("TOPRIGHT", ln, "BOTTOMLEFT", wx - w / PILES - 8, h - 8)
+    else ln.wallText:SetJustifyH("LEFT") ln.wallText:SetPoint("TOPLEFT", ln, "BOTTOMLEFT", wx, h - 8) end
+    Fit(ln.wallText, C.Short(L.wall.n) .. " at " .. MW.Money(L.wall.at) .. ", the biggest pile")
+    ln.wallText:Show()
+  else
+    ln.wallText:Hide()
+  end
+  -- the marks: a line up from the axis and its words under it, a second row when they'd touch; "list" over the top
+  table.sort(L.marks, function(a, b) return a.v < b.v end)
+  local rows = { -1000, -1000 }
+  local n = 0
+  for _, m in ipairs(L.marks) do
+    n = n + 1
+    local e = ln.marks[n]
+    if not e then e = { line = Tex(ln, "OVERLAY", T.text), fs = Text(ln, "GameFontHighlightSmall", 110, "CENTER", T.text) } ln.marks[n] = e end
+    local x = X(m.v)
+    Kit.Paint(e.line, m.color, 0.9)
+    e.line:ClearAllPoints()
+    e.line:SetPoint("BOTTOM", ln, "BOTTOMLEFT", x, base - 6)
+    e.line:SetSize(2, h - base - 14 + 6)
+    e.line:Show()
+    local tw = math.min(110, math.ceil(Width(e.fs, m.label)) + 4)
+    e.fs:SetWidth(tw) e.fs.boxW = tw
+    e.fs.color = m.color
+    Kit.Ink(e.fs, m.color)
+    e.fs:ClearAllPoints()
+    local cx = math.max(x0 + tw / 2, math.min(x0 + w - tw / 2, x))
+    if m.above then
+      e.fs:SetPoint("BOTTOM", ln, "BOTTOMLEFT", cx, h - 13)
+    else
+      local row = (cx - tw / 2 >= rows[1] + 4) and 1 or 2
+      rows[row] = cx + tw / 2
+      e.fs:SetPoint("TOP", ln, "BOTTOMLEFT", cx, base - 8 - (row - 1) * 13)
+    end
+    Fit(e.fs, m.label)
+    e.fs:Show()
+  end
+  for k = n + 1, #ln.marks do ln.marks[k].line:Hide() ln.marks[k].fs:Hide() end
+  -- your margin: a band from the materials' cost to the price you'd list at, and what each makes after the cut
+  local craftM, listM
+  for _, m in ipairs(L.marks) do
+    if m.color == T.blue then craftM = m elseif m.color == T.accent then listM = m end
+  end
+  if L.margin and craftM and listM then
+    local a, b = X(craftM.v), X(listM.v)
+    ln.band:ClearAllPoints() ln.band:SetPoint("BOTTOMLEFT", ln, "BOTTOMLEFT", a, base - 4) ln.band:SetSize(math.max(1, b - a), 3)
+    Kit.Paint(ln.band, T.blue, 0.5) ln.band:Show()
+    ln.bandText:ClearAllPoints() ln.bandText:SetPoint("TOP", ln, "BOTTOMLEFT", math.max(x0 + 80, math.min(x0 + w - 80, (a + b) / 2)), base - 34)
+    Fit(ln.bandText, "your margin: " .. MW.Money(math.floor(L.margin + 0.5)) .. " each")
+    ln.bandText:Show()
+  else
+    ln.band:Hide() ln.bandText:Hide()
+  end
+  if L.over.n > 0 then
+    ln.over:ClearAllPoints() ln.over:SetPoint("BOTTOMRIGHT", -8, 4)
+    Fit(ln.over, "+ " .. C.Short(L.over.n) .. " up to " .. MW.Money(L.over.top) .. ", off the line")
+    ln.over:Show()
+  else
+    ln.over:Hide()
+  end
+end
+
+-- An item's decision page from y down: the cards, the price line, sold each day and each 3 hours, how fast and yours,
+-- the price. The y under it, and the note to end on.
+function C.ShowPage(id, opts, mode, p, y)
+  if not pg then BuildPage() end
+  C.pg = pg
+  pg:Show()
+  local M = MW.Money
+  local cards = C.Decide(p, opts)
+  C.cards = cards
+  local cw = math.floor((CIW - 2 * C.PAGE_GAP) / 3)
+  for i, c in ipairs(cards) do
+    local card = pg.cards[i]
+    card:ClearAllPoints() card:SetPoint("TOPLEFT", P + (i - 1) * (cw + C.PAGE_GAP), y)
+    card.Set(c[1], c[2], c[3], c[4], c[5])
+    card:Show()
+  end
+  y = y - CARD_H - 8
+  -- a caution under the cards: the sales figure resting on little
+  local lines = p.caveat and C.Wrap(pg.warn[1], p.caveat, CIW) or {}
+  for i = 1, 2 do
+    local fs = pg.warn[i]
+    local text = lines[i]
+    if i == 2 and lines[3] then text = table.concat(lines, " ", 2) end
+    if text then
+      fs:ClearAllPoints() fs:SetPoint("TOPLEFT", P, y) Fit(fs, text) fs:Show()
+      y = y - 15
+    else
+      fs:Hide()
+    end
+  end
+  if p.caveat then y = y - 4 end
+  -- where the price sits
+  y = y - 4
+  local listed = C.Listed(id)
+  local L = C.PriceLine(p, listed and listed.lots)
+  C.line = L
+  if L then
+    pg.h1.At(y, "WHERE THE PRICE SITS", "every decision on one line")
+    y = y - 16
+    pg.line:ClearAllPoints() pg.line:SetPoint("TOPLEFT", P, y) pg.line:Show()
+    DrawLine(pg.line, L)
+    y = y - LINE_H - 12
+  else
+    pg.h1.l:Hide() pg.h1.r:Hide() pg.line:Hide()
+  end
+  -- sold each day this week, and each 3 hours of the last 2 days: the Forge's counts, else this PC's scans
+  local fs = C.ForgeSeries(id)
+  local week = p.week
+  local daySold, dayLabels, dayFaint, days = {}, {}, {}, {}
+  local any = false
+  for i, d in ipairs(week.days) do
+    local v = fs and fs.days[i] and fs.days[i].sold or d.sold
+    if v and v <= 0 and not fs then v = nil end
+    daySold[i] = v and v > 0 and v or nil
+    dayLabels[i] = v and Short(v) or ""
+    dayFaint[i] = i == #week.days and v and true or nil
+    days[i] = { day = d.day }
+    if daySold[i] then any = true end
+  end
+  local from = fs and "from the Forge" or "from this PC's scans"
+  pg.h2.At(y, "SOLD EACH DAY, THIS WEEK", from)
+  y = y - 16
+  if any then
+    pg.daysEmpty:Hide()
+    local c = pg.days
+    c:ClearAllPoints() c:SetPoint("TOPLEFT", P, y) c:Show()
+    SetBars(c, daySold, dayLabels, nil, #days, dayFaint)
+    local list = {}
+    for i, d in ipairs(days) do list[i] = { (i - 0.5) / #days, i == #days and "today" or DayName(d.day), 54 } end
+    Labels(c, list)
+    Midnights(c, {}, #days)
+    y = y - DAYS_H - 20
+  else
+    pg.days:Hide()
+    local e = pg.daysEmpty
+    e:ClearAllPoints() e:SetPoint("TOPLEFT", P, y) e:Show()
+    e.Set("No sales counted yet.", fs and "The Forge hasn't seen it sell this week." or "This PC counts them after an hour of scans; the Forge's come with its next answer.")
+    y = y - DAYS_H - 10
+  end
+  local blocks
+  if fs then
+    blocks = fs.blocks
+  else
+    blocks = C.Blocks(id, { block = C.BLOCK3, blocks = C.BLOCKS3 }).blocks
+  end
+  local bSold, bLabels, bFaint, best = {}, {}, {}, nil
+  for k, b in ipairs(blocks) do
+    local v = b.sold
+    if v and v <= 0 then v = nil end
+    bSold[k], bLabels[k] = v, v and Short(v) or ""
+    bFaint[k] = v and (k == #blocks or (not fs and (b.cover or 0) < (b.hours or 3) / 2)) or nil
+    if v and not bFaint[k] and (not best or v > bSold[best]) then best = k end
+  end
+  local bestText = best and ("busiest " .. HourName(blocks[best].t) .. " to " .. HourName(blocks[best].t + C.BLOCK3)) or nil
+  pg.h3.At(y, "SOLD EACH 3 HOURS, LAST 2 DAYS", bestText)
+  y = y - 16
+  local anyB = false
+  for k = 1, #blocks do if bSold[k] then anyB = true end end
+  if anyB then
+    pg.threeEmpty:Hide()
+    local c = pg.three
+    c:ClearAllPoints() c:SetPoint("TOPLEFT", P, y) c:Show()
+    SetBars(c, bSold, bLabels, nil, #blocks, bFaint)
+    if best then Kit.Paint(c.bars[best], T.accent, 1) end
+    BlockLabels(c, blocks)
+    y = y - THREE_H - 20 - LABEL_ROW
+  else
+    pg.three:Hide()
+    local e = pg.threeEmpty
+    e:ClearAllPoints() e:SetPoint("TOPLEFT", P, y) e:Show()
+    e.Set("None counted in the last 2 days yet.", "Each bar is 3 hours; they fill in as sales are counted.")
+    y = y - THREE_H - 10
+  end
+  -- how fast it sells, and yours
+  y = y - 4
+  local hw = math.floor((CIW - C.PAGE_GAP) / 2)
+  local f = pg.fast
+  f:ClearAllPoints() f:SetPoint("TOPLEFT", P, y) f:Show()
+  local forgeN, forgeH = nil, nil
+  if MW.ForgeSold then forgeN, forgeH = MW.ForgeSold(id) end
+  if p.per then
+    f.Set("HOW FAST IT SELLS", "About " .. MW.Commas(math.floor(p.per + 0.5)) .. " a day",
+      forgeN and ("From the Forge: every copy's scans, " .. math.floor((forgeH or 0) + 0.5) .. " hours watched.")
+        or ("From this PC's scans, " .. math.floor((p.hours or 0) + 0.5) .. " hours."), T.line)
+  else
+    f.Set("HOW FAST IT SELLS", "Not counted yet", "Takes two scans a few hours apart.", T.line, T.faint)
+  end
+  local frac = p.through and math.min(1, p.through / 24) or 0
+  f.fill:SetSize(math.max(1, (hw - 16) * frac), 6)
+  f.fill:SetShown(frac > 0)
+  Fit(f.left, MW.Commas(p.listed) .. " listed")
+  Fit(f.right, p.through and ("gone in about " .. C.Span(p.through)) or "")
+  local yc = pg.yours
+  yc:ClearAllPoints() yc:SetPoint("TOPLEFT", P + hw + C.PAGE_GAP, y) yc:Show()
+  local sold = (week.mine or 0) > 0 and ("Sold this week: " .. week.mine .. " for " .. M(week.net) .. ".") or "Sold this week: none."
+  if p.mine == 0 then
+    local n = math.floor(1 / p.share + 0.5)
+    yc.Set("YOURS", "None listed", "Your share of sales near the lowest: about 1 in " .. n .. ". " .. sold, T.line, T.faint)
+  else
+    local o = p.ours
+    local where = (o and o.myEach) and ((o.cheaper == 0 and "The cheapest" or (o.cheaper .. " cheaper ahead of yours")) .. ", as of " .. MW.Ago(o.t) .. ". ") or ""
+    yc.Set("YOURS", MW.Commas(p.mine) .. " listed" .. ((o and o.myEach) and (" at " .. M(o.myEach)) or ""), where .. sold, T.good)
+  end
+  y = y - CARD2_H - 12
+  -- the price: the week by day, or the last 3 days at each scan
+  local low, typ, cost, npts = {}, {}, {}, 0
+  if mode == "days" then
+    local data = C.Blocks(id, opts)
+    local n = #data.blocks
+    for _, pt in ipairs(data.prices) do
+      local k = n
+      while k > 1 and pt.t < data.blocks[k].t do k = k - 1 end
+      local x = math.min(1, math.max(0, (k - 1 + (pt.t - data.blocks[k].t) / C.BLOCK) / n))
+      low[#low + 1], typ[#typ + 1], cost[#cost + 1] = { x, pt.low }, { x, pt.typical }, { x, pt.cost }
+      if pt.low then npts = npts + 1 end
+    end
+    pg.priceDays = data.blocks
+  else
+    local n = #week.days
+    for i, d in ipairs(week.days) do
+      local x = (i - 0.5) / n
+      low[i], typ[i], cost[i] = { x, d.low }, { x, d.typical }, { x, d.cost }
+      if d.low then npts = npts + 1 end
+    end
+    pg.priceDays = nil
+  end
+  local key = { { T.text, "Lowest" }, { T.blue, "Typical" } }
+  if opts.cost then key[3] = { T.bad, "Materials" } end
+  Legend(pg.h4.l, pg.key, y, mode == "days" and "PRICE, LAST 3 DAYS" or "PRICE, THIS WEEK", npts >= 2 and key or {})
+  pg.h4.r:Hide()
+  y = y - 16
+  if npts >= 2 then
+    pg.priceEmpty:Hide()
+    local c = pg.price
+    c:ClearAllPoints() c:SetPoint("TOPLEFT", P, y) c:Show()
+    SetLines(c, { { low, T.text }, { typ, T.blue }, { cost, T.bad } }, { series = 1, every = mode ~= "days", w = c.w / math.max(1, #low) - 2 })
+    if mode == "days" then BlockLabels(c, pg.priceDays) else DayLabels(c, week.days) end
+    y = y - PRICE_H - (mode == "days" and 20 + LABEL_ROW or 20)
+  else
+    pg.price:Hide()
+    local e = pg.priceEmpty
+    e:ClearAllPoints() e:SetPoint("TOPLEFT", P, y) e:Show()
+    e.Set(p.low and ("One look so far: " .. M(p.low) .. " lowest" .. (p.typical and (", " .. M(p.typical) .. " typical") or "") .. ".") or "No prices seen yet.",
+      "The graph draws itself once there are two. No empty axes.")
+    y = y - PRICE_H - 10
+  end
+  -- how fresh it all is
+  pg.footLine:ClearAllPoints() pg.footLine:SetPoint("TOPLEFT", P, y) pg.footLine:SetSize(CIW, 1) pg.footLine:Show()
+  y = y - 8
+  local bits = {}
+  if p.at then bits[#bits + 1] = "Prices from " .. MW.Ago(p.at) end
+  if listed then bits[#bits + 1] = "listings from a " .. listed.from .. " " .. MW.Ago(listed.t) end
+  if forgeN then bits[#bits + 1] = "Forge figures from " .. math.floor((forgeH or 0) + 0.5) .. " hours" end
+  pg.foot:ClearAllPoints() pg.foot:SetPoint("TOPLEFT", P, y)
+  Fit(pg.foot, table.concat(bits, " · "))
+  pg.foot:Show()
+  return y - 16
+end
+
+function C.PageHidden()
+  if pg then pg:Hide() end
 end
 
 -- Taller than the screen (a long page: both sales graphs, the price, what's listed): drawn smaller to fit, never cut
@@ -1228,6 +1576,21 @@ function C.Show(id, opts, mode)
   end
   local p = C.Panel(id, opts)
   C.shown = p
+  if mode ~= "table" then
+    -- the decision page (C.ShowPage): none of the table's words or the old graphs
+    for _, fs in ipairs(cf.pl) do fs:Hide() end
+    for _, fs in ipairs(cf.pv) do fs:Hide() end
+    C.TableShown(false)
+    y = C.ShowPage(id, opts, mode, p, y - 4)
+    cf.note:Hide()
+    cf:SetHeight(-y + 14)
+    C.FitScreen()
+    cf:Show()
+    cf:Raise()
+    return
+  end
+  C.PageHidden()
+  cf.note:Show()
   local n = 0
   for k, l in ipairs(C.PageLines(p, opts)) do
     if l[1] and k > 1 then y = y - 6 end
@@ -1253,13 +1616,7 @@ function C.Show(id, opts, mode)
   for k = n + 1, #cf.pv do cf.pv[k]:Hide() end
   y = y - 12
   local note
-  if mode == "table" then
-    C.GraphsShown(false)
-    y, note = C.ShowTable(p, opts, y)
-  else
-    C.TableShown(false)
-    y, note = C.ShowGraphs(id, opts, mode, y)
-  end
+  y, note = C.ShowTable(p, opts, y)
   cf.note:ClearAllPoints()
   cf.note:SetPoint("TOPLEFT", P, y - 6)
   Fit(cf.note, note)

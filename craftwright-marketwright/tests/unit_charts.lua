@@ -77,7 +77,7 @@ check(CW.UI.ChartsShown(), "the chart opens")
 local all = {}
 for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text ~= "" then all[#all + 1] = fs.text end end
 local txt = table.concat(all, "|")
-check(txt:find("PRICE NOW", 1, true) and txt:find("Profit each", 1, true) and txt:find("|Materials|", 1, true),
+check(txt:find("|SELL|", 1, true) and txt:find("Profit each", 1, true) and txt:find("|Materials|", 1, true),
   "the craft's page: its price, Craftwright's profit line, materials in the price graph's key (got " .. txt:sub(1, 200) .. ")")
 local pg = MW.Charts.shown
 check(pg and pg.days[1] and pg.days[1].mine == 2, "the days' table: today first, 2 of yours sold")
@@ -136,11 +136,12 @@ CW.UI.ShowChart(rows[1], "days")
 all = {}
 for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text ~= "" then all[#all + 1] = fs.text end end
 txt = table.concat(all, "|")
-check(txt:find("PRICE NOW", 1, true) and txt:find("SOLD EACH 6 HOURS", 1, true), "3 days: the page, with the last 3 days' graphs (got " .. txt:sub(1, 300) .. ")")
+check(txt:find("|SELL|", 1, true) and txt:find("PRICE, LAST 3 DAYS", 1, true), "3 days: the page, the price over the last 3 days (got " .. txt:sub(1, 300) .. ")")
 overflow("days")
--- under each graph: every block's hour, then each day's name across its blocks, a faint line where a day starts. The
--- owner, 6 Dec 2026, when the day's name stood in for 12a: "the sun has 23, but sat has none?"
-local g1 = MarketwrightCharts.g1
+-- under the 3 days' price: every 6-hour block's hour, then each day's name across its blocks, a faint line where a day
+-- starts. The owner, 6 Dec 2026, when the day's name stood in for 12a: "the sun has 23, but sat has none?"
+local PG = MC.pg
+local g1 = PG.price
 local hours, dayLabels = 0, {}
 for _, fs in ipairs(g1.labels) do
   if fs:IsShown() then
@@ -155,45 +156,68 @@ for _, l in ipairs(g1.days) do if l:IsShown() then lines = lines + 1 end end
 check(lines == #spans - 1, "a line where each day after the first starts (got " .. lines .. ")")
 local first = spans[2]
 check(first and d.blocks[first.first] and os.date("%H", d.blocks[first.first].t) == "00", "a day starts at 12a")
--- a block scans saw under half of: drawn pale
-check(g1.bars[5]:IsShown() and not g1.bars[5].pale and not g1.bars[7].pale, "half seen or more: drawn as usual")
-m.pairs["Di@1"] = { a = t5 + 5 * B, b = t5 + 5 * B + 3600, enc = "csv", data = "2853:2" }   -- 1 hour of block 10
-CW.UI.ShowChart(rows[1], "days")
-check(g1.bars[10]:IsShown() and g1.bars[10].pale, "1 hour of 6 seen: pale")
-m.pairs["Di@1"] = nil
 CW.UI.ShowChart(rows[1], "week")
-for _, l in ipairs(g1.days) do check(not l:IsShown(), "no day lines on the week") end
+for _, l in ipairs(PG.price.days) do check(not l:IsShown(), "no day lines on the week's price") end
 overflow("week again")
--- the week also shows sold each 3 hours, the last 2 days: 16 bars, each with its number, the one now pale, the busiest
--- said. The owner, 6 Dec 2026: "i want to see sales per day and 3 hours still".
+-- sold each 3 hours, the last 2 days: 16 bars, each with its number, the one now pale, one scans saw little of pale,
+-- the busiest named. The owner, 6 Dec 2026: "i want to see sales per day and 3 hours still".
 check(MC.Short(840) == "840" and MC.Short(2000) == "2k" and MC.Short(2400) == "2.4k" and MC.Short(28058) == "28k",
   "bar numbers: 840, 2k, 2.4k, 28k (got " .. MC.Short(2000) .. ", " .. MC.Short(28058) .. ")")
 local B3 = 3 * 3600
 local cur3 = MC.BlockStart(now, B3)
 check(tonumber(os.date("%H", cur3)) % 3 == 0 and os.date("%M%S", cur3) == "0000" and now - cur3 < B3, "a 3-hour block starts at 12a, 3a, 6a ...")
 m.pairs["Ed@1"] = { a = cur3 - 4 * B3, b = cur3 - 3 * B3, enc = "csv", data = "2853:2400" }   -- all of block 12 of 16
+m.pairs["Gu@1"] = { a = cur3 - 2 * B3, b = cur3 - 2 * B3 + 3600, enc = "csv", data = "2853:9000" }   -- 1 hour of block 14's 3
 m.pairs["Fi@1"] = { a = cur3, b = now, enc = "csv", data = "2853:3000" }                     -- the block now, so far
 CW.UI.ShowChart(rows[1], "week")
-local g4 = MarketwrightCharts.g4
-check(g4 and g4:IsShown(), "the 3-hour graph on the week")
+local g4 = PG.three
+check(g4 and g4:IsShown(), "the 3-hour graph on the page")
 local d3 = MC.Blocks(2853, { block = B3, blocks = 16 })
 check(#d3.blocks == 16 and d3.blocks[16].t == cur3 and d3.blocks[12].t == cur3 - 4 * B3 and math.abs(d3.blocks[12].sold - 2400) < 0.01,
   "16 blocks of 3 hours; block 12 sold 2,400 (got " .. tostring(d3.blocks[12].sold) .. ")")
 check(g4.bars[12]:IsShown() and not g4.bars[12].pale and g4.vals[12].text == "2.4k", "its bar says 2.4k (got " .. tostring(g4.vals[12].text) .. ")")
+check(g4.bars[14]:IsShown() and g4.bars[14].pale, "1 hour of 3 seen: pale")
 check(g4.bars[16]:IsShown() and g4.bars[16].pale, "the block now: pale, still filling")
 local hours3 = 0
 for _, fs in ipairs(g4.labels) do if fs:IsShown() and fs.text:find("^%d+[ap]$") then hours3 = hours3 + 1 end end
 check(hours3 == 16, "an hour under every block (got " .. hours3 .. ")")
-local busy
-for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text:find("^Busiest: ") then busy = fs.text end end
 local hn = function(t) return (os.date("%I%p", t):gsub("^0", ""):gsub("M$", ""):lower()) end
-check(busy == "Busiest: " .. hn(cur3 - 4 * B3) .. " to " .. hn(cur3 - 3 * B3) .. " " .. os.date("%a", cur3 - 4 * B3)
-  .. ", about 2.4k. Pale: still filling, or few scans.", "the busiest named, not the pale one now (got " .. tostring(busy) .. ")")
-check(g1.bars[7]:IsShown() and g1.bars[7].pale, "today's bar: pale, still filling")
+local busy = "busiest " .. hn(cur3 - 4 * B3) .. " to " .. hn(cur3 - 3 * B3)
+local seenBusy = false
+for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text == busy then seenBusy = true end end
+check(seenBusy, "the busiest named, not a pale one (want " .. busy .. ")")
+check(PG.days.bars[7]:IsShown() and PG.days.bars[7].pale, "today's bar: pale, still filling")
 overflow("week with 3 hours")
-CW.UI.ShowChart(rows[1], "days")
-check(not g4:IsShown(), "the 3 days: no 3-hour graph (its own 6-hour one)")
-m.pairs["Ed@1"], m.pairs["Fi@1"] = nil, nil
+m.pairs["Ed@1"], m.pairs["Fi@1"], m.pairs["Gu@1"] = nil, nil, nil
+-- the Forge's hourly counts, when it has them: the bars are its, not this PC's
+local T0 = cur3 - 15 * B3 - 3600   -- an hour before the first block
+local counts = {}
+for h = 1, 49 do counts[h] = 0 end
+counts[1] = 40     -- before the 2 days: a day's, not a block's
+counts[2] = 300    -- the first block's first hour
+counts[11] = 500   -- block 4 (its first hour)
+counts[47] = 700   -- the block now
+local realFH = MW.ForgeHours
+MW.ForgeHours = function(id) if id == 2853 then return T0, counts end end
+local fsr = MC.ForgeSeries(2853, now)
+check(fsr and fsr.blocks[1].sold == 300 and fsr.blocks[4].sold == 500 and fsr.blocks[16].sold == 700,
+  "the Forge's hours into 3-hour blocks, the first one's too (got " .. tostring(fsr and fsr.blocks[1].sold) .. ", " .. tostring(fsr and fsr.blocks[4].sold) .. ")")
+local daySum = 0
+for _, dd in ipairs(fsr.days) do daySum = daySum + dd.sold end
+check(daySum == 1540, "and into days: all of it, the hour before the blocks too (got " .. daySum .. ")")
+CW.UI.ShowChart(rows[1], "week")
+local fromForge = false
+for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text == "from the Forge" then fromForge = true end end
+check(fromForge and g4.vals[4].text == "500", "the page draws the Forge's (got " .. tostring(g4.vals[4].text) .. ")")
+local dayVals, dayGot = true, ""
+for i, dd in ipairs(fsr.days) do
+  local want = MC.Short(dd.sold)   -- a day the Forge watched and saw none sell says 0
+  local got = PG.days.vals[i]:IsShown() and PG.days.vals[i].text or ""
+  dayGot = dayGot .. i .. "=" .. got .. "/" .. want .. " "
+  if got ~= want then dayVals = false end
+end
+check(dayVals, "each day's bar: the Forge's count, not this PC's (got/want " .. dayGot .. ")")
+MW.ForgeHours = realFH
 CW.UI.ShowChart(rows[1], "week")
 -- a page taller than the screen is drawn smaller, to fit; one that fits, full size
 local CF = MarketwrightCharts
@@ -232,8 +256,8 @@ local bagSlot = CreateFrame("Button", nil, UIParent)
 MW.S.ahOpen = true
 check(rightClick(ahRow), "right-click an item in the auction house window: its chart")
 local line
-for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text:find("^Lowest %d") then line = fs.text end end
-check(line == "Lowest 12s.", "its price now (got " .. tostring(line) .. ")")
+for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text:find("^%d+s lowest$") then line = fs.text end end
+check(line == "12s lowest", "its price now, on the price line (got " .. tostring(line) .. ")")
 local matHead = false
 for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and (fs.text == "MATERIALS" or fs.text == "Materials") then matHead = true end end
 check(not matHead, "no materials column for something not crafted")

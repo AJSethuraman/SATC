@@ -81,121 +81,117 @@ NOW[1] = 80
 -- on screen, with a caution on the sales figure, long enough to take two lines
 local caution = "Sales estimate, use with care: 63 of 66 came from one 18-minute gap (one buyer or a reseller?), and listings went from 18 to 101 while almost none sold."
 MW.SalesEvidence = function(id) if id == 858 then return { line = caution } end end
-MC.Show(858)
 local frame = _G.MarketwrightCharts
-local seen, texts = {}, {}
-for _, fs in ipairs(FONTSTRINGS) do
-  if fs:IsVisible() and fs.text and fs.text ~= "" then
-    seen[#seen + 1] = fs
-    texts[#texts + 1] = fs.text
-  end
-end
-local all = table.concat(texts, " ")
--- the page's words in order (a sentence may run over two lines)
-local exactLine = {}
-for _, t in ipairs(texts) do exactLine[t] = true end
--- each a line of its own, whole (the owner: the full sentences were "too wordy")
-check(exactLine["Lowest 80c: cheap, 20% under its usual 1s."], "the price and its verdict")
-check(exactLine["Typical 88c, the middle of the cheapest 15%."], "typical, and what it means")
-check(exactLine["Ran 80c to 1s 10c over 5 days."], "the range")
-check(exactLine["300 listed, about 600 sell a day: sells out in about 12 hours."], "the supply")
-check(exactLine["12 listed at 82c; 3 cheaper listings (26 items), as of 8 min ago."], "yours")
-check(exactLine["List at 79c, 1c under the lowest."], "to sell: the price and how far under")
-check(exactLine["Your 12 sell in about 2 hours at 1 in 4 sales (3 others near the lowest)."], "how fast, and the share it assumes")
-check(exactLine["Flip under 25c (vendor price): not now, lowest 80c."], "to flip")
-check(exactLine["Resell under 95c (usual 1s less the 5% cut): buy now, lowest 80c."], "to resell: buy now")
-check(all:find("CAUTION", 1, true) and all:find("Sales estimate, use with care:", 1, true) and all:find("almost none sold.", 1, true),
-  "the caution, whole, over more than one line")
--- the graphs (the week, the first time): a key with each, the price scale, and each day's lowest over its dot
-local exact = {}
-for _, fs in ipairs(seen) do   -- the week's two graphs: not the one of what's listed now (its prices are its own)
-  if rawget(fs, "parent") ~= frame.g3 then exact[fs.text] = (exact[fs.text] or 0) + 1 end
-end
--- what's listed now at each price: the newest seen (here the scan), where half are cheaper, and how old
-local lines3 = {}
-for _, t in ipairs(texts) do if t:find("LISTED AT") or t:find("^Half of") or t:find("^From ") then lines3[#lines3 + 1] = t end end
-check(table.concat(lines3, " | ") == "LISTED AT EACH PRICE | Half of the 43 listed are 81c or less. | From the scan 8 minutes ago.",
-  "what's listed now, in words (got " .. table.concat(lines3, " | ") .. ")")
-check(exactLine["Half are cheaper"] and exactLine["Yours"], "its key: yours there, and the middle's line")
--- the bands: cheapest first, yours in them, a few parked far over the rest said apart rather than squashing the bars
-local lad = MC.Ladder({ { n = 10, each = 100 }, { n = 30, each = 110, mine = true }, { n = 50, each = 150 }, { n = 5, each = 200 },
-                        { n = 5, each = 5000 } })
-check(lad.lo == 100 and lad.hi == 150 and lad.total == 100 and lad.middle == 150, "lowest, the 90% price, all of it, the middle")
-check(lad.over == 10 and lad.top == 5000, "10 dearer than the graph, up to 50s")
-local inBars, mineBars = 0, 0
-for _, b in ipairs(lad.bands) do inBars, mineBars = inBars + b.n, mineBars + b.mine end
-check(#lad.bands == MC.LADDER_BANDS and inBars == 90 and mineBars == 30, "12 bars, 90 in them, 30 yours")
-check(lad.bands[1].n == 10 and lad.bands[3].n == 30 and lad.bands[MC.LADDER_BANDS].n == 50, "each in its own band (got "
-  .. lad.bands[1].n .. ", " .. lad.bands[3].n .. ")")
-local one = MC.Ladder({ { n = 7, each = 300 } })
-check(#one.bands == 1 and one.bands[1].n == 7 and one.middle == 300, "one price: one bar")
-check(MC.Ladder({}) == nil, "nothing listed: no graph")
--- a search of it newer than the scan (Marketwright's flips keep the last): that's what's drawn
-local F0 = MW.Flips
-MW.Flips = { S = { books = { [858] = { t = SERVER, list = { { price = 90, qty = 3, own = true } } } } } }
-local L = MC.Listed(858)
-check(L and L.from == "search" and #L.lots == 1 and L.lots[1].n == 3 and L.lots[1].mine, "a newer search: its listings")
-MW.Flips.S.books[858].t = SERVER - 99999
-check(MC.Listed(858).from == "scan", "a search older than the scan: the scan's")
-MW.Flips = F0
-check(exact["SOLD EACH DAY, THIS WEEK"] and exact["Everyone"] and exact["Yours"], "the sales graph and its key")
-check(exact["SOLD EACH 3 HOURS, LAST 2 DAYS"], "and sold each 3 hours under it")
-check(exact["PRICE EACH"] and exact["Lowest"] and exact["Typical"] and not exact["Materials"], "the price graph's key, no materials without a cost")
-check(exact["1s 20c"] == 1 and (exact["90c"] or 0) == 2, "the scale: 1s 20c at the top, 90c at the bottom (and over Friday's dot)")
-check(exact["95c"] == 1 and exact["1s"] == 2 and exact["1s 10c"] == 1, "each day's lowest written over its dot")
-check((exact["Wed"] or 0) >= 2 and (exact["Tue"] or 0) >= 2, "the days under both graphs")
-check(not exact["LOWEST"], "no table with the graphs")
-for _, fs in ipairs(seen) do
-  if fs.boxW then
-    local wd = fs:GetUnboundedStringWidth()
-    if wd > fs.boxW + 0.5 then fails = fails + 1 print(("OVERFLOW %q width %.0f > box %d"):format(fs.text, wd, fs.boxW)) end
-  end
-  if fs.text:find("%.%.%.$") then fails = fails + 1 print("FAIL: cut: " .. fs.text) end
-end
--- the window's height takes the whole page: the note's top inside it
-local noteY
-for _, fs in ipairs(seen) do if fs.text:find("^Typical: the middle of the cheapest 15%%%.") then noteY = fs.points[1] and fs.points[1][3] end end
-check(noteY and -noteY + 14 <= frame.h, "the window holds the page (note at " .. tostring(noteY) .. ", height " .. tostring(frame.h) .. ")")
-
--- the last 3 days, then the table; the window remembers which, and its buttons switch
 local function Texts()
-  local t, e = {}, {}
-  for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text ~= "" then t[#t + 1] = fs.text e[fs.text] = true end end
-  return table.concat(t, " | "), e
+  local t, e, fss = {}, {}, {}
+  for _, fs in ipairs(FONTSTRINGS) do
+    if fs:IsVisible() and fs.text and fs.text ~= "" then t[#t + 1] = fs.text e[fs.text] = (e[fs.text] or 0) + 1 fss[#fss + 1] = fs end
+  end
+  return table.concat(t, " | "), e, fss
 end
-MC.Show(858, nil, "days")
-local tx, ex = Texts()
-check(ex["SOLD EACH 6 HOURS"] and ex["PRICE EACH"] and not ex["SOLD EACH DAY, THIS WEEK"] and not ex["SOLD EACH 3 HOURS, LAST 2 DAYS"], "the last 3 days: its graphs")
-check(ex["Typical: middle of the cheapest 15%. Blank: no scan. Pale: few scans."], "the 3 days' note")
-check(ex["The last 3 days: none seen sold."], "no stretches between scans: none seen sold, not about 0")
+local function Fits(fss, where)
+  for _, fs in ipairs(fss) do
+    if fs.boxW and fs:GetUnboundedStringWidth() > fs.boxW + 0.5 then fails = fails + 1 print(("OVERFLOW (%s) %q width %.0f > box %d"):format(where, fs.text, fs:GetUnboundedStringWidth(), fs.boxW)) end
+    if fs.text:find("%.%.%.$") then fails = fails + 1 print("FAIL: cut (" .. where .. "): " .. fs.text) end
+  end
+end
+-- the table first: the page's words, each a line of its own, whole (the owner: the full sentences were "too wordy")
 MC.Show(858, nil, "table")
-tx, ex = Texts()
-check(ex["LOWEST"] and ex["TYPICAL"] and ex["1s 10c"] and not ex["PRICE EACH"] and not ex["Everyone"], "the table, no graphs")
+frame = _G.MarketwrightCharts
+local tx, ex, fss = Texts()
+check(ex["Lowest 80c: cheap, 20% under its usual 1s."], "the price and its verdict")
+check(ex["Typical 88c, the middle of the cheapest 15%."], "typical, and what it means")
+check(ex["Ran 80c to 1s 10c over 5 days."], "the range")
+check(ex["300 listed, about 600 sell a day: sells out in about 12 hours."], "the supply")
+check(ex["12 listed at 82c; 3 cheaper listings (26 items), as of 8 min ago."], "yours")
+check(ex["List at 79c, 1c under the lowest."], "to sell: the price and how far under")
+check(ex["Your 12 sell in about 2 hours at 1 in 4 sales (3 others near the lowest)."], "how fast, and the share it assumes")
+check(ex["Flip under 25c (vendor price): not now, lowest 80c."], "to flip")
+check(ex["Resell under 95c (usual 1s less the 5% cut): buy now, lowest 80c."], "to resell: buy now")
+check(tx:find("CAUTION", 1, true) and tx:find("Sales estimate, use with care:", 1, true) and tx:find("almost none sold.", 1, true),
+  "the caution, whole, over more than one line")
+check(ex["LOWEST"] and ex["TYPICAL"] and ex["1s 10c"] and not ex["SELL"], "the table, not the decision page")
 check(ex["SOLD: estimated from the hours scanned. YOURS: what you sold."], "the table's note")
+Fits(fss, "table")
+-- the decision page (Week): three cards first, then where the price sits, the sales, how fast and yours, the price
+MC.Show(858, nil, "week")
+tx, ex, fss = Texts()
+local cards = MC.cards
+check(cards[1][1] == "SELL" and cards[1][2] == "List at 79c" and cards[1][3] == "1c under the lowest. Your 12 go in about 2 hours.",
+  "SELL: list at 79c, and how long yours take (got " .. tostring(cards[1][2]) .. " / " .. tostring(cards[1][3]) .. ")")
+check(cards[2][1] == "BUY TO RESELL" and cards[2][2] == "Buy now" and cards[2][3] == "Lowest 80c, under its usual 1s less the cut.",
+  "no recipe: whether to buy to resell (got " .. tostring(cards[2][2]) .. ")")
+check(cards[3][1] == "CHEAP NOW?" and cards[3][2] == "Cheap" and cards[3][3] == "20% under its usual 1s.", "cheap now (got " .. tostring(cards[3][2]) .. ")")
+check(ex["SELL"] and ex["List at 79c"] and ex["BUY TO RESELL"] and ex["Buy now"] and ex["CHEAP NOW?"] and ex["Cheap"], "the cards on screen")
+check(tx:find("Sales estimate, use with care:", 1, true) and tx:find("almost none sold.", 1, true), "the caution under the cards, whole")
+check(not ex["PRICE NOW"] and not ex["LOWEST"], "none of the table's words")
+-- where the price sits: the vendor's price, the list price, the lowest; the biggest pile (81c and 82c: 32)
+local L = MC.line
+check(L and #L.marks == 3, "three marks: vendor, list, lowest (typical isn't a tenth over) (got " .. tostring(L and #L.marks) .. ")")
+check(ex["WHERE THE PRICE SITS"] and ex["25c vendor"] and ex["list 79c"] and ex["80c lowest"], "the marks' words")
+check(ex["32 at 81c, the biggest pile"], "the biggest pile (got " .. tx:sub(1, 400) .. ")")
+local piled = 0
+for _, n in ipairs(L.piles) do piled = piled + n end
+check(piled == 43 and L.over.n == 0, "every listing piled on the line (got " .. piled .. ")")
+-- a listing far over every mark is counted off the line, not piled at the top
+local far = MC.PriceLine({ low = 80, sellAt = 79 }, { { n = 50, each = 80 }, { n = 2, each = 5000 } })
+local farPiled = 0
+for _, n in ipairs(far.piles) do farPiled = farPiled + n end
+check(farPiled == 50 and far.over.n == 2 and far.over.top == 5000, "2 at 50s: off the line (got " .. farPiled .. " piled, " .. far.over.n .. " over)")
+-- the sales: this PC's, each day; none counted each 3 hours: said, no empty axes
+check(ex["SOLD EACH DAY, THIS WEEK"] and ex["from this PC's scans"], "sold each day, and where from")
+check(ex["today"] and ex["Mon"] or ex["Tue"], "the days under the bars, today last")
+check(ex["SOLD EACH 3 HOURS, LAST 2 DAYS"] and ex["None counted in the last 2 days yet."], "no 3 hours counted: said in the box")
+-- how fast it sells, and yours
+check(ex["HOW FAST IT SELLS"] and ex["About 600 a day"] and ex["300 listed"] and ex["gone in about 12 hours"], "how fast")
+check(ex["YOURS"] and ex["12 listed at 82c"], "yours")
+check(tx:find("3 cheaper ahead of yours, as of 8 min ago.", 1, true), "where yours stand")
+-- the price this week: its key, the scale, each day's lowest over its dot
+check(ex["PRICE, THIS WEEK"] and ex["Lowest"] and ex["Typical"] and not ex["Materials"], "the price graph's key, no materials without a cost")
+check(ex["1s 20c"] and ex["95c"] and ex["1s 10c"], "the scale and each day's lowest")
+Fits(fss, "week")
+check(frame.h and frame.h > 600, "the window holds the page (height " .. tostring(frame.h) .. ")")
+-- the last 3 days: the same page, the price at each scan
+MC.Show(858, nil, "days")
+tx, ex, fss = Texts()
+check(ex["SELL"] and ex["PRICE, LAST 3 DAYS"] and not ex["PRICE, THIS WEEK"], "3 days: the page, the price over 3 days")
+Fits(fss, "days")
+-- the window remembers, and the Week button switches back
+MC.Show(858, nil, "table")
 MC.Show(858)
 tx, ex = Texts()
-check(ex["LOWEST"] and not ex["PRICE EACH"], "shown again: the table still")
+check(ex["LOWEST"] and not ex["SELL"], "shown again: the table still")
 frame.weekBtn = nil
 for _, f in ipairs(ALLFRAMES) do if rawget(f, "text") and type(f.text) == "table" and f.text.text == "Week" then frame.weekBtn = f end end
 check(frame.weekBtn and frame.weekBtn:IsVisible(), "a Week button")
 if frame.weekBtn then frame.weekBtn.scripts.OnClick(frame.weekBtn) end
-tx, ex = Texts()
-check(ex["SOLD EACH DAY, THIS WEEK"] and ex["SOLD EACH 3 HOURS, LAST 2 DAYS"] and not ex["LOWEST"], "Week: the graphs back")
-for _, fs in ipairs(FONTSTRINGS) do
-  if fs:IsVisible() and fs.boxW and fs.text and fs.text ~= "" then
-    if fs:GetUnboundedStringWidth() > fs.boxW + 0.5 then fails = fails + 1 print(("OVERFLOW %q"):format(fs.text)) end
-    if fs.text:find("%.%.%.$") then fails = fails + 1 print("FAIL: cut: " .. fs.text) end
-  end
-end
+tx, ex, fss = Texts()
+check(ex["SELL"] and ex["SOLD EACH DAY, THIS WEEK"] and not ex["LOWEST"], "Week: the page back")
+Fits(fss, "week again")
 
--- a vendor paying more than the lowest brings after the cut: said
+-- a vendor paying more than listing nets: SELL says vendor it, and the vendor beats the lowest: flip it
 ITEMS[858].sell = 90
 MC.Show(858)
-all = {}
-for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text ~= "" then all[#all + 1] = fs.text end end
-all = table.concat(all, " ")   -- the sentence runs over two lines
-check(all:find("A vendor pays 90c, more than this nets after the 5% cut.", 1, true), "a vendor pays more: said")
+check(MC.cards[1][2] == "Vendor it" and MC.cards[1][3] == "A vendor pays 90c, more than listing nets.", "a vendor pays more: vendor it")
+check(MC.cards[3][1] == "FLIP" and MC.cards[3][2] == "Flip it" and MC.cards[3][3] == "A vendor pays 90c. The lowest is 80c.", "and flip it")
 ITEMS[858].sell = 25
+-- against crafting it (Craftwright's cost): craft it, the margin on the line
+MC.Show(858, { cost = function(price) local l = price(2840) return l and l * 2 end }, "week")
+tx, ex, fss = Texts()
+check(MC.cards[2][1] == "CRAFT OR BUY" and MC.cards[2][2] == "Craft it" and MC.cards[2][3] == "60c in materials. Buying costs 80c. +15c each after the cut.",
+  "materials 60c: craft it, +15c (79c less the cut, less 60c) (got " .. tostring(MC.cards[2][3]) .. ")")
+check(ex["60c to craft"] and ex["your margin: 15c each"] and ex["Materials"], "the craft's mark, the margin, and materials in the price key")
+Fits(fss, "craft")
+NOW[1] = 50
+MC.Show(858, { cost = function(price) local l = price(2840) return l and l * 2 end }, "week")
+check(MC.cards[2][2] == "Buy it" and MC.cards[2][3] == "Buying costs 50c, under the 60c in materials.", "the lowest under the materials: buy it")
+NOW[1] = 80
+-- bought out a moment ago (MW.History.Reset): the third card says so
+local realReset = MW.History.Reset
+MW.History.Reset = function(id) if id == 858 then return { t = SERVER - 300, from = 30, to = 80, gone = 11000, before = 11400 } end end
+MC.Show(858)
+check(MC.cards[3][2] == "Bought out" and MC.cards[3][3] == MW.Commas(11000) .. " at 30c gone 5 min ago. It may fall back.", "bought out: said (got " .. tostring(MC.cards[3][3]) .. ")")
+MW.History.Reset = realReset
 
 -- yours, when the scan can't say
 m.prev.data = "key,count,buyout,minBid,timeLeft,owner\n858,5,400,0,4,\n858,12,984,0,4,"
@@ -226,20 +222,19 @@ check(not all:find("GOLD A DAY", 1, true) and not all:find("MOST GOLD", 1, true)
 MW.Item = function() return nil end
 MW.SoldPerDay = function() return nil, 0 end
 MC.Show(2840)
-all = {}
-for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text ~= "" then all[#all + 1] = fs.text end end
-all = table.concat(all, " | ")
-check(all:find("Not scanned yet.", 1, true), "an item never scanned")
+tx, ex = Texts()
+check(MC.cards[1][2] == "No price yet" and MC.cards[1][3] == "Not scanned yet.", "an item never scanned")
+check(ex["No prices seen yet."], "no price graph: said in its box, no empty axes")
 -- listed, with no hours of scans behind it yet: said so, not "0 hours"
 local keepDays = m.days
 m.days = {}
 MW.Item = function(id) if id == 2840 then return 30, 500, 32, SERVER - 60 end end
 MC.Show(2840, nil, "week")
-all = {}
-for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text ~= "" then all[#all + 1] = fs.text end end
-all = table.concat(all, " ")
-check(all:find("500 listed. No scans yet to count sales from.", 1, true) and not all:find("(0 so far)", 1, true), "no scans: not \"0 so far\"")
-check(all:find("This week: no scans yet to count sales from.", 1, true), "the week with no scans: said, not 0 in 0 hours")
+tx, ex, fss = Texts()
+check(ex["Not counted yet"] and ex["Takes two scans a few hours apart."] and ex["500 listed"], "no scans: not counted yet, not 0 a day")
+check(ex["No sales counted yet."], "no days counted: said in the box")
+check(ex["One look so far: 30c lowest, 32c typical."], "one price so far: said, the graph waits")
+Fits(fss, "no scans")
 m.days = keepDays
 
 print(fails == 0 and "PAGE OK" or ("PAGE FAILS " .. fails))
