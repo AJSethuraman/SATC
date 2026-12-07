@@ -65,10 +65,9 @@ Two tracks. Everyone gets the add-ons on `addons-release`. Guildies who pressed 
 get each add-on from `addons-test` instead, while that branch has a newer copy of it than release does. The bot
 fetches both branches and the tags every 10 minutes.
 
-**Not live yet (6 Dec 2026).** The test track is merged into the bot's branch `forever-bot-bench` (PR #500, merge
-`d8ff09a0`), which itself waits in PR #489 for `main`. Until the bot on the Forge runs that code, it reads only
-`addons-release` and messages opted-in guildies about every push, as before. Check its running branch before relying
-on anything below that says "testers" or "full releases only" (`forever-guild-bot/docs/OPERATIONS.md`).
+**Live since 6 Dec 2026.** The bot on the Forge runs `forever-bot-bench` with the test track (merge `d8ff09a0`, then
+`627277a1`), deployed by the bot's own session that evening; the branch still waits in PR #489 for `main`. Its install
+steps say a `/reload` picks up a new or updated add-on, never to quit WoW: keep any wording here the same way.
 
 - Before a full release, the owner runs the 5-minute check in game: `RELEASE-CHECK.md`.
 - **Testers first: `git push origin addons-release:addons-test`.** When the owner has tried a change in game and wants
@@ -118,7 +117,7 @@ change follows the rules below, with no exceptions.**
   - If a change truly can't be made that way, it's a 2.0.0: say so to the owner before building it.
 - **Tag names never start with "v"**: in this repository a `v*` tag builds the SATC desktop app
   (`.github/workflows/build-desktop-app.yml`). Name tags `<Name>-<version>`, the `.toc`'s folder name.
-- The bot shows each add-on's `## Version` in `/addons` and in its messages (once it runs PR #500's code, above).
+- The bot shows each add-on's `## Version` in `/addons` and in its messages (since 6 Dec 2026, above).
   Release-track guildies are messaged only for a full release, a new `<Name>-x.y.0` tag on `addons-release`; testers
   for every change on their track. So a full release whose tag isn't pushed reaches nobody's messages.
 
