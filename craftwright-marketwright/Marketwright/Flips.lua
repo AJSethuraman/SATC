@@ -192,40 +192,56 @@ function F.NoVendor(id)
   F.Changed()
 end
 
--- What a vendor pays for one: the game's own figure (GetItemInfo's 11th answer, sellPrice), kept once it's known.
--- nil: not known yet (F.WantSellPrice asks for it).
-function F.SellPrice(id)
-  if F.Refused(id) then return 0 end
-  local d = DB()
-  local known = d and d.sellPrices and d.sellPrices[id]
-  if known then return known end
-  local sell = C_Item and C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(id)) or nil
-  if sell and d then
-    d.sellPrices = d.sellPrices or {}
-    d.sellPrices[id] = sell
-    F.StackSize(id)   -- kept too, while it's loaded
-  end
-  return sell
-end
-
--- Vendor prices the game doesn't know yet: asked for a few at a time (all at once, the game drops most), and kept as
--- they come in. done() runs once some have come in and the asking has gone quiet.
+-- What a vendor pays for one: the game's own figure (GetItemInfo's 11th answer, sellPrice), read again each session.
+-- Until 7 Dec 2026 the first figure ever read was kept for good. Forever cut six new reagents (Bottled Screams and its
+-- family, 273125 and 273127-273131) from 2g 50s to 50s, the saved 2g 50s stayed, and vendor flips said +2,479g for
+-- buys that lost money, the check before buying included (the owner: "dude i lost like 50 gold"). Now the saved
+-- figure stands in only until the game answers this session, a changed one replaces it, and a vendor that pays less
+-- than the figure is believed (vendorPaid, F.FlipWatch). nil: not known yet (F.WantSellPrice asks for it).
 local sellQueue, sellQueued, sellWaiting, sellNew, sellDone = {}, {}, {}, 0, {}
 local SELL_BATCH = 10
-function F.WantSellPrice(id, done)
-  local d = DB()
-  if not id or sellQueued[id] or (d and d.sellPrices and d.sellPrices[id] and F.StackSize(id)) then return end
-  sellQueued[id] = true
-  sellQueue[#sellQueue + 1] = id
-  if done then sellDone[done] = true end
-end
+local fresh = {}   -- [id] = true: the game's figure was read this session
 local function KeepSell(id, sell)
   local d = DB()
   if not d then return end
+  sell = F.VendorPrice(id, sell)
+  fresh[id] = true
   d.sellPrices = d.sellPrices or {}
-  if not d.sellPrices[id] then d.sellPrices[id] = F.VendorPrice(id, sell) end
+  local old = d.sellPrices[id]
+  sellNew = sellNew + 1   -- read: the list is worked out again once the asking goes quiet
+  if old ~= sell then
+    d.sellPrices[id] = sell
+    if old then
+      Log("vendor price of %s is %s now, was %s", F.ItemName(id), Money(sell), Money(old))
+      S.flips = nil
+    end
+  end
   F.StackSize(id)
-  sellNew = sellNew + 1
+end
+
+function F.SellPrice(id)
+  if F.Refused(id) then return 0 end
+  local d = DB()
+  if not fresh[id] then
+    local sell = C_Item and C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(id)) or nil
+    if sell then KeepSell(id, sell) end
+  end
+  local known = d and d.sellPrices and d.sellPrices[id]
+  local paid = d and d.vendorPaid and d.vendorPaid[id]
+  if known and paid and paid < known then return paid end
+  return known
+end
+
+-- Whether the vendor price was read from the game this session, not only remembered: nothing is bought without it.
+function F.SellFresh(id) return F.Refused(id) or fresh[id] == true end
+
+-- Vendor prices the game hasn't given this session: asked for a few at a time (all at once, the game drops most), and
+-- kept as they come in. done() runs once some have come in and the asking has gone quiet.
+function F.WantSellPrice(id, done)
+  if not id or sellQueued[id] or (fresh[id] and F.StackSize(id)) then return end
+  sellQueued[id] = true
+  sellQueue[#sellQueue + 1] = id
+  if done then sellDone[done] = true end
 end
 function F.SellArrived(id)
   if not (id and sellWaiting[id]) then return end
@@ -240,7 +256,7 @@ function F.PumpSellPrices()
     local id = table.remove(sellQueue)
     if not id then break end
     sellQueued[id] = nil
-    if not (d.sellPrices and d.sellPrices[id] and F.StackSize(id)) then
+    if not (fresh[id] and F.StackSize(id)) then
       local sell = C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(id))
       if sell then KeepSell(id, sell)
       else
@@ -365,7 +381,8 @@ function F.FindFlips(done)
       local low, listed, _, at = MW.Item(id)
       if not (low and (listed or 0) > 0) then return end
       local sell = F.SellPrice(id)
-      if not sell then
+      -- a remembered price the game hasn't confirmed this session isn't a flip yet: it's asked for first
+      if not sell or (low < sell and not F.SellFresh(id)) then
         out.unknown = out.unknown + 1
         out.asked = out.asked + 1
         F.WantSellPrice(id, F.FlipPricesIn)
@@ -498,7 +515,7 @@ function F.FlipWatchList()
   for id, t in pairs(seen) do if now - t > F.WATCH_RECENT then seen[id] = nil end end
   for id in pairs(ok and items or {}) do
     local low, listed = MW.Item(id)
-    local sell = d.sellPrices and d.sellPrices[id]
+    local sell = d.sellPrices and d.sellPrices[id] and F.SellPrice(id)
     local single = (F.StackSize(id) or 1) == 1
     local floor = F.FlipFloor(single)
     if low and (listed or 0) > 0 and sell and sell > 0 and floor
@@ -899,7 +916,9 @@ end
 -- A check of one flip came back: what's under the vendor price now, and what a press buys. Your own listings don't
 -- count. An item auction is bought whole (or one of a group of a non-stacking item), the one that makes most first.
 function F.FlipLive(row, kind, ls, go, quiet)
-  local sell = F.SellPrice(row.id) or row.sell
+  -- the price from the game this session, or nothing is under it: a remembered one cost the owner gold, 7 Dec 2026
+  local sell = F.SellFresh(row.id) and F.SellPrice(row.id) or 0
+  if sell == 0 and not F.Refused(row.id) then F.WantSellPrice(row.id, F.FlipPricesIn) end
   row.sell = sell
   local live = { at = GetTime(), kind = kind, n = 0, cost = 0, auctions = {}, ladder = {} }
   local floor, small = F.FlipFloor(true) or math.huge, 0   -- gear: each auction a click
@@ -1444,6 +1463,22 @@ function F.FlipWatch()
     return
   end
   watch.money = money
+  -- one item sold and the money came up short: the vendor's price is believed, for that item, and the sale counted at it
+  local only, k = nil, 0
+  for id in pairs(gone) do only, k = id, k + 1 end
+  local d = DB()
+  if k == 1 and d and gained > 0 and expect > 0 and gained < expect * 0.9 then
+    local g = gone[only]
+    local each = math.floor(gained / g.n)
+    d.vendorPaid = d.vendorPaid or {}
+    d.vendorPaid[only] = each
+    local say = F.ItemName(only) .. ": the vendor paid " .. Money(each) .. " each, not " .. Money(g.sell) .. ". Flips use " .. Money(each) .. " now."
+    Log("vendor paid %s for %s, not %s", Money(each), F.ItemName(only), Money(g.sell))
+    F.Msg(say, "bad")
+    F.Say(say)
+    S.flips = nil
+    g.sell, expect = each, each * g.n
+  end
   if expect > 0 and gained >= expect * 0.5 then
     local made, units, got = 0, 0, 0
     for id, g in pairs(gone) do
