@@ -35,6 +35,7 @@ R.EACH = 0.10           -- each unit bought makes this share of what it cost, re
 R.SELLS = 3             -- sales a day under this
 R.HRS = 6               -- hours of the Forge watching under this
 R.USUAL_DAYS = 5        -- days behind the usual price under this
+R.BURST = 2             -- hours of the week with any sales, this many or fewer: a burst, not steady selling
 -- supply up on yesterday by more than the Index's move (10%)
 -- What's listed, counted in bands of the usual price: at or under 70% (what's bought), then every 10% to 120%;
 -- dearer than that isn't counted. Every 10%: the owner chose it over four wider bands, 8 Dec 2026, so the seller you
@@ -130,12 +131,38 @@ function R.RefFor(id, ls)
   return (R.Reference(id)) or R.Middle(ls)
 end
 
--- What's known of an item, for its tooltip: { usual, days, sold, hrs, supply }. None of it stops a resell.
+-- Of the Forge's hours this week (MW.ForgeHours), how many had any sales, and how many it watched (MW.ForgeCover: an
+-- hour marked 1 or 2; without it, all of them). nil without the hours. Sales a day from one hour's burst read as
+-- steady: the Aquadynamic Fish Lens's 21 a day, 8 Dec 2026, were 10 sales in one hour of the week.
+function R.SaleHours(id)
+  if not MW.ForgeHours then return nil end
+  local t0, counts = MW.ForgeHours(id)
+  if not (t0 and counts) then return nil end
+  local ct0, marks
+  if MW.ForgeCover then ct0, marks = MW.ForgeCover() end
+  local sold, watched = 0, 0
+  for k, c in ipairs(counts) do
+    local seen = true
+    if marks and ct0 then
+      local m = marks[k + (t0 - ct0) / 3600]
+      seen = m ~= nil and m > 0
+    end
+    if seen then
+      watched = watched + 1
+      if c > 0 then sold = sold + 1 end
+    end
+  end
+  return sold, watched
+end
+
+-- What's known of an item, for its tooltip: { usual, days, sold, hrs, supply, saleHours, watchedHours }. None of it
+-- stops a resell.
 function R.Known(id)
   local _, usual, days = R.Reference(id)
   local sold, hrs
   if MW.ForgeSold then sold, hrs = MW.ForgeSold(id) end   -- both answers: "a and f()" keeps only the first
-  return { usual = usual, days = days, sold = sold, hrs = hrs, supply = R.Supply(id) }
+  local sh, wh = R.SaleHours(id)
+  return { usual = usual, days = days, sold = sold, hrs = hrs, supply = R.Supply(id), saleHours = sh, watchedHours = wh }
 end
 
 -- Listed at `low` where the lowest was `was`: cheap enough that one bought and relisted a step under `was` would make
@@ -166,14 +193,17 @@ end
 
 -- What to buy from a search's listings { price each, qty, own }, against what it's been, ref. o: { step (the smallest
 -- price move, 1 or 100), budget (the most to spend), min (the least it must make), cut }.
--- The listings decide: bought cheapest first, relisted a step under the next seller (or at ref when nobody's left up
--- to R.BANDS' top, 120% of ref: dearer than that is parked, not a price), and every unit bought makes R.EACH on what
--- it cost or more after the cut, so it never buys up a seller just to relist a step over them. Of the ways to buy,
+-- The listings decide: bought cheapest first, relisted a step under the next seller, and every unit bought makes
+-- R.EACH on what it cost or more after the cut. With nobody left to relist under up to R.BANDS' top (120% of ref;
+-- dearer than that is parked, not a price), there's no plan: the price would be history's guess. Until 8 Dec 2026 it
+-- relisted at ref then, and showed 96 Aquadynamic Fish Lens at 1s, one seller's 126 and nobody else's, to relist at
+-- the Forge's 5s 90c from three days before; 10 sold all week, in one hour. The owner: "this does not seem truly
+-- flippable". so it never buys up a seller just to relist a step over them. Of the ways to buy,
 -- the one that makes most. No share of ref says what's cheap: the owner's ladder 20s, 21s, 22s, 23s, 35s, 41s... of a
 -- 50s usual buys the 50 to 35s and relists at 40s 99c for +7g 37s, which a floor at 85% of ref threw out until 8 Dec
 -- 2026. Your own listings are neither bought nor undercut.
 -- Returns { n, cost, top (the dearest price paid), relist, net (each, after the cut), worth, profit, wall (the next
--- seller's price, nil if none to 120% of ref), ahead (cheap ones the budget left, cheaper than yours), ladder { price, qty },
+-- seller's price), ahead (cheap ones the budget left, cheaper than yours), ladder { price, qty },
 -- ref, bands = { { hi, qty } a band of R.BANDS: listed at or under hi and over the band before } }, or nil and why
 -- ("usual", "none", or "small" with the plan).
 function R.Plan(ls, ref, o)
@@ -202,10 +232,10 @@ function R.Plan(ls, ref, o)
     ladder[#ladder + 1] = { price = lv.price, qty = take }
     local nextLv = levels[k + 1]
     local wall = nextLv and nextLv.price <= top and nextLv.price or nil
-    local relist = math.floor((wall and (wall - step) or ref) / step) * step
+    local relist = wall and math.floor((wall - step) / step) * step or 0
     local net = math.floor(relist * (1 - cut))
     local profit = n * net - cost
-    if profit > 0 and R.Makes(lv.price, net) and (not best or profit > best.profit) then
+    if wall and profit > 0 and R.Makes(lv.price, net) and (not best or profit > best.profit) then
       local copy = {}
       for i, x in ipairs(ladder) do copy[i] = { price = x.price, qty = x.qty } end
       best = { n = n, cost = cost, top = lv.price, relist = relist, net = net, worth = n * net, profit = profit,
@@ -504,6 +534,9 @@ function R.TipLines(row)
     if k.days then add("History", k.days .. (k.days == 1 and " day" or " days"), k.days < R.USUAL_DAYS and "warn" or nil) end
     if k.sold then add("Sells a day", tostring(math.floor(k.sold + 0.5)), k.sold < R.SELLS and "warn" or nil)
     else add("Sells a day", "not known", "warn") end
+    if k.saleHours then
+      add("Hours with sales", k.saleHours .. " of " .. k.watchedHours, k.saleHours <= R.BURST and "warn" or nil)
+    end
     if k.hrs then add("Watched", math.floor(k.hrs + 0.5) .. " h", k.hrs < R.HRS and "warn" or nil) end
     if k.supply then
       add("Listed vs yesterday", (k.supply > 0 and "+" or "") .. k.supply .. "%", R.SupplyUp(k.supply) and "warn" or nil)

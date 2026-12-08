@@ -257,6 +257,39 @@ check(stone["Sells a day"] and stone["Sells a day"][1] == "2" and stone["Sells a
 check(stone["Watched"] and stone["Watched"][1] == "4 h" and stone["Watched"][2] == "warn", "4 hours watched, in yellow")
 check(stone["Listed vs yesterday"] and stone["Listed vs yesterday"][1] == "+20%" and stone["Listed vs yesterday"][2] == "warn",
   "20% more listed than yesterday, in yellow")
+-- the Forge's hours: sales in only one hour of the week read as a burst, in yellow
+local HOURS = {}
+for k = 1, 168 do HOURS[k] = 0 end
+HOURS[150] = 9.8
+local realHours, realCover = MW.ForgeHours, MW.ForgeCover
+MW.ForgeHours = function(id) if id == 203 then return 36000, HOURS, 11 end end
+MW.ForgeCover = nil
+local function hoursLine()
+  R.Clear()
+  MW.AH.Deliver("commodity", 203, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
+  Advance(0.5)
+  for _, x in ipairs(R.Row(203) and R.TipLines(R.Row(203)) or {}) do if x[1] == "Hours with sales" then return x[2], x[3] end end
+end
+local hv, ht = hoursLine()
+check(hv == "1 of 168" and ht == "warn", "sales in 1 hour of 168: in yellow (got " .. tostring(hv) .. ")")
+-- only the hours the Forge watched count (its cover: 0 unwatched)
+local MARKS = {}
+for k = 1, 168 do MARKS[k] = k > 120 and 2 or 0 end
+MW.ForgeCover = function() return 36000, MARKS end
+hv, ht = hoursLine()
+check(hv == "1 of 48" and ht == "warn", "of the 48 hours watched (got " .. tostring(hv) .. ")")
+-- two hours: still a burst; three: plain
+HOURS[140] = 1
+hv, ht = hoursLine()
+check(hv == "2 of 48" and ht == "warn", "2 hours: a burst")
+HOURS[130] = 1
+hv, ht = hoursLine()
+check(hv == "3 of 48" and ht == nil, "3 hours: plain (got " .. tostring(ht) .. ")")
+-- a sale in an hour nobody watched isn't counted
+HOURS[10] = 5
+hv = hoursLine()
+check(hv == "3 of 48", "an unwatched hour's sales left out (got " .. tostring(hv) .. ")")
+MW.ForgeHours, MW.ForgeCover = realHours, realCover
 -- up 10% or less, or down: shown plain
 DAYS[203] = { { 100, 5000, 200 }, { 101, 5000, 220 } }
 check(R.Supply(203) == 10 and not R.SupplyUp(10) and R.SupplyUp(11), "up 10% is plain, 11% yellow")
