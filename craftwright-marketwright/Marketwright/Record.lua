@@ -31,6 +31,11 @@ local K_FORGE_ASK, K_FORGE = "f", "F"   -- "what I have of the Forge's figures",
 -- Feedback (/mw feedback): a guildmate's note, and the collector's "got it". New kinds, so copies from before simply
 -- don't hear them; nothing they send changed.
 local K_NOTE, K_NOTE_GOT = "B", "b"
+-- A guildmate's sweeps and searches, held for the collector like its scans (Y), and the collector's "got it" (y). The
+-- owner, 7 Dec 2026, on hearing only the collector's own sweeps reached the Forge: "literally i thought we would make
+-- their scans save to load to me", "like literally so high value". Copies from before don't send them or hear them.
+local K_HELD_B, K_GOT_B = "Y", "y"
+Record.HELD_B_MAX = 1024 * 1024   -- bytes of packed batches a guildmate holds; past this the oldest go
 Record.NOTE_MAX = 400       -- characters of one note
 Record.NOTES_HELD = 20      -- a guildmate's notes waiting for a collector
 Record.NOTES_KEPT = 200     -- the collector's, newest kept (the Forge keeps the saved file whole)
@@ -63,11 +68,16 @@ end
 Record.Outbox = Outbox
 
 -- A batch: a header line, then lines. Packed as Marketwright packs a scan.
+local HoldBatch
 function Record.Add(k, header, lines, by)
-  if not Record.Collector() then return nil end
+  local body = type(lines) == "table" and table.concat(lines, "\n") or (lines or "")
+  if not Record.Collector() then
+    -- anyone else: a sweep or searches held for the collector (Record.SendHeldB)
+    if k == "w" or k == "q" then return HoldBatch(k, header, body) end
+    return nil
+  end
   local o = Outbox()
   if not o then return nil end
-  local body = type(lines) == "table" and table.concat(lines, "\n") or (lines or "")
   local enc, data = I.Pack(header .. "\n" .. body)
   o.seq = o.seq + 1
   o.b[#o.b + 1] = { n = o.seq, k = k, t = I.Now(), by = by or MW.Me(), enc = enc, data = data }
@@ -135,7 +145,7 @@ Record.SWEEP_SHRINK_MIN = 0.5     -- but a list doesn't halve in a session: unde
 
 -- c: a sweep's items; whole: it went to the end of the list
 local function Write(c, whole)
-  if not (c and Record.Collector()) then return end
+  if not c then return end
   local n = Count(c.items)
   if n == 0 then return end
   if whole and wholeN and n < wholeN * Record.SWEEP_SHORT then
@@ -181,7 +191,7 @@ function Record.SweepCut()
 end
 
 function Record.Looked(ids, kind)
-  if kind ~= "browse" or not Record.Collector() then return end
+  if kind ~= "browse" then return end
   local A = MW.AH
   local at, pages
   if A and A.Sweeping then at, pages = A.Sweeping() end
@@ -222,11 +232,13 @@ function Record.FlushSearches()
 end
 
 function Record.Searched(kind, id, ls, full)
-  if not (full and id and Record.Collector()) then return end
+  if not (full and id) then return end
   local text = RowsText(ls or {})
   local now = I.Now()
   if lastRows[id] == text then
-    -- nothing changed: "=", so the Forge counts the time as watched with nothing sold
+    -- nothing changed: "=", so the Forge counts the time as watched with nothing sold. Only the collector's: the
+    -- Forge reads "=" as the same as that item's last search from anyone, and a guildmate's last isn't always that
+    if not Record.Collector() then return end
     if now - (lastLine[id] or 0) < Record.SAME_EVERY then return end
     text = "="
   else
@@ -311,6 +323,71 @@ function Record.SendHeld()
   sending = h.t
   S.SendLater(K_HELD, tostring(h.t), function() return text end)
   I.Log("record: sending a held scan (%d of %d) to %s", 1, #d.held, Short(collector))
+end
+
+-- A guildmate's sweep or searches: held, packed, until the collector says it has them. "k\tn\nheader\nlines".
+local sendingB   -- the held batch on its way (its number)
+HoldBatch = function(k, header, body)
+  local d = DB()
+  if not d then return nil end
+  local hb = type(d.heldB) == "table" and type(d.heldB.b) == "table" and d.heldB or { seq = 0, b = {}, bytes = 0 }
+  d.heldB = hb
+  hb.seq = (hb.seq or 0) + 1
+  local enc, data = I.Pack(k .. "\t" .. hb.seq .. "\n" .. header .. "\n" .. body)
+  hb.b[#hb.b + 1] = { n = hb.seq, by = MW.Me(), enc = enc, data = data }
+  hb.bytes = (hb.bytes or 0) + #data
+  while hb.bytes > Record.HELD_B_MAX and #hb.b > 1 do
+    local x = table.remove(hb.b, 1)
+    hb.bytes = hb.bytes - #x.data
+  end
+  Record.SendHeldB()
+  return hb.seq
+end
+
+function Record.SendHeldB()
+  local S, d = MW.Sync, DB()
+  local hb = d and type(d.heldB) == "table" and d.heldB
+  if not (S and S.SendLater and hb and type(hb.b) == "table" and hb.b[1]) then return end
+  if Record.Collector() or not collector or not collectorAt or GetTime() - collectorAt > Record.ANNOUNCE * 2 then return end
+  local h = hb.b[1]
+  if sendingB == h.n then return end
+  local text = I.Unpack(h.enc, h.data)
+  if not text then
+    table.remove(hb.b, 1)
+    hb.bytes = (hb.bytes or 0) - #(h.data or "")
+    return Record.SendHeldB()
+  end
+  sendingB = h.n
+  local by = h.by or MW.Me()
+  S.SendLater(K_HELD_B, Short(by) .. "@" .. h.n, function() return by .. "\t" .. text end)
+end
+
+-- The collector: a guildmate's sweep or searches into the outbox, under their name, and "got it".
+local function GotHeldB(sender, text)
+  if not Record.Collector() then return end
+  local by, k, n, header, body = text:match("^([^\t]+)\t(%a)\t(%d+)\n([^\n]*)\n?(.*)$")
+  if not (by and (k == "w" or k == "q")) then return end
+  Record.Add(k, header, body, by)
+  local S = MW.Sync
+  if S and S.Send then S.Send(K_GOT_B, Short(by) .. "@" .. n, function() return by .. "\t" .. n end) end
+end
+
+local function GotAckB(_, text)
+  local name, n = text:match("^([^\t]+)\t(%d+)$")
+  n = tonumber(n)
+  local d = DB()
+  local hb = d and type(d.heldB) == "table" and d.heldB
+  if not (name and n and hb and type(hb.b) == "table") then return end
+  for i, h in ipairs(hb.b) do
+    local by = h.by or MW.Me()
+    if h.n == n and (name == by or name == Short(by)) then
+      table.remove(hb.b, i)
+      hb.bytes = (hb.bytes or 0) - #(h.data or "")
+      if sendingB == n then sendingB = nil end
+      Record.SendHeldB()
+      return
+    end
+  end
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -399,8 +476,9 @@ end
 local function GotCollect(sender, text)
   if text ~= MW.MarketKey() then return end
   collector, collectorAt = sender, GetTime()
-  sending = nil   -- whatever was on its way may not have reached them: from the oldest again
+  sending, sendingB = nil, nil   -- whatever was on its way may not have reached them: from the oldest again
   Record.SendHeld()
+  Record.SendHeldB()
   Record.AskForge()
   Record.SendNotes()
   if MW.Errors then pcall(MW.Errors.Send, true) end   -- errors the add-ons caught (Errors.lua), the same way
@@ -585,6 +663,8 @@ function Record.Start()
     S.Register(K_FORGE, GotForge)
     S.Register(K_NOTE, GotNote)
     S.Register(K_NOTE_GOT, GotNoteAck)
+    S.Register(K_HELD_B, GotHeldB)
+    S.Register(K_GOT_B, GotAckB)
   end
   if Record.Collector() then
     I.Log("record: collecting for the Forge (outbox %d batches)", #(Outbox() and Outbox().b or {}))
@@ -608,4 +688,4 @@ ev:SetScript("OnEvent", function(_, e)
 end)
 
 -- for tests
-function Record.Reset() wholeN, shortN, shortRun = nil, nil, 0 cur, base, lastRows, lastLine, qlines, qfirst, qlast, recorded, collector, collectorAt, sending = nil, nil, {}, {}, {}, nil, nil, {}, nil, nil, nil end
+function Record.Reset() wholeN, shortN, shortRun = nil, nil, 0 cur, base, lastRows, lastLine, qlines, qfirst, qlast, recorded, collector, collectorAt, sending, sendingB = nil, nil, {}, {}, {}, nil, nil, {}, nil, nil, nil, nil end
