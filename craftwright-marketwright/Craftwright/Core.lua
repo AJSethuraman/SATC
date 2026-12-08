@@ -542,7 +542,8 @@ function CW.LearnForMoney(row)
   for _, c in ipairs(row.who or {}) do if c.me then me = c end end
   if not me then
     local who = row.who and row.who[1]
-    local text = (who and who.name or "Another character") .. " can learn that: log on there to go and learn it"
+    local text = (who and not who.mine and who.name) and ((who.name:gsub("%-.*$", "")) .. " can learn that: tell them")
+      or ((who and who.name or "Another character") .. " can learn that: log on there to go and learn it")
     CW.Msg(text, "warn")
     if UIErrorsFrame then UIErrorsFrame:AddMessage(text, 1, 0.8, 0.25) end
     return

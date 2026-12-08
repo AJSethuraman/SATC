@@ -213,4 +213,32 @@ MW.NoteBrowse({ { itemKey = { itemID = 2853, itemLevel = 0, itemSuffix = 0 }, mi
 Advance(1)
 rowB = visible(2853)
 check(rowB and rowB.row.listed == 12, "up now what the list shows (got " .. tostring(rowB and rowB.row.listed) .. ")")
+-- a guildmate picked: what they could learn, from the recipes their copy sent (the owner, 8 Dec 2026: "I want to
+-- track to learn for them"). Gizmo: a blacksmith at 60 who knows the bracers; Fuse: at 40, knows nothing
+local realGuild = MW.Crafters.Guild
+MW.Crafters.Guild = function()
+  return { { name = "Gizmo", by = "Gizmo", profs = { Blacksmithing = 60 }, known = { [2663] = true } },
+           { name = "Fuse", by = "Fuse", profs = { Blacksmithing = 40 }, known = {} } }
+end
+local G = byItem(P.Find("guild", nil, "Gizmo", true))
+check(G[9999] and G[9999].who[1].name == "Gizmo" and not G[9999].blocked, "Gizmo can learn the breastplate (got " .. tostring(G[9999] and G[9999].who[1].name) .. ")")
+check(G[9261] and not G[2853], "the buckle too; not the bracers Gizmo knows")
+check(G[9262] and CW.Profit.BlockedText(G[9262].blocked) == "Needs skill 70 (Gizmo's at 60)", "above Gizmo's skill: said by name (got "
+  .. tostring(G[9262] and CW.Profit.BlockedText(G[9262].blocked)) .. ")")
+-- a guildmate's row, clicked: who to tell, and nothing set going here
+local said
+local realMsg = CW.Msg
+CW.Msg = function(text) said = text end
+CW.LearnForMoney(G[9999])
+CW.Msg = realMsg
+check(said == "Gizmo can learn that: tell them" and not CW.Job(), "clicked: tell Gizmo (got " .. tostring(said) .. ")")
+-- the whole guild in scope: a recipe nobody knows lists who could learn it, a guildmate among them
+local W = byItem(P.Find("guild", nil, nil, true))
+check(not W[9999] and not W[2853], "the guild: nothing anyone knows (the breastplate, learned above; the bracers)")
+local bn = {}
+for _, c in ipairs(W[9261] and W[9261].who or {}) do bn[c.name] = true end
+check(bn.Hammer and bn.Gizmo and not bn.Fuse, "the buckle: you and Gizmo could learn it, Fuse at 40 can't yet")
+-- the alt's pants: still yours to learn with the guild in scope
+check(W[4343] and W[4343].who[1].name == "Stickler", "your alt's pants still there")
+MW.Crafters.Guild = realGuild
 print(fails == 0 and "MONEY LEARN OK" or ("MONEY LEARN FAILS " .. fails))

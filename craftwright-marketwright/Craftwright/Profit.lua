@@ -68,7 +68,7 @@ function P.Blocked(c, skill, at, lv)
     -- not read: at least the rank their skill is in
     for _, t in ipairs(P.TIERS) do if t.cap >= rank then cap = t.cap break end end
   end
-  local out = { skill = at, have = rank, level = e.level }
+  local out = { skill = at, have = rank, level = e.level, who = (not c.me) and c.name or nil }
   if not (cap and cap >= at) then
     for _, t in ipairs(P.TIERS) do
       if t.cap >= at and not (cap and t.cap <= cap) then out.rank = t break end
@@ -81,12 +81,14 @@ end
 function P.BlockedText(b)
   if not b then return nil end
   if b.source then return "Nobody you know of sells it: a drop or a quest" end
+  -- another character's or a guildmate's: said by name ("Based Gaymer's at 150")
+  local they = b.who and ((b.who:gsub("%-.*$", "")) .. "'s") or "you're"
   if b.rank then
     local lvl = b.rank.level
     local low = b.level and b.level < lvl
-    return "Needs " .. b.rank.name .. " (level " .. lvl .. (low and (", you're " .. b.level) or "") .. ") and skill " .. b.skill
+    return "Needs " .. b.rank.name .. " (level " .. lvl .. (low and (", " .. they .. " " .. b.level) or "") .. ") and skill " .. b.skill
   end
-  return "Needs skill " .. b.skill .. " (you're at " .. b.have .. ")"
+  return "Needs skill " .. b.skill .. " (" .. they .. " at " .. b.have .. ")"
 end
 
 function P.Crafters(scope)
@@ -596,8 +598,8 @@ end
 -- Every craft in scope that makes money: { figures..., who = { crafters }, day } best first. A day's worth is what
 -- a day's sales of it bring in (sales a day times profit each); for a cooldown, one craft a day for each who has it.
 -- person (optional): one crafter's name in scope, only their recipes; a guildmate's are priced buying every material.
--- learn: instead, the recipes your characters in scope could learn now (their skill is up to it) that none of them
--- knows, each with how it's learned and what that costs (row.learn = { cost, src }, row.payback in days of sales).
+-- learn: instead, the recipes the crafters in scope could learn now (their skill is up to it) that none of them
+-- knows (yours, your characters', and with the guild in scope a guildmate's, from the recipes their copy sent), each with how it's learned and what that costs (row.learn = { cost, src }, row.payback in days of sales).
 function P.Find(scope, minPerDay, person, learn)
   minPerDay = minPerDay or 0.5
   local crafters = P.Crafters(scope)
@@ -633,20 +635,21 @@ function P.Find(scope, minPerDay, person, learn)
     learnable, blocked = {}, {}
     local learners, near = {}, {}
     local lv = P.Levels()
+    -- anyone in scope, a guildmate too: what they could learn is what Craftwright is for when one of the guild runs it
+    -- (the owner, 8 Dec 2026: "I want to track to learn for them"). It was your characters only, so a guildmate
+    -- picked showed nothing, and their Unsanctified Grenade, unreported and at +1g 30s each, looked known.
     for _, c in ipairs(crafters) do
-      if c.me or c.mine then
-        for skill in pairs(c.profs or {}) do
-          local ok, list = pcall(CW.K.Known.Recipes, skill)
-          for _, r in ipairs(ok and list or {}) do
-            local sp = r.spell
-            if sp and not who[sp] and not (r.item and makers[r.item]) and not cd[sp] then
-              local b = P.Blocked(c, skill, CW.K.Level.LearnAt(sp) or r.yellow or 0, lv)
-              if not b then
-                learners[sp] = learners[sp] or {}
-                table.insert(learners[sp], c)
-              elseif not near[sp] or b.skill - b.have < near[sp][2].skill - near[sp][2].have then
-                near[sp] = { c, b }
-              end
+      for skill in pairs(c.profs or {}) do
+        local ok, list = pcall(CW.K.Known.Recipes, skill)
+        for _, r in ipairs(ok and list or {}) do
+          local sp = r.spell
+          if sp and not who[sp] and not (r.item and makers[r.item]) and not cd[sp] then
+            local b = P.Blocked(c, skill, CW.K.Level.LearnAt(sp) or r.yellow or 0, lv)
+            if not b then
+              learners[sp] = learners[sp] or {}
+              table.insert(learners[sp], c)
+            elseif not near[sp] or b.skill - b.have < near[sp][2].skill - near[sp][2].have then
+              near[sp] = { c, b }
             end
           end
         end
