@@ -131,6 +131,36 @@ check(b and b[1] and b[1].id == 201 and b[1].n == 20 and b[1].paid == 40000 and 
 check(FL.FlipBook().life.bought == 0, "not counted as a vendor flip")
 check(FL.S.msg and FL.S.msg.text:find("to relist at 44s 99c", 1, true), "it says so (got " .. tostring(FL.S.msg and FL.S.msg.text) .. ")")
 
+-- a little dearer when the price comes: still bought while it makes your least
+R.Clear()
+MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
+Advance(0.5)
+row = R.Row(201)
+AHCALLS = {}
+FL.Press(false) Advance(0.1)
+FireEvent("COMMODITY_PRICE_UPDATED", 2001, 40020) Advance(0.5)
+check(FL.S.quote and FL.S.quote.total == 40020, "1c each dearer: still to pay")
+a = FL.Action()
+check(a and a.kind == "confirm" and a.sub:find("+4g 54s", 1, true), "for what it makes now (got " .. tostring(a and a.sub) .. ")")
+FL.CancelPurchase()
+-- dearer than leaves your least: not bought (it makes 4g 54s 80c at 4g; at 7g 54s 81c it makes 99s 99c)
+R.Clear()
+MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
+Advance(0.5)
+row = R.Row(201)
+AHCALLS = {}
+FL.Press(false) Advance(0.1)
+FireEvent("COMMODITY_PRICE_UPDATED", 3774, 75481) Advance(0.5)
+check(FL.S.quote == nil and FL.S.msg and FL.S.msg.text:find("makes under 1g", 1, true), "1c under your least: not bought (got "
+  .. tostring(FL.S.msg and FL.S.msg.text) .. ")")
+R.Clear()
+MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
+Advance(0.5)
+FL.Press(false) Advance(0.1)
+FireEvent("COMMODITY_PRICE_UPDATED", 3774, 75480) Advance(0.5)
+check(FL.S.quote and FL.S.quote.total == 75480, "exactly your least: still to pay")
+FL.CancelPurchase()
+
 -- dearer when the price comes: not bought
 R.Clear()
 MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
@@ -139,7 +169,7 @@ row = R.Row(201)
 check(row and FL.FlipIsReady(row), "ready again")
 AHCALLS = {}
 FL.Press(false) Advance(0.1)
-FireEvent("COMMODITY_PRICE_UPDATED", 2500, 50000) Advance(0.5)
+FireEvent("COMMODITY_PRICE_UPDATED", 4000, 80000) Advance(0.5)
 local cancelled = false
 for _, c in ipairs(AHCALLS) do if c[1] == "cancel" then cancelled = true end end
 check(cancelled and FL.S.quote == nil and not row.live, "dearer than the search found: not bought, checked again on a press")

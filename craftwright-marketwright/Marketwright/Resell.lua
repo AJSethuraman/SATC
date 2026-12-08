@@ -153,6 +153,12 @@ function R.Plan(ls, ref, o)
   return best
 end
 
+-- The least a resell must make, after the cut.
+function R.Least()
+  local d = F.DB() or {}
+  return d.resellMin or F.DEFAULTS.resellMin
+end
+
 -- The share of your gold one buy may spend, in %: the setting, or the default; false when there's no limit.
 function R.Share()
   local d = F.DB() or {}
@@ -204,7 +210,7 @@ function R.Opts(id)
   local share = R.Share()
   local budget = share and math.floor(money * share / 100) or money
   if d.resellMax then budget = math.min(budget, d.resellMax) end
-  return { step = step, budget = budget, min = d.resellMin or F.DEFAULTS.resellMin }
+  return { step = step, budget = budget, min = R.Least() }
 end
 
 ---------------------------------------------------------------------------------------------------------------------

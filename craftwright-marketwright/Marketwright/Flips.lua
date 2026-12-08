@@ -1214,7 +1214,7 @@ function F.FlipDo(row)
     F.StartPurchase(row.id, n, pay)
     if S.quote then
       S.quote.flip = { row = row, worth = row.sell * n, expect = pay, part = part or nil, all = row.live.n, allCost = row.live.cost,
-                       resell = row.kind == "resell" or nil }
+                       resell = row.kind == "resell" or nil, least = row.kind == "resell" and MW.Resell.Least() or nil }
     end
   else
     a.bids = (a.bids or 0) + 1
@@ -1907,12 +1907,16 @@ On("COMMODITY_PRICE_UPDATED", function(unit, total)
   -- bought only at what the check found (or less), so every unit is one a vendor pays more for. Any dearer (some sold
   -- since, and the game fills the rest from listings above them) and it isn't bought.
   local fl = q.flip
-  if fl and (total >= fl.worth or total > fl.expect) then
+  local dear = fl and (total >= fl.worth or total > fl.expect)
+  -- a resell: a little dearer than its search found is still bought, while it makes your least. The owner, 8 Dec
+  -- 2026, on refusing 1c over: "if it went up by like 1c is it a big deal for this? i question it"
+  if fl and fl.resell then dear = fl.worth - total < (fl.least or 0) end
+  if dear then
     local again = Recheck(fl.row)
     Log("flip: %d x %d quoted %s (checked at %s, a vendor pays %s): not bought", q.n, q.id, Money(total),
       Money(fl.expect), Money(fl.worth))
-    F.CancelPurchase(total >= fl.worth and (fl.resell and "Dearer now than it resells for. Not bought."
-      or "Dearer now than a vendor pays. Not bought.")
+    F.CancelPurchase(fl.resell and ("Dearer now: makes under " .. Money(fl.least or 0) .. ". Not bought.")
+      or total >= fl.worth and "Dearer now than a vendor pays. Not bought."
       or (fl.direct and "Not worth it at today's prices. Press to check." or (again
       and "Some sold since the check. Checking again." or "Some sold since the check. Click to check again.")))
     F.Changed()
