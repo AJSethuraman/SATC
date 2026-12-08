@@ -57,6 +57,9 @@ end
 local function DB() return F.DB() end
 
 function F.On() local d = DB() return d ~= nil and d.on == true and MW.On() end
+-- Vendor flips on, or resell (Resell.lua): either keeps the panel, the watch and the checks going.
+local function ResellOn() return MW.Resell and MW.Resell.On() or false end
+function F.AnyOn() return F.FlipsOn() or ResellOn() end
 
 ---------------------------------------------------------------------------------------------------------------------
 -- Helpers
@@ -663,6 +666,7 @@ end
 -- That, or a sweep's find waiting to be checked: the sales-measuring rotation waits for these.
 function F.Waiting()
   if F.Busy() then return true end
+  if ResellOn() and MW.Resell.HotNext() then return true end
   if not F.FlipsOn() then return false end
   for _, t in pairs(S.flipHot or {}) do if GetTime() - t <= F.HOT_KEEP then return true end end
   return false
@@ -720,7 +724,7 @@ local function NoteWait(due, w)
 end
 
 function F.PumpFlipWatch()
-  if not (AHOpen() and DB() and F.FlipsOn()) then
+  if not (AHOpen() and DB() and F.AnyOn()) then
     S.watch, S.waitFrom, S.waitLogged = nil, nil, nil
     F.FlipSweep()   -- flips off: the sweeps still go, for measuring
     return
@@ -730,7 +734,7 @@ function F.PumpFlipWatch()
   if not w or GetTime() - w.built > WATCH_LIST then
     -- worked out again each minute, carrying on from where it was: from the top each time, a long list's end was never
     -- reached (224 watched, about one search a second)
-    w = { list = F.FlipWatchList(), i = w and w.i or 0, built = GetTime(), next = (w and w.next) or 0, seen = w and w.seen or 0,
+    w = { list = F.FlipsOn() and F.FlipWatchList() or {}, i = w and w.i or 0, built = GetTime(), next = (w and w.next) or 0, seen = w and w.seen or 0,
           fast = {}, isFast = {}, fi = w and w.fi or 0, lastGT = w and w.lastGT, lastId = w and w.lastId }
     for _, id in ipairs(w.list) do if F.IsCloth(id) then w.fast[#w.fast + 1], w.isFast[id] = id, true end end
     S.watch = w
@@ -741,16 +745,19 @@ function F.PumpFlipWatch()
   if w.cur or GetTime() < w.next then return end
   local hot = F.FlipHotNext()
   local rowNext = not hot and F.FlipRowNext()
-  if not hot and not rowNext and #w.list == 0 then return end
+  -- a resell the sweep found: after vendor flips, before the watch list
+  local resell = not (hot or rowNext) and MW.Resell and MW.Resell.HotNext()
+  if not hot and not rowNext and not resell and #w.list == 0 then return end
   -- a press, or another add-on's, goes first; the full scan before anything in the background
   if F.Busy() or F.Held(true) then return end
   if GetTime() < (S.bgNext or 0) or F.BgWait() then return end
   if MW.ScanFirst and MW.ScanFirst() then return end
   if not AHReady() or (MW.AH.Busy and MW.AH.Busy()) then return end
-  local id = hot or rowNext
+  local id = hot or rowNext or resell
   if id and S.waitLogged then Log("flips: the check went after %d s", math.floor(GetTime() - S.waitFrom)) end
   if id then S.waitFrom, S.waitLogged = nil, nil end
   if hot then S.flipHot[hot] = nil
+  elseif resell then MW.Resell.Searching(resell)
   elseif rowNext then
     S.flipAuto = S.flipAuto or {}
     S.flipAuto[rowNext] = GetTime()
@@ -842,7 +849,7 @@ end
 -- sweeping on all clients but the actual flip module is not on by default - data collection is good". With flips on,
 -- anything in it listed under what a vendor pays (by a click's worth) is searched next, ahead of the watch list.
 function F.SweepsOn()
-  return F.FlipsOn() or (MW.Demand and MW.Demand.On and MW.Demand.On()) and true or false
+  return F.AnyOn() or (MW.Demand and MW.Demand.On and MW.Demand.On()) and true or false
 end
 function F.FlipSweep()
   local A = MW.AH
@@ -890,16 +897,16 @@ end
 -- What a sweep's next page waits for (MW.AH.SweepMore), or nil: a check, price or buy of ours out, a flip ready for
 -- your press (so the press goes at once), or one waiting for its check.
 function F.SweepHold()
-  if not (AHOpen() and DB() and F.FlipsOn()) then return nil end
+  if not (AHOpen() and DB() and F.AnyOn()) then return nil end
   if S.checking or S.quote or S.flipBuy or S.flipWant then return "a check or buy of ours" end
-  if F.FlipBestReady() then return "a flip ready to buy" end
+  if F.FlipBestReady() or (ResellOn() and MW.Resell.Best()) then return "a flip ready to buy" end
   if F.CheckDue() then return "a flip's check" end
   return nil
 end
 
 function F.CheckDue()
-  if not (AHOpen() and DB() and F.FlipsOn()) then return false end
-  return (F.FlipHotNext() or F.FlipRowNext()) and true or false
+  if not (AHOpen() and DB() and F.AnyOn()) then return false end
+  return (F.FlipHotNext() or F.FlipRowNext() or (ResellOn() and MW.Resell.HotNext())) and true or false
 end
 
 -- The sweep's find waiting longest (none older than F.HOT_KEEP).
@@ -1008,6 +1015,7 @@ end
 -- A check of one flip came back: what's under the vendor price now, and what a press buys. Your own listings don't
 -- count. An item auction is bought whole (or one of a group of a non-stacking item), the one that makes most first.
 function F.FlipLive(row, kind, ls, go, quiet)
+  if row.kind == "resell" then return MW.Resell.Live(row, kind, ls, go, quiet) end
   -- the price from the game this session, or nothing is under it: a remembered one cost the owner gold, 7 Dec 2026
   local sell = F.SellFresh(row.id) and F.SellPrice(row.id) or 0
   if sell == 0 and not F.Refused(row.id) then F.WantSellPrice(row.id, F.FlipPricesIn) end
@@ -1066,7 +1074,9 @@ function F.FlipLive(row, kind, ls, go, quiet)
     F.FlipSeen(row.id)
     -- the one that makes most is what a press buys
     local fr = S.flipReady
-    if not (quiet and fr and fr ~= row and fr.live and GetTime() - fr.live.at < FLIP_FRESH and (fr.profit or 0) >= row.profit) then
+    -- a vendor flip goes before a resell (Resell.lua)
+    if not (quiet and fr and fr ~= row and fr.kind ~= "resell" and fr.live and GetTime() - fr.live.at < FLIP_FRESH
+            and (fr.profit or 0) >= row.profit) then
       S.flipReady = row
     end
     -- a stackable checked by a press: its price is asked for straight away (paid by itself when the game allows)
@@ -1108,7 +1118,7 @@ end
 -- vendor price: the quote is the check (bought only if a vendor still pays your minimum more than it costs). n, cost,
 -- worth; nil when it can't. The owner, 5 Dec 2026: "why do i have to check then buy".
 function F.FlipDirect(row)
-  if not row or row.noDirect or row.done or row.gone or not (row.n and row.n > 0 and row.cost) then return nil end
+  if not row or row.kind == "resell" or row.noDirect or row.done or row.gone or not (row.n and row.n > 0 and row.cost) then return nil end
   local b = S.books[row.id]
   local commodity = b and b.commodity
   if commodity == nil and C_AuctionHouse and C_AuctionHouse.GetItemKeyInfo and C_AuctionHouse.MakeItemKey then
@@ -1203,7 +1213,8 @@ function F.FlipDo(row)
   if row.live.kind == "commodity" then
     F.StartPurchase(row.id, n, pay)
     if S.quote then
-      S.quote.flip = { row = row, worth = row.sell * n, expect = pay, part = part or nil, all = row.live.n, allCost = row.live.cost }
+      S.quote.flip = { row = row, worth = row.sell * n, expect = pay, part = part or nil, all = row.live.n, allCost = row.live.cost,
+                       resell = row.kind == "resell" or nil }
     end
   else
     a.bids = (a.bids or 0) + 1
@@ -1291,6 +1302,7 @@ function F.FlipNext()
   if not row then
     for _, r in ipairs(S.flips and S.flips.rows or {}) do if not (r.done or r.gone) then row = r break end end
   end
+  if not row and ResellOn() then row = MW.Resell.Next() end   -- a resell: the ready one, else the next to check
   if not row then return nil end
   local out = { row = row }
   local fb = S.flipBuy
@@ -1351,8 +1363,10 @@ function F.Action()
     if not q.total then return { kind = "busy", label = "Getting a price", sub = q.n .. " " .. name, id = q.id } end
     if q.auto then return { kind = "busy", label = "Buying " .. q.n .. " " .. name, sub = "Paying " .. Money(q.total) .. ": " .. q.n .. " " .. name, id = q.id } end
     local worth = q.flip and q.flip.worth or q.total
+    local p = q.flip and q.flip.resell and q.flip.row.plan
     return { kind = "confirm", label = "Pay " .. Money(q.total) .. ": " .. q.n .. " " .. name,
-             sub = "A vendor pays " .. Money(worth) .. ": +" .. Money(worth - q.total) .. ". Click to buy.",
+             sub = p and ("Relist at " .. Money(p.relist) .. ": +" .. Money(worth - q.total) .. ". Click to buy.")
+               or ("A vendor pays " .. Money(worth) .. ": +" .. Money(worth - q.total) .. ". Click to buy."),
              id = q.id, run = F.ConfirmPurchase, key = false }
   end
   if S.checking then
@@ -1377,8 +1391,9 @@ function F.Action()
     local n, pay, worth, _, part = F.FlipOffer(fr)
     if n and n > 0 then
       local all = fr.live and fr.live.kind == "commodity" and part and fr.live.n
+      local p = fr.kind == "resell" and fr.plan
       return { kind = "confirm", label = "Buy " .. n .. (all and (" of " .. all) or "") .. " " .. F.ItemName(fr.id) .. " for " .. Money(pay),
-               sub = part and ("What your gold buys. A vendor pays " .. Money(worth) .. ": +" .. Money(worth - pay))
+               sub = p and ("Relist at " .. Money(p.relist) .. ": +" .. Money(worth - pay)) or part and ("What your gold buys. A vendor pays " .. Money(worth) .. ": +" .. Money(worth - pay))
                  or ("A vendor pays " .. Money(worth) .. ": +" .. Money(worth - pay) .. ". Click to buy."),
                id = fr.id, run = function() F.FlipDo(fr) end }
     end
@@ -1832,7 +1847,11 @@ local function Answer(kind, id, ls, full)
     return
   end
   S.books[id] = { t = Now(), list = ls, commodity = kind == "commodity" }
-  if not F.On() then return end
+  if full and MW.Resell then
+    local ok, err = pcall(MW.Resell.Found, id, ls, kind)
+    if not ok then Log("resell: %s", tostring(err)) end
+  end
+  if not (F.On() or ResellOn()) then return end
   if flip then
     F.FlipLive(flip, kind, ls, chk.go)
     if chk.waited and flip.live then F.FlipPing(flip) end
@@ -1864,6 +1883,7 @@ On("AUCTION_HOUSE_CLOSED", function()
   F.CancelPurchase()
   S.checking, S.flipBuy, S.flipReady, S.flips, S.flipRun, S.watch = nil, nil, nil, nil, nil, nil
   S.flipAuto, S.flipWant, S.flipHeard, S.flipHot, S.panelClosed = nil, nil, nil, nil, nil
+  if MW.Resell then MW.Resell.Clear() end
   F.Changed()
 end)
 
@@ -1874,7 +1894,7 @@ local function Recheck(row)
   row.live = nil
   row.noDirect = true   -- what was seen is wrong now: the next press checks
   if S.flipAuto then S.flipAuto[row.id] = nil end
-  return F.FlipsOn()
+  return row.kind ~= "resell" and F.FlipsOn()   -- a resell isn't checked by itself: a press checks it
 end
 
 On("COMMODITY_PRICE_UPDATED", function(unit, total)
@@ -1889,14 +1909,16 @@ On("COMMODITY_PRICE_UPDATED", function(unit, total)
     local again = Recheck(fl.row)
     Log("flip: %d x %d quoted %s (checked at %s, a vendor pays %s): not bought", q.n, q.id, Money(total),
       Money(fl.expect), Money(fl.worth))
-    F.CancelPurchase(total >= fl.worth and "Dearer now than a vendor pays. Not bought."
+    F.CancelPurchase(total >= fl.worth and (fl.resell and "Dearer now than it resells for. Not bought."
+      or "Dearer now than a vendor pays. Not bought.")
       or (fl.direct and "Not worth it at today's prices. Press to check." or (again
       and "Some sold since the check. Checking again." or "Some sold since the check. Click to check again.")))
     F.Changed()
     return
   end
   local d = DB()
-  if not (d and d.confirmByClick) then
+  -- a resell is paid by a click, never by itself: it's gold put up on a price, not one a vendor pays for sure
+  if not (d and d.confirmByClick) and not (fl and fl.resell) then
     q.auto = true
     C_Timer.After(0.4, function()
       if S.quote == q and not q.confirmed then
@@ -1939,7 +1961,8 @@ On("COMMODITY_PURCHASE_SUCCEEDED", function()
   if not fl then return end
   local row = fl.row
   row.got, row.spent = (row.got or 0) + q.n, (row.spent or 0) + q.total
-  F.FlipNoteBuy(q.id, q.n, q.total)
+  if fl.resell then MW.Resell.Bought(row, q.n, q.total) else F.FlipNoteBuy(q.id, q.n, q.total) end
+  local where = fl.resell and row.plan and (" to relist at " .. Money(row.plan.relist)) or " at a vendor"
   Log("flip: bought %d x %d for %s", q.n, q.id, Money(q.total))
   local left = (fl.all or q.n) - q.n
   if fl.part and left > 0 then
@@ -1952,7 +1975,7 @@ On("COMMODITY_PURCHASE_SUCCEEDED", function()
   row.n, row.cost, row.profit = 0, 0, 0
   row.done, row.doneAt, row.live = true, Now(), nil
   if S.flipReady == row or not S.flipReady then S.flipReady = F.FlipBestReady() end
-  F.Msg("Bought " .. q.n .. " " .. F.ItemName(q.id) .. ": +" .. Money(fl.worth - q.total) .. " at a vendor", "good")
+  F.Msg("Bought " .. q.n .. " " .. F.ItemName(q.id) .. ": +" .. Money(fl.worth - q.total) .. where, "good")
 end)
 
 On("COMMODITY_PURCHASE_FAILED", function()

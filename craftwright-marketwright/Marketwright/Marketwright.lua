@@ -2354,6 +2354,8 @@ SlashCmdList.MARKETWRIGHT = function(msg)
     Say("measuring sales at the auction house: " .. (DB.measure ~= false and "on" or "off"))
   elseif (msg == "flip" or msg:match("^flips?%s") or msg == "flips") and MW.Flips then
     MW.Flips.Slash(msg)   -- vendor flips (Flips.lua): the list in chat, or on, off
+  elseif (msg == "resell" or msg:match("^resell%s")) and MW.Resell then
+    MW.Resell.Slash(msg)  -- resell (Resell.lua): on, off
   elseif msg == "log" then
     for _, l in ipairs(LOG) do Out(l) end
   elseif msg == "debug" then DB.debug = not DB.debug Say("debug " .. (DB.debug and "on" or "off"))
@@ -2396,7 +2398,7 @@ function MW.StatusLines()
   end
   out[#out + 1] = "/mw (this window)  ·  /mw status  ·  /mw price <item> (or right-click it at the AH, Ctrl+right-click anywhere)  ·  /mw sales  ·  /mw market  ·  /mw scan  ·  /mw chat <tab>  ·  /mw auto (scan when the AH opens: " .. (DB.autoScan and "on" or "off") .. ")  ·  /mw tip (tooltip: "
     .. (DB.tooltip and "on" or "off") .. ")  ·  /mw hp (Hammerprice's tooltip too: " .. (DB.keepHammerprice and "yes" or "no")
-    .. ")  ·  /mw flips (on, off)  ·  /mw feedback <text>  ·  /mw errors  ·  /mw log  ·  /mw on, off  ·  /mw minimap"
+    .. ")  ·  /mw flips (on, off)  ·  /mw resell (on, off)  ·  /mw feedback <text>  ·  /mw errors  ·  /mw log  ·  /mw on, off  ·  /mw minimap"
   return out
 end
 

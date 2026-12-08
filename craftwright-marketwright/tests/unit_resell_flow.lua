@@ -1,0 +1,202 @@
+-- Resell from end to end: a sweep sees a stackable far under its usual price, it's searched, the plan goes on the flips
+-- panel under Resell with the sound and a chat line, and Buy gets the game's price and pays on a click, never dearer
+-- than the search found. Vendor flips stay off throughout: resell works on its own.
+dofile(TEST_ROOT .. "/stubs.lua")
+ITEMS[201] = { name = "Example Herb", icon = 8, stack = 20, sell = 10 }
+ITEMS[202] = { name = "Slow Herb", icon = 8, stack = 20, sell = 10 }
+ITEMS[203] = { name = "Ore", icon = 8, stack = 20, sell = 10 }
+ITEMS[204] = { name = "Ring", icon = 8, stack = 1, sell = 10 }
+local SOUNDS = {}
+function PlaySound(s) SOUNDS[#SOUNDS + 1] = s return true, 1 end
+local CW = LoadAddon()
+FireEvent("ADDON_LOADED", "Craftwright")
+CraftwrightDB.autoTravel = false
+CraftwrightDB.autoRefresh = false
+FireEvent("PLAYER_LOGIN") Advance(0.1)
+local MW = Marketwright
+local FL, R = MW.Flips, MW.Resell
+local fails = 0
+local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) end end
+
+-- what the Forge and the history say: usually 50s for two weeks; the herb sells 40 a day, the slow one 2
+local USUAL = { [201] = { 5000, 14 }, [202] = { 5000, 14 }, [203] = { 5000, 3 }, [204] = { 5000, 14 } }
+MW.History.Get = function(id) local u = USUAL[id] if u then return u[1], nil, nil, u[2], "forge" end end
+local SOLD = { [201] = { 40, 18 }, [202] = { 2, 18 }, [203] = { 40, 18 }, [204] = { 40, 18 } }
+MW.ForgeSold = function(id) local s = SOLD[id] if s then return s[1], s[2], 0 end return nil, 0 end
+local DAYS = {}
+MW.ForgeDays = function(id) return DAYS[id] end
+C_AuctionHouse = C_AuctionHouse or {}
+C_AuctionHouse.GetItemKeyInfo = function() return { isCommodity = true } end
+C_AuctionHouse.SupportsCopperValues = function() return true end   -- commodities priced to the copper
+local SAID = {}
+local say = FL.Say
+FL.Say = function(msg) SAID[#SAID + 1] = msg say(msg) end
+
+-- off by default: nothing searched
+check(FL.DB().resell == false and not R.On(), "resell is off until turned on")
+SlashCmdList.MARKETWRIGHT("resell on")
+check(R.On() and not FL.FlipsOn(), "/mw resell on: on, vendor flips still off")
+
+FireEvent("AUCTION_HOUSE_SHOW") Advance(1)
+local function key(id) return { itemID = id, itemLevel = 0, itemSuffix = 0 } end
+-- a page of a sweep of ours (you browsing would hold our searches a few seconds)
+local sweeping
+local realSweeping = MW.AH.Sweeping
+MW.AH.Sweeping = function() if sweeping then return sweeping end return realSweeping() end
+local function browse(list)
+  local p = {}
+  for i, e in ipairs(list) do p[i] = { itemKey = key(e[1]), minPrice = e[2], totalQuantity = e[3] } end
+  sweeping = GetTime()
+  MW.NoteBrowse(p)
+  sweeping = nil
+end
+
+-- the sweep: the herb's lowest is 20s (40% of usual); the slow herb too but it sells 2 a day; the ore's usual price is
+-- from 3 days only
+AHCALLS = {}
+browse({ { 201, 2000, 250 }, { 202, 2000, 250 }, { 203, 2000, 250 }, { 204, 2000, 3 } })
+check(R.S.hot[201] and not R.S.hot[202] and not R.S.hot[203], "only the herb goes to be searched")
+check(not R.S.hot[204], "not one to a bag slot: only stacks are resold")
+Advance(2)
+check(AHCALLS[1] and AHCALLS[1][1] == "search" and AHCALLS[1][2] == 201, "searched next, with flips off (got "
+  .. tostring(AHCALLS[1] and AHCALLS[1][2]) .. ")")
+check(not R.S.hot[201], "and off the waiting list")
+-- a second look soon after doesn't search it again
+browse({ { 201, 2000, 250 } })
+check(not R.S.hot[201], "not again within 2 minutes")
+
+-- the search: 20 at 20s, 30 at 45s, 200 at 50s
+SOUNDS, SAID = {}, {}
+MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 }, { price = 5000, qty = 200 } }, true)
+Advance(0.5)
+local row = R.Row(201)
+check(row and row.kind == "resell" and row.n == 20 and row.cost == 40000 and row.profit == 45480, "a resell: 20 for 4g, +4g 54s 80c (got "
+  .. tostring(row and row.profit) .. ")")
+check(row and FL.FlipIsReady(row) and FL.S.flipReady == row, "ready, and what Buy does")
+check(#SOUNDS == 1, "the flip sound (got " .. #SOUNDS .. ")")
+check(SAID[1] and SAID[1]:find("20 Example Herb at 20s, usually 50s", 1, true) and SAID[1]:find("Relist at 44s 99c for +4g 54s.", 1, true),
+  "the chat line (got " .. tostring(SAID[1]) .. ")")
+
+-- the panel: open, titled Resell, a Resell heading and the row
+FL.UI.Render() Advance(0.1)
+check(FL.UI.Shown(), "the panel shows with only resell on")
+local function visible() local t = {} for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text then t[#t + 1] = fs.text end end return table.concat(t, " | ") end
+local txt = visible()
+check(txt:find("Example Herb", 1, true) and txt:find("+4g 54s", 1, true), "the row's name and profit (got " .. txt .. ")")
+check(select(2, txt:gsub("Resell", "")) >= 2, "the title and the heading say Resell")
+check(txt:find("Buy 20 Example Herb", 1, true), "the Buy button says what it buys")
+check(txt:find("1 resell  ", 1, true) and not txt:find("click to buy all", 1, true), "the sum says resell, and no buying them all")
+
+local cut = false
+for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text:find("%.%.%.$") then cut = true print("  cut: " .. fs.text) end end
+check(not cut, "nothing cut short")
+
+-- the tooltip: a label and a figure a line
+local tips = R.TipLines(row)
+local function tipHas(l, r) for _, x in ipairs(tips) do if x[1] == l and x[2] == r then return true end end return false end
+check(tipHas("Usual", "50s") and tipHas("Sells a day", "40"), "usual and sales a day")
+check(tipHas("At or under 20s", "20") and tipHas("20s to 50s", "30") and tipHas("50s and up", "200"), "the split")
+check(tipHas("Buy 20", "4g") and tipHas("Relist at", "44s 99c") and tipHas("Profit", "+4g 54s"), "the buy, the relist, the profit")
+check(#tips == 8, "nothing more (got " .. #tips .. ")")
+
+-- seen again: no second chat line, no second sound for the same count
+SOUNDS, SAID = {}, {}
+MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 }, { price = 5000, qty = 200 } }, true)
+Advance(1.1)
+check(#SAID == 0, "one chat line an item in 30 minutes (got " .. #SAID .. ")")
+
+-- Buy: the game's price, never paid by itself
+local ready = FL.Action()
+check(ready and ready.sub:find("Relist at 44s 99c: +4g 54s", 1, true), "ready: it says the relist and the profit (got "
+  .. tostring(ready and ready.sub) .. ")")
+AHCALLS = {}
+FL.Press(false) Advance(0.1)
+check(AHCALLS[1] and AHCALLS[1][1] == "start" and AHCALLS[1][2] == 201 and AHCALLS[1][3] == 20, "Buy asks the game's price for 20")
+FireEvent("COMMODITY_PRICE_UPDATED", 2000, 40000) Advance(1)
+local confirmed = false
+for _, c in ipairs(AHCALLS) do if c[1] == "confirm" then confirmed = true end end
+check(not confirmed, "a resell isn't paid by itself")
+local a = FL.Action()
+check(a and a.kind == "confirm" and a.sub:find("Relist at 44s 99c", 1, true) and a.key == false, "a click pays: it says the relist")
+FL.Press(true)
+confirmed = false
+for _, c in ipairs(AHCALLS) do if c[1] == "confirm" then confirmed = true end end
+check(not confirmed, "the key doesn't pay")
+a.run() Advance(0.1)
+check(AHCALLS[#AHCALLS][1] == "confirm", "the click pays")
+FireEvent("COMMODITY_PURCHASE_SUCCEEDED") Advance(0.1)
+check(row.done and row.got == 20 and row.spent == 40000, "bought")
+local b = FL.DB().resellBought
+check(b and b[1] and b[1].id == 201 and b[1].n == 20 and b[1].paid == 40000 and b[1].relist == 4499, "kept with the relist price")
+check(FL.FlipBook().life.bought == 0, "not counted as a vendor flip")
+check(FL.S.msg and FL.S.msg.text:find("to relist at 44s 99c", 1, true), "it says so (got " .. tostring(FL.S.msg and FL.S.msg.text) .. ")")
+
+-- dearer when the price comes: not bought
+R.Clear()
+MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
+Advance(0.5)
+row = R.Row(201)
+check(row and FL.FlipIsReady(row), "ready again")
+AHCALLS = {}
+FL.Press(false) Advance(0.1)
+FireEvent("COMMODITY_PRICE_UPDATED", 2500, 50000) Advance(0.5)
+local cancelled = false
+for _, c in ipairs(AHCALLS) do if c[1] == "cancel" then cancelled = true end end
+check(cancelled and FL.S.quote == nil and not row.live, "dearer than the search found: not bought, checked again on a press")
+-- the press: a check, and when it's still there, the price asked straight away
+AHCALLS = {}
+FL.Press(false) Advance(0.1)
+check(AHCALLS[1] and AHCALLS[1][1] == "search" and AHCALLS[1][2] == 201, "a press checks it first")
+MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
+Advance(0.1)
+check(AHCALLS[2] and AHCALLS[2][1] == "start" and AHCALLS[2][3] == 20, "still there: its price asked at once (got "
+  .. tostring(AHCALLS[2] and AHCALLS[2][1]) .. ")")
+FL.CancelPurchase()
+
+-- a check that finds them gone: off the panel's buys
+FL.FlipCheck(row) Advance(0.1)
+MW.AH.Deliver("commodity", 201, { { price = 4800, qty = 100 } }, true)
+Advance(0.5)
+check(row.gone and FL.S.flipReady ~= row, "gone when none are cheap now")
+-- back cheap within half an hour: the sound may play again, the chat line doesn't
+SAID = {}
+MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
+Advance(0.5)
+check(FL.FlipIsReady(row) and #SAID == 0, "ready again, no second chat line (got " .. #SAID .. ")")
+
+-- a vendor flip ready to buy keeps Buy: a resell found meanwhile waits behind it
+local vendor = { kind = "flip", id = 999, sell = 10, n = 1, cost = 1, profit = 9,
+                 live = { at = GetTime(), kind = "commodity", n = 1, cost = 1, ladder = { { price = 1, qty = 1 } }, auctions = {} } }
+FL.S.flipReady = vendor
+R.Clear()
+MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
+Advance(0.5)
+check(R.Row(201) and FL.FlipIsReady(R.Row(201)) and FL.S.flipReady == vendor, "the vendor flip stays first")
+FL.S.flipReady = nil
+R.Clear()
+
+-- supply up on yesterday by more than 10%: a markdown, not a resell
+DAYS[201] = { { 100, 5000, 200 }, { 101, 3000, 240 } }
+R.S.tried[201] = nil
+browse({ { 201, 2000, 250 } })
+check(not R.S.hot[201], "oversupplied: not searched")
+DAYS[201] = { { 100, 5000, 200 }, { 101, 5000, 210 } }
+browse({ { 201, 2000, 250 } })
+check(R.S.hot[201], "supply about the same: searched")
+-- the reference is held to the Forge's last two days when they're lower
+DAYS[201] = { { 99, 3000, 200 }, { 100, 4600, 200 }, { 101, 4800, 200 } }
+check(R.Reference(201) == 4600, "the lowest of usual and the last two days, not before (got " .. tostring(R.Reference(201)) .. ")")
+DAYS[201] = nil
+
+-- turned off in settings: nothing waits to be searched
+R.S.hot[201] = GetTime()
+FL.DB().resell = false
+check(R.HotNext() == nil, "off: nothing queued")
+FL.DB().resell = true
+
+-- off: what's under way stops, the panel goes
+SlashCmdList.MARKETWRIGHT("resell off")
+FL.UI.Render() Advance(0.1)
+check(not R.On() and #R.Rows() == 0 and not FL.UI.Shown(), "off: no rows, no panel")
+
+print(fails == 0 and "unit_resell_flow OK" or ("unit_resell_flow: " .. fails .. " failed"))

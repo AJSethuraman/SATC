@@ -45,7 +45,7 @@ function U.WatchStatus()
   -- your own search took the house's list: no sweep for 2 minutes (AH.SWEEP_QUIET)
   local quiet = A and A.BrowseQuiet and A.BrowseQuiet() or nil
   local what
-  if not F.FlipsOn() then what = "Flips off: nothing watched"
+  if not F.AnyOn() then what = "Flips off: nothing watched"
   elseif F.Selling() then what = "Paused while you list"
   elseif MW.ScanFirst and MW.ScanFirst() then what = "Full scan first"
   elseif okW and sweepAt then
@@ -116,9 +116,22 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- The list
 
+-- A resell's tooltip: the item's name, then a label and a figure a line. The owner, 8 Dec 2026: "maybe even fewer
+-- words. just like Sells a day / number".
+local function ResellTip(self, row)
+  GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+  GameTooltip:SetText(F.ItemName(row.id), 1, 1, 1)
+  for _, l in ipairs(MW.Resell.TipLines(row)) do
+    local c = T[l[3] or "text"] or T.text
+    GameTooltip:AddDoubleLine(l[1], l[2], T.dim[1], T.dim[2], T.dim[3], c[1], c[2], c[3])
+  end
+  GameTooltip:Show()
+end
+
 local function RowTip(self)
   local row = self.row
   if not row then return end
+  if row.kind == "resell" then return ResellTip(self, row) end
   GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
   if GameTooltip.SetItemByID then GameTooltip:SetItemByID(row.id) else GameTooltip:SetText(F.ItemName(row.id), 1, 1, 1) end
   local function line(text, c) GameTooltip:AddLine(text, c[1], c[2], c[3], true) end
@@ -267,13 +280,21 @@ function U.Frame() return pf end
 
 function U.Render()
   U.RenderSell()
-  local here = F.ready and MW.On() and MW.S.ahOpen and F.FlipsOn() and not S.panelClosed
+  local here = F.ready and MW.On() and MW.S.ahOpen and F.AnyOn() and not S.panelClosed
   if not here then
     if pf and pf:IsShown() then pf:Hide() end
     return
   end
-  local list = F.FlipRows()
+  -- vendor flips, then the resells under their own heading
+  local list = {}
+  for _, row in ipairs(F.FlipRows()) do list[#list + 1] = row end
+  local resells = MW.Resell and MW.Resell.Rows() or {}
+  if resells[1] then
+    list[#list + 1] = { head = "Resell" }
+    for _, row in ipairs(resells) do list[#list + 1] = row end
+  end
   if not pf then Build() end
+  Fit(pf.title, F.FlipsOn() and "Vendor flips" or "Resell")
   if not pf:IsShown() then
     Dock()
     offset = 0
@@ -283,19 +304,27 @@ function U.Render()
   pf.status.info = st
   Fit(pf.status.left, st.text)
   Fit(pf.status.right, st.scan or "")
-  local left, gain = 0, 0
+  -- vendor flips and resells counted apart: buying them all walks the vendor flips only
+  local left, rleft, gain = 0, 0, 0
   for _, row in ipairs(list) do
-    if not (row.done or row.gone) then left, gain = left + 1, gain + (row.profit or 0) end
+    if not (row.head or row.done or row.gone) then
+      if row.kind == "resell" then rleft = rleft + 1 else left = left + 1 end
+      gain = gain + (row.profit or 0)
+    end
   end
   pf.sum.run = left > 0
-  if left > 0 then
+  if left + rleft > 0 then
+    local what = {}
+    if left > 0 then what[#what + 1] = left .. (left == 1 and " flip" or " flips") end
+    if rleft > 0 then what[#what + 1] = rleft .. (rleft == 1 and " resell" or " resells") end
     Ink(pf.sum.text, S.flipRun and T.accent or T.dim)
-    Fit(pf.sum.text, left .. (left == 1 and " flip" or " flips") .. "  ·  +" .. Money(gain)
-      .. (S.flipRun and "  ·  buying: click to stop" or "  ·  click to buy all"))
+    Fit(pf.sum.text, table.concat(what, ", ") .. "  ·  +" .. Money(gain)
+      .. (left == 0 and "" or (S.flipRun and "  ·  buying: click to stop" or "  ·  click to buy all")))
   else
     Ink(pf.sum.text, T.dim)
     local fl = S.flips
-    Fit(pf.sum.text, (fl and fl.missing) and "No scan yet" or ((not fl or S.flipJob) and "Working it out" or "None under a vendor's price"))
+    if not F.FlipsOn() then Fit(pf.sum.text, "None far under its usual price yet")
+    else Fit(pf.sum.text, (fl and fl.missing) and "No scan yet" or ((not fl or S.flipJob) and "Working it out" or "None under a vendor's price")) end
   end
   local book = F.FlipBook()
   if S.msg then
@@ -314,22 +343,33 @@ function U.Render()
   for i = 1, n do
     local row = list[i + offset]
     local r = rows[i] or MakeRow(i)
-    r.row = row
     r:ClearAllPoints()
     r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
-    r.icon:SetTexture(F.ItemIcon(row.id))
-    local over = row.done or row.gone
-    local ready = F.FlipIsReady(row)
-    Ink(r.name, over and T.dim or (row == S.flipReady and T.accent or (ready and T.good or T.text)))
-    Fit(r.name, F.ItemName(row.id))
-    Ink(r.n, over and T.dim or T.text)
-    Fit(r.n, row.done and tostring(row.got or 0) or (row.n and tostring(row.n) or "?"))
-    Ink(r.gain, row.gone and T.dim or T.good)
-    Fit(r.gain, row.gone and "too high"
-      or ("+" .. Money(row.done and ((row.sell or 0) * (row.got or 0) - (row.spent or 0)) or row.profit)))
-    r.mark:SetShown((row.done or ready) and true or false)
-    Kit.Paint(r.mark, ready and T.good or T.accent)
-    r:Show()
+    if row.head then
+      r.row = nil
+      r.icon:SetTexture(nil)
+      Ink(r.name, T.accent)
+      Fit(r.name, row.head)
+      Fit(r.n, "")
+      Fit(r.gain, "")
+      r.mark:SetShown(false)
+      r:Show()
+    else
+      r.row = row
+      r.icon:SetTexture(F.ItemIcon(row.id))
+      local over = row.done or row.gone
+      local ready = F.FlipIsReady(row)
+      Ink(r.name, over and T.dim or (row == S.flipReady and T.accent or (ready and T.good or T.text)))
+      Fit(r.name, F.ItemName(row.id))
+      Ink(r.n, over and T.dim or T.text)
+      Fit(r.n, row.done and tostring(row.got or 0) or (row.n and tostring(row.n) or "?"))
+      Ink(r.gain, row.gone and T.dim or T.good)
+      Fit(r.gain, row.gone and "too high"
+        or ("+" .. Money(row.done and ((row.sell or 0) * (row.got or 0) - (row.spent or 0)) or row.profit)))
+      r.mark:SetShown((row.done or ready) and true or false)
+      Kit.Paint(r.mark, ready and T.good or T.accent)
+      r:Show()
+    end
   end
   for i = n + 1, #rows do rows[i]:Hide() end
   U.QuickSync(true)

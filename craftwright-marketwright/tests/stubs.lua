@@ -384,7 +384,7 @@ function LoadAddon()
     C_ChatInfo.RegisterAddonMessagePrefix = C_ChatInfo.RegisterAddonMessagePrefix or function() return true end
     C_ChatInfo.SendAddonMessage = C_ChatInfo.SendAddonMessage or function() return 0 end
     IsInGuild = IsInGuild or function() return false end
-    for _, f in ipairs({ "Marketwright.lua", "Errors.lua", "Kit.lua", "AH.lua", "Inventory.lua", "Sync.lua", "Record.lua", "Recipes.lua", "Crafters.lua", "History.lua", "Repair.lua", "Charts.lua", "Flips.lua", "FlipsPanel.lua", "Settings.lua" }) do
+    for _, f in ipairs({ "Marketwright.lua", "Errors.lua", "Kit.lua", "AH.lua", "Inventory.lua", "Sync.lua", "Record.lua", "Recipes.lua", "Crafters.lua", "History.lua", "Repair.lua", "Charts.lua", "Flips.lua", "Resell.lua", "FlipsPanel.lua", "Settings.lua" }) do
       local chunk = loadfile(MW_ROOT .. "/" .. f)
       if chunk or f ~= "Charts.lua" then assert(chunk, f)("Marketwright", {}) end
     end

@@ -7,7 +7,7 @@ local T = Kit.T
 local Set = {}
 MW.Settings = Set
 
-local W, H, P = 340, 734, 12
+local W, H, P = 340, 792, 12
 local CW_ = W - 2 * P   -- a row's width
 local win, mini
 
@@ -174,6 +174,19 @@ local function Build()
     win.flipMinGear = money("Gear, each", "flipMinGear", P + 160,
       { "Each one must make this: a click and a bag slot each.", "Type 10s or 1g, or off." })
     y = y - 32
+    -- resell (Resell.lua): off until you turn it on
+    if MW.Resell then
+      win.resell = Kit.Check(win, 180, "Find resells", function() return MW.Resell.On() end,
+        function(v) Run(v and "resell on" or "resell off") Set.Sync() end)
+      win.resell:SetPoint("TOPLEFT", P, y)
+      Kit.Tip(win.resell, "Resell", { "Stackables far under their usual price, to buy and list again nearer it.",
+        "On the flip list under Resell, with the flip sound. /mw resell" })
+      y = y - 26
+      win.resellMin = money("Resell, least", "resellMin", P, { "A resell must make this after the cut.", "Type 1g or 50s." })
+      win.resellMax = money("Most a buy", "resellMax", P + 160,
+        { "The most one resell spends. Never over a quarter of your gold.", "Type 50g, or off for only that quarter." })
+      y = y - 32
+    end
   end
 
   section("Chat")
@@ -297,7 +310,8 @@ function Set.Sync()
     win.flips:Sync()
     local _, sname = F.FlipSound()
     win.sound:SetLabel("Sound: " .. (sname or "off"))
-    for _, eb in ipairs({ win.flipMin, win.flipMinGear }) do
+    if win.resell then win.resell:Sync() end
+    for _, eb in ipairs({ win.flipMin, win.flipMinGear, win.resellMin, win.resellMax }) do
       local v = F.DB()[eb.key]
       if not eb:HasFocus() then eb:SetText(v and F.Money(v) or "Off") end
     end
