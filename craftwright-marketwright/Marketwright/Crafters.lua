@@ -187,12 +187,22 @@ local function GuildStore()
   return d.guildCrafters[key]
 end
 
+-- A guildmate's own line kept under their first name ("Based", sent by "Based Gaymer"): an older copy's, from before
+-- full names (6 Dec 2026). Their line comes in full now, so this one is a second, stale copy of the same character.
+-- The owner, 8 Dec 2026: "full names have to be used. that's how wow forever works. based is on here twice".
+local function OwnFirstName(name, by)
+  local full = Short(by)
+  return full:sub(1, #name + 1) == name .. " "
+end
+C.OwnFirstName = OwnFirstName
+
 function C.Guild()
   local mine = {}
   for _, c in ipairs(C.Mine()) do mine[c.name] = true end
-  local out = {}
-  for name, c in pairs(GuildStore()) do
-    if not mine[name] then out[#out + 1] = { name = name, by = c.by, at = c.at, profs = c.profs or {}, known = c.known or {} } end
+  local out, store = {}, GuildStore()
+  for name, c in pairs(store) do
+    if OwnFirstName(name, c.by) then store[name] = nil
+    elseif not mine[name] then out[#out + 1] = { name = name, by = c.by, at = c.at, profs = c.profs or {}, known = c.known or {} } end
   end
   table.sort(out, function(a, b) return a.name < b.name end)
   return out
@@ -232,16 +242,12 @@ local function Got(sender, text)
   if market ~= MW.HomeKey() or version ~= VERSION then return end
   local mine = {}
   for _, c in ipairs(C.Mine()) do mine[c.name] = true end
-  local store, n = GuildStore(), 0
+  local store, n, sent = GuildStore(), 0, {}
   for line in (rest or ""):gmatch("[^\n]+") do
     local name, profText, spellText = line:match("^([^\t]+)\t([^\t]*)\t?(.*)$")
-    -- the sender's own line, in first name (a copy from before 6 Dec 2026): named in full, as the channel names them,
-    -- and the entry kept under the first name dropped
-    local full = Short(sender)
-    if name and name ~= full and full:sub(1, #name + 1) == name .. " " then
-      if store[name] and store[name].by == sender then store[name] = nil end
-      name = full
-    end
+    -- the sender's own line, in first name (a copy from before 6 Dec 2026): named in full, as the channel names them
+    if name and OwnFirstName(name, sender) then name = Short(sender) end
+    if name then sent[name] = true end
     if name and not mine[name] then
       local profs, known = {}, {}
       for skill, rank in profText:gmatch("([^;=]+)=(%d+)") do profs[skill] = tonumber(rank) end
@@ -249,6 +255,11 @@ local function Got(sender, text)
       store[name] = { by = sender, at = I.Now(), profs = profs, known = known }
       n = n + 1
     end
+  end
+  -- their whole list comes each time: a character of theirs kept from before and not in it now is gone, or was a
+  -- name since given in full (one of their other characters, sent under its first name)
+  for name, c in pairs(store) do
+    if not sent[name] and Short(c.by) == Short(sender) then store[name] = nil end
   end
   I.Log("crafters: %s sent %d character(s)", sender, n)
   MW.Changed()
