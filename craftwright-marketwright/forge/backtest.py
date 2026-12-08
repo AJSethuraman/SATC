@@ -203,6 +203,79 @@ def against_own(store, mk, names, sales, mail_late=3 * 3600):
     return {'left': left, 'sold': sold, 'no_id': sum(1 for s in sales if not s[1]), 'sales': len(sales)}
 
 
+def cheapest_split(a, b, gap):
+    """Two of our full scans (analyze.scan_listings) `gap` seconds apart: per stackable item, (units that could be
+    sold, units pulled, the cheapest price each of a listing there in both). The game sells a stackable cheapest
+    first, so units gone dearer than a listing that stayed weren't bought: pulled. Those gone at or under it could be
+    sales. Counted as analyze.listing_gap(banded=True) counts gone, partial buys included. An item listed only one
+    at a time is left out: a buyer picks which one."""
+    from fractions import Fraction
+    out = {}
+    for i, groups in a.items():
+        if not any(n > 1 for n, _ in groups):
+            continue
+        later = b.get(i, {})
+        gone, new, stayed = defaultdict(list), defaultdict(list), []
+        for key in set(groups) | set(later):
+            bands, after = groups.get(key, ()), later.get(key, ())
+            g, f = analyze._match(bands, after)
+            each = Fraction(key[1], key[0]) if key[0] else key[1]
+            if len(bands) > len(g):
+                stayed.append(each)
+            gone[each] += [(key[0], band) for band in g]
+            new[each] += [(key[0], band) for band in f]
+        floor = min(stayed) if stayed else None
+        sale = pulled = 0
+        for p, g in gone.items():
+            if g:
+                u = analyze._bought_down(g, new[p], gap)
+                if floor is not None and p > floor:
+                    pulled += u
+                else:
+                    sale += u
+        if sale or pulled:
+            out[i] = (sale, pulled, floor)
+    return out
+
+
+def _ladder(ls, i, k=8):
+    from fractions import Fraction
+    by = defaultdict(int)
+    for (n, buy), bands in ls.get(i, {}).items():
+        by[Fraction(buy, n)] += n * len(bands)
+    return ' '.join('%s:%d' % (round(float(p)), u) for p, u in sorted(by.items())[:k])
+
+
+def gaps_text(store, mk, pairs=8, top=10, show=4):
+    """The newest `pairs` pairs of our full scans SHORT_GAP or less apart, each split by cheapest_split: totals, the
+    items with the most pulled, and the cheapest price tiers (copper each:units) before and after for the first few.
+    Ids only: no names, the scans' owners included."""
+    db = store.db
+    rows = [(t, enc, data) for t, enc, data in analyze._p_scans(db, mk, 0)]
+    chain = [k for k in range(1, len(rows)) if rows[k][0] - rows[k - 1][0] <= analyze.SHORT_GAP][-pairs:]
+    lines = ['cheapest-first split of our full scans, %s: %d pairs' % (mk, len(chain))]
+    tot_s = tot_p = 0
+    for k in chain:
+        (a, ea, da), (b, eb, db_) = rows[k - 1], rows[k]
+        la = analyze.scan_listings(pack.unpack(ea, da))
+        lb = analyze.scan_listings(pack.unpack(eb, db_))
+        res = cheapest_split(la, lb, b - a)
+        s = sum(v[0] for v in res.values())
+        p = sum(v[1] for v in res.values())
+        tot_s, tot_p = tot_s + s, tot_p + p
+        lines.append('\npair %d %d (%d min): could be sold %d, pulled %d (%.0f%% of what left)' % (
+            a, b, (b - a) // 60, s, p, 100.0 * p / max(1, s + p)))
+        ranked = sorted(res.items(), key=lambda kv: -kv[1][1])[:top]
+        for i, (sv, pv, floor) in ranked:
+            lines.append('  item %d: left %d, could be sold %d, pulled %d, cheapest that stayed %s' % (
+                i, sv + pv, sv, pv, round(float(floor)) if floor is not None else '-'))
+        for i, _ in ranked[:show]:
+            lines.append('    %d before %s' % (i, _ladder(la, i)))
+            lines.append('    %d after  %s' % (i, _ladder(lb, i)))
+    lines.append('\nall pairs: could be sold %d, pulled %d (%.0f%%)' % (tot_s, tot_p, 100.0 * tot_p / max(1, tot_s + tot_p)))
+    return '\n'.join(lines) + '\n'
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--data', required=True)

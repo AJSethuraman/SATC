@@ -261,6 +261,13 @@ def run_job(job, args, data):
             backtest.main(argv)
         elif job == 'rebuild':
             rebuild(data, log=print)
+        elif job == 'gaps':
+            import backtest
+            st = Store(os.path.join(data, 'archive.sqlite'))
+            try:
+                print(backtest.gaps_text(st, args.get('market') or '-Horde'), end='')
+            finally:
+                st.close()
     return out.getvalue()
 
 
