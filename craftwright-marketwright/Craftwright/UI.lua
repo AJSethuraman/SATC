@@ -3772,7 +3772,8 @@ local mini
 function UI.Minimap()
   if not mini then
     mini = Kit.MinimapButton({
-      name = "CraftwrightMinimapButton", letter = "C", angle = 230,
+      -- an anvil, the game's own round minimap art (file 136465 in this client), for crafting
+      name = "CraftwrightMinimapButton", letter = "C", icon = "Interface\\Minimap\\Tracking\\Repair", angle = 230,
       store = function() return CW.DB() end,
       onLeft = function() Craftwright_Toggle() end,
       onRight = function() CW.SetOn(not CW.On()) end,

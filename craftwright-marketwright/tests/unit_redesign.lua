@@ -13,6 +13,20 @@ function Minimap:GetCenter() return 1800, 900 end
 function Minimap:GetEffectiveScale() return 1 end
 function GetCursorPosition() return 1700, 900 end
 function GetMinimapShape() return "ROUND" end
+-- the minimap button's textures say what file they were given (the stubs' SetTexture keeps nothing)
+local MakeFrame = CreateFrame
+function CreateFrame(kind, name, ...)
+  local f = MakeFrame(kind, name, ...)
+  if name == "CraftwrightMinimapButton" then
+    local make = f.CreateTexture
+    f.CreateTexture = function(self, ...)
+      local t = make(self, ...)
+      t.SetTexture = function(tex, file) tex.file = file end
+      return t
+    end
+  end
+  return f
+end
 -- an old save from before: no master switch, no minimap or theme settings
 CraftwrightDB = { version = 7, resale = "ah", minListed = 30, ahTrust = 0.5, scale = 1, flipMin = 1000, learn = true,
                   makeOwn = false, autoOpen = true, autoTravel = false, debug = false, target = { Blacksmithing = 40 } }
@@ -204,6 +218,10 @@ check(texts()["ON"], "the button says ON again")
 -- the minimap button
 local mb = _G.CraftwrightMinimapButton
 check(mb and mb:IsShown(), "a minimap button")
+-- an anvil, the game's own round minimap art, in place of the letter (8 Dec 2026)
+check(mb.icon and mb.icon.file == "Interface\\Minimap\\Tracking\\Repair", "the minimap button shows the anvil (got "
+  .. tostring(mb.icon and mb.icon.file) .. ")")
+check(mb.icon and mb.icon:IsShown() and not mb.letter:IsShown(), "the anvil, not the letter")
 mb.scripts.OnClick(mb, "RightButton")
 check(not CW.On(), "right click: off")
 mb.scripts.OnClick(mb, "RightButton")
