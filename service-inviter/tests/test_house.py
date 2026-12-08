@@ -124,6 +124,18 @@ def test_the_minimap_button_hides_from_the_command_and_from_setup():
     assert not g.eval("ServiceInviterDB.mm.minimapHide")
 
 
+def test_the_minimap_button_shows_a_summoning_swirl_and_dims_it_while_off():
+    """8 Dec 2026, the owner: "actual icons for our circle icons on the map, not just the letters"."""
+    g = game_with()
+    mm = "ServiceInviterMinimapButton"
+    assert g.eval(mm + ".icon and " + mm + ".icon._tex") == "Interface\\Minimap\\Raid"
+    assert g.eval(mm + ".icon._w") == 24  # the swirl has a wide clear margin: drawn larger to fill the disc
+    g.run("ServiceInviter_Test.Jobs.SetOn(false)")
+    assert g.eval(mm + ".icon._alpha") == 0.4
+    g.run("ServiceInviter_Test.Jobs.SetOn(true)")
+    assert g.eval(mm + ".icon._alpha") == 1
+
+
 def test_reset_asks_first_and_cancel_keeps_everything():
     g = game_with("{ scammers = { bob = true }, theme = { name = 'Jade' } }")
     g.run("SlashCmdList.SERVICEINVITER('reset')")

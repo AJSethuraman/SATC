@@ -6682,7 +6682,9 @@ function Jobs.powerSync()
     if sw and sw.power then sw.power:SetLabel(on and "ON" or "OFF") sw.power:SetOn(on) end
     if Jobs.mm then
         Jobs.mm:Sync()
-        Jobs.mm.letter:SetAlpha((on and not ServiceInviterDB.stasis) and 1 or 0.4)
+        -- dimmed while off: the icon, or the letter if the game wouldn't load the icon
+        local face = Jobs.mm.icon or Jobs.mm.letter
+        face:SetAlpha((on and not ServiceInviterDB.stasis) and 1 or 0.4)
     end
 end
 function Jobs.ShowThemes(owner)
@@ -6702,7 +6704,10 @@ end
 function Jobs.MakeMinimap()
     if Jobs.mm then return Jobs.mm end
     Jobs.mm = Jobs.Kit.MinimapButton({
+        -- a green portal swirl, the game's own round minimap art (file 1502548 in this client), for summons; its
+        -- clear margin is wide, so it is drawn at 24 to fill the disc
         name = "ServiceInviterMinimapButton", letter = "S", angle = 190,
+        icon = "Interface\\Minimap\\Raid", iconSize = 24,
         store = Jobs.MinimapStore,
         onLeft = function()
             if IsShiftKeyDown and IsShiftKeyDown() then SlashCmdList.SERVICEINVITER("preview")
