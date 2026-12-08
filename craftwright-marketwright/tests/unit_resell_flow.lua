@@ -6,6 +6,10 @@ ITEMS[201] = { name = "Example Herb", icon = 8, stack = 20, sell = 10 }
 ITEMS[202] = { name = "Slow Herb", icon = 8, stack = 20, sell = 10 }
 ITEMS[203] = { name = "Ore", icon = 8, stack = 20, sell = 10 }
 ITEMS[204] = { name = "Ring", icon = 8, stack = 1, sell = 10 }
+ITEMS[205] = { name = "New Cloth", icon = 8, stack = 20, sell = 10 }
+ITEMS[206] = { name = "Big Herb", icon = 8, stack = 20, sell = 10 }
+ITEMS[207] = { name = "My Herb", icon = 8, stack = 20, sell = 10 }
+ITEMS[208] = { name = "Ring Two", icon = 8, stack = 1, sell = 10 }
 local SOUNDS = {}
 function PlaySound(s) SOUNDS[#SOUNDS + 1] = s return true, 1 end
 local CW = LoadAddon()
@@ -51,8 +55,11 @@ local function browse(list)
   sweeping = nil
 end
 
--- the sweep: the herb's lowest is 20s (40% of usual); the slow herb's 46s (92%), too near what it's been to look at
+-- the first sweep only notes each lowest: nothing to compare it with yet
 AHCALLS = {}
+browse({ { 201, 5000, 250 }, { 202, 4800, 250 }, { 204, 5000, 3 } })
+check(next(R.S.hot) == nil and R.S.low[201] == 5000, "a first look: noted, nothing searched")
+-- the next: the herb's lowest down from 50s to 20s; the slow herb's from 48s to 46s, too little to relist under
 browse({ { 201, 2000, 250 }, { 202, 4600, 250 }, { 204, 2000, 3 } })
 check(R.S.hot[201] and not R.S.hot[202], "only the herb goes to be searched")
 check(not R.S.hot[204], "not one to a bag slot: only stacks are resold")
@@ -234,6 +241,7 @@ R.Clear()
 -- thin parts in yellow. The owner, 8 Dec 2026: "history is important but should not make decisions for us".
 USUAL[203], SOLD[203] = { 5000, 3 }, { 2, 4 }
 DAYS[203] = { { 100, 5000, 200 }, { 101, 5000, 240 } }
+browse({ { 203, 5000, 250 } })
 browse({ { 203, 2000, 250 } })
 check(R.S.hot[203], "slow, new, and more listed: still searched")
 R.S.hot[203] = nil
@@ -342,6 +350,69 @@ local cutS
 for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text:find("%.%.%.$") then cutS = fs.text end end
 check(not cutS, "nothing cut short in settings (cut: " .. tostring(cutS) .. ")")
 FL.DB().resellShare = nil
+R.Clear()
+
+-- worth a search: one bought at the new lowest and relisted a copper under the old makes 10% after the cut
+check(R.Dropped(2000, 3000) and not R.Dropped(2900, 3000), "20s under 30s is worth a look, 29s isn't")
+check(R.Dropped(2590, 3000) and not R.Dropped(2591, 3000), "the edge: 25s 90c (x1.1 = 28s 49c, 29s 99c nets 28s 49c), 25s 91c not")
+check(not R.Dropped(3000, 3000) and not R.Dropped(nil, 3000) and not R.Dropped(2000, nil), "no drop, or nothing to compare: no")
+
+-- a full scan: every stackable's listings worked out, each that makes a resell searched, the most profitable first
+R.Clear()
+local A = C_AuctionHouse
+local REPL = {
+  { 205, 20, 40000, 4, "Ann" }, { 205, 30, 135000, 4, "Bob" }, { 205, 200, 1000000, 4, "Cid" },     -- no history: held to the middle
+  { 206, 40, 80000, 4, "Ann" }, { 206, 30, 135000, 4, "Bob" }, { 206, 200, 1000000, 4, "Cid" },     -- more of them: more profit
+  { 202, 100, 480000, 4, "Ann" },                                                                  -- all one price: nothing
+  { 207, 20, 40000, 4, MW.Me() }, { 207, 200, 1000000, 4, "Cid" },                                 -- the cheap ones are yours
+}
+for _ = 1, 10 do REPL[#REPL + 1] = { 208, 1, 2000, 4, "Ann" } REPL[#REPL + 1] = { 208, 1, 5000, 4, "Bob" } end   -- one to a slot
+USUAL[208] = { 5000, 14 }
+USUAL[206], SOLD[206], USUAL[207], SOLD[207] = { 5000, 14 }, { 40, 18 }, { 5000, 14 }, { 40, 18 }
+A.ReplicateItems = function() end
+A.GetNumReplicateItems = function() return #REPL end
+A.GetReplicateItemInfo = function(i)
+  local r = REPL[i + 1]
+  if not r then return nil end
+  return "name", 1, r[2], 1, true, 1, 1, 0, 0, r[3], 0, false, nil, r[5], r[5], 0, r[1], true
+end
+A.GetReplicateItemTimeLeft = function(i) return REPL[i + 1][4] end
+MarketwrightDB.lastRequest = 0
+AHCALLS = {}
+SlashCmdList.MARKETWRIGHT("scan")
+Advance(0.5)
+FireEvent("REPLICATE_ITEM_LIST_UPDATE")
+for _ = 1, 40 do Advance(0.1) end
+check(MW.I.Market().scanAt ~= nil, "the scan read")
+local searched = {}
+for _, c in ipairs(AHCALLS) do if c[1] == "search" then searched[#searched + 1] = c[2] end end
+check(searched[1] == 206, "the most profitable searched first (got " .. tostring(searched[1]) .. ")")
+check((R.S.hot[205] or searched[2] == 205), "the one with no history too")
+check(not R.S.hot[202] and not R.S.hot[207] and not R.S.hot[208] and not R.S.tried[202] and not R.S.tried[207] and not R.S.tried[208],
+  "not all one price, not your own cheap ones, not one to a slot")
+check(R.S.low[202] == 4800 and R.S.low[205] == 2000 and R.S.low[207] == 5000, "each lowest noted, yours left out")
+-- sent together, best first: searched in that order, whatever order they're kept in
+R.S.hot, R.S.rank = {}, {}
+local batch = {}
+for k = 20, 1, -1 do batch[#batch + 1] = 900 + k end
+R.Scanned(batch)
+local order = {}
+for _ = 1, 20 do local id = R.HotNext() order[#order + 1] = id R.Searching(id) end
+check(order[1] == 920 and order[2] == 919 and order[20] == 901, "searched best first (got " .. tostring(order[1]) .. ", " .. tostring(order[2]) .. ")")
+-- the search of one with no history: on the panel, its usual said not known
+R.S.hot = {}
+R.S.rank = {}
+MW.AH.Deliver("commodity", 205, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 }, { price = 5000, qty = 200 } }, true)
+Advance(0.5)
+local nc = R.Row(205)
+local ntips = nc and R.TipLines(nc) or {}
+local nu
+for _, x in ipairs(ntips) do if x[1] == "Usual" then nu = x[2] == "not known" and x[3] == "warn" end end
+check(nc and nc.n == 20 and nc.profit == 45480 and nu, "no history: held to the middle, 50s; usual not known, in yellow")
+-- a search that makes no resell, of an item not on the panel: nothing added
+MW.AH.Deliver("commodity", 202, { { price = 4800, qty = 100 } }, true)
+Advance(0.5)
+check(R.Row(202) == nil, "no resell in it: no row")
 R.Clear()
 
 -- turned off in settings: nothing waits to be searched

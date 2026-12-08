@@ -9,9 +9,12 @@
 -- with the Forge's 3 days at most, next to nothing got through.
 --
 -- How it goes, at the auction house with resell on (off until you turn it on):
---   1. a sweep of the house's list sees an item's lowest at or under R.LOOK of what it's been. That only picks what to
---      search (a sweep sees each item's lowest, not what's behind it). It's searched next.
---   2. the search's listings are worked out (R.Plan): the cheap ones under the rest, the price to relist at (under the
+--   1. what's checked: every stackable at each full scan, from every listing it read (R.ScanRows); between scans, an
+--      item the sweep sees listed cheaper than the last lowest seen of it, by enough that relisting under that lowest
+--      would make R.EACH (R.Dropped). A sweep sees only each item's lowest, not the prices behind it, and a full scan
+--      comes once in 15 minutes, so each of those is searched next to see what's there now. The owner, 8 Dec 2026, on
+--      picking what to search by 85% of what it's been: "i dont really get why it would not just sweep everything".
+--   2. any search of a stackable (a resell's, the watch's, or yours): its listings are worked out (R.Plan): the cheap ones under the rest, the price to relist at (under the
 --      next seller's), and what that makes after the auction house's cut. Each unit bought makes R.EACH on what it cost
 --      or more, and the whole of it your least (1g unless set): it goes on the flips panel under Resell, with the flip
 --      sound and a chat line (once an item in R.SAY_EVERY). Sales a day, days of history, hours watched and supply
@@ -22,12 +25,11 @@
 local MW = Marketwright
 local I = MW.I
 local F = MW.Flips
-local R = { S = { hot = {}, tried = {}, said = {}, rows = {} } }
+local R = { S = { hot = {}, rank = {}, tried = {}, said = {}, rows = {}, low = {} } }
 MW.Resell = R
 local S = R.S
 
 R.CUT = 0.05            -- the auction house's cut of a sale
-R.LOOK = 0.85           -- a sweep's lowest at or under this share of what it's been is searched: where to look only
 R.EACH = 0.10           -- each unit bought makes this share of what it cost, relisted, after the cut
 -- In yellow in the tooltip, never a reason to skip one:
 R.SELLS = 3             -- sales a day under this
@@ -101,15 +103,46 @@ function R.SupplyUp(move)
   return move ~= nil and move > (MW.Index and MW.Index.SUPPLY_MOVE or 10)
 end
 
--- Whether a sweep's lowest is worth a search: at or under R.LOOK of what it's been. The price it's held to
--- (R.Reference) and what's known of it { usual, days, sold, hrs, supply }, none of which stops it; nil and why not.
-function R.Gate(id, low)
-  local ref, usual, days = R.Reference(id)
-  if not ref then return nil, "usual" end
-  if not (low and low > 0 and low <= ref * R.LOOK) then return nil, "price" end
+-- Whether one bought for `cost` and sold for `net` (after the cut) makes R.EACH on it. A hair of slack for the float:
+-- 25s 90c x 1.1 is 2849.0000000000005 in floating point, and 28s 49c is exactly 10% over it.
+function R.Makes(cost, net)
+  return cost * (1 + R.EACH) <= net + 1e-6
+end
+
+-- The middle of what's listed, by units, others' only: what a plan is held to when nothing else is known of an item.
+function R.Middle(ls)
+  local units, n = {}, 0
+  for _, l in ipairs(ls or {}) do
+    local p, q = tonumber(l.price), tonumber(l.qty)
+    if not l.own and p and p > 0 and q and q > 0 then units[#units + 1] = { p, q } n = n + q end
+  end
+  if n == 0 then return nil end
+  table.sort(units, function(a, b) return a[1] < b[1] end)
+  local half = 0
+  for _, u in ipairs(units) do
+    half = half + u[2]
+    if half * 2 >= n then return u[1] end
+  end
+end
+
+-- What a plan of these listings is held to: what it's been (R.Reference), else the middle of what's listed now.
+function R.RefFor(id, ls)
+  return (R.Reference(id)) or R.Middle(ls)
+end
+
+-- What's known of an item, for its tooltip: { usual, days, sold, hrs, supply }. None of it stops a resell.
+function R.Known(id)
+  local _, usual, days = R.Reference(id)
   local sold, hrs
   if MW.ForgeSold then sold, hrs = MW.ForgeSold(id) end   -- both answers: "a and f()" keeps only the first
-  return ref, { usual = usual, days = days, sold = sold, hrs = hrs, supply = R.Supply(id) }
+  return { usual = usual, days = days, sold = sold, hrs = hrs, supply = R.Supply(id) }
+end
+
+-- Listed at `low` where the lowest was `was`: cheap enough that one bought and relisted a step under `was` would make
+-- R.EACH after the cut. What sends an item the sweep sees to be searched, worked out like the plan, not from history.
+function R.Dropped(low, was)
+  if not (low and was and low > 0 and low < was) then return false end
+  return R.Makes(low, math.floor((was - 1) * (1 - R.CUT)))
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -172,7 +205,7 @@ function R.Plan(ls, ref, o)
     local relist = math.floor((wall and (wall - step) or ref) / step) * step
     local net = math.floor(relist * (1 - cut))
     local profit = n * net - cost
-    if profit > 0 and lv.price * (1 + R.EACH) <= net and (not best or profit > best.profit) then
+    if profit > 0 and R.Makes(lv.price, net) and (not best or profit > best.profit) then
       local copy = {}
       for i, x in ipairs(ladder) do copy[i] = { price = x.price, qty = x.qty } end
       best = { n = n, cost = cost, top = lv.price, relist = relist, net = net, worth = n * net, profit = profit,
@@ -250,33 +283,87 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- Finding them
 
--- The auction house's list (a sweep, or you browsing): stackables far under their usual price go to be searched.
+-- To be searched: the item, unless it's waiting already, was searched under R.TRY_EVERY ago, or is ready to buy.
+-- rank: which of those sent together goes first (the most it'd make).
+local function Want(id, now, rank)
+  if S.hot[id] or now - (S.tried[id] or -1e9) < R.TRY_EVERY then return end
+  local row = R.Row(id)
+  if row and F.FlipIsReady(row) then return end
+  S.hot[id], S.rank[id] = now, rank or 0
+end
+
+-- The auction house's list (a sweep, or you browsing): a stackable listed cheaper than the last lowest seen of it, by
+-- enough to be worth it (R.Dropped), goes to be searched. The first look at an item only notes its lowest.
 function R.Looked(ids)
   if not (AHOpen() and R.On()) then return end
   local now = GetTime()
   for id, e in pairs(ids or {}) do
-    if e.b and (e.q or 0) > 0 and not S.hot[id] and now - (S.tried[id] or -1e9) >= R.TRY_EVERY
-       and (F.StackSize(id) or 1) > 1 then
-      local row = R.Row(id)
-      if not (row and F.FlipIsReady(row)) and R.Gate(id, e.b) then S.hot[id] = now end
+    if e.b and e.b > 0 and (e.q or 0) > 0 then
+      local was = S.low[id]
+      S.low[id] = e.b
+      if R.Dropped(e.b, was) and (F.StackSize(id) or 1) > 1 then Want(id, now) end
     end
   end
 end
 
--- The sweep's find waiting longest (none older than F.HOT_KEEP), or nil.
+-- A full scan's listings, every item: { [id] = { count, buyout, timeLeft, owner, ... } } as the scan reads them.
+-- Each stackable's lowest is noted for R.Looked, and each its listings make a resell of goes to be searched, the
+-- most profitable first: { id, ... }. Run in the scan's own steps (yield: a pause for the next frame).
+function R.ScanRows(rows, yield)
+  if not R.On() then return nil end
+  local found, n = {}, 0
+  local mine = {}
+  for id, r in pairs(rows or {}) do
+    n = n + 1
+    if yield and n % 200 == 0 then yield() end
+    if (F.StackSize(id) or 1) > 1 then
+      local ls, low = {}, nil
+      for i = 1, #r, 4 do
+        local cnt, buy, owner = r[i], r[i + 1], r[i + 3]
+        if cnt and cnt > 0 and buy and buy > 0 then
+          local own = false
+          if type(owner) == "string" and owner ~= "" then
+            if mine[owner] == nil then mine[owner] = MW.IsMe and MW.IsMe(owner) or false end
+            own = mine[owner]
+          end
+          local each = math.floor(buy / cnt + 0.5)
+          ls[#ls + 1] = { price = each, qty = cnt, own = own }
+          if not own and (not low or each < low) then low = each end
+        end
+      end
+      if low then S.low[id] = low end
+      local ref = R.RefFor(id, ls)
+      local p = ref and R.Plan(ls, ref, R.Opts(id))
+      if p then found[#found + 1] = { id = id, profit = p.profit } end
+    end
+  end
+  table.sort(found, function(a, b) return a.profit > b.profit end)
+  local out = {}
+  for i, f in ipairs(found) do out[i] = f.id end
+  return out
+end
+
+-- A full scan read: what its listings make a resell of, searched to see they're still there.
+function R.Scanned(ids)
+  if not (AHOpen() and R.On()) then return end
+  local now = GetTime()
+  for i, id in ipairs(ids or {}) do Want(id, now, #ids - i + 1) end
+end
+
+-- The find waiting longest, the most profitable of those sent together (none older than F.HOT_KEEP), or nil.
 function R.HotNext()
   if not R.On() then return nil end
   local best, at
   for id, t in pairs(S.hot) do
-    if GetTime() - t > F.HOT_KEEP then S.hot[id] = nil
-    elseif not at or t < at then best, at = id, t end
+    if GetTime() - t > F.HOT_KEEP then S.hot[id], S.rank[id] = nil, nil
+    elseif not at or t < at or (t == at and (S.rank[id] or 0) > (S.rank[best] or 0)) then best, at = id, t end
   end
   return best
 end
 
 -- Searched for resell now: off the waiting list, and not again for R.TRY_EVERY.
 function R.Searching(id)
-  S.hot[id] = nil
+  S.hot[id], S.rank[id] = nil, nil
   S.tried[id] = GetTime()
 end
 
@@ -305,27 +392,27 @@ local function Apply(row, ls, ref)
   return true
 end
 
--- A search of one item came back (a resell's, the watch's, or yours): on the panel when it's a resell, with the flip
--- sound and a chat line. Only stackables: a stack bought at once is what's planned.
+-- A search of one item came back (a resell's, the watch's, or yours): on the panel when its listings make a resell,
+-- with the flip sound and a chat line. Only stackables: a stack bought at once is what's planned.
 function R.Found(id, ls, kind)
   if not (R.On() and AHOpen()) or kind ~= "commodity" then return end
   local low
   for _, l in ipairs(ls or {}) do
     if not l.own and (l.price or 0) > 0 and (not low or l.price < low) then low = l.price end
   end
+  if low then S.low[id] = low end
   local row = R.Row(id)
-  local ref, known = R.Gate(id, low)
-  if not ref then
-    if row and not row.done then Apply(row, ls, row.plan and row.plan.ref or R.Reference(id)) F.Changed() end
-    return
-  end
+  local ref = R.RefFor(id, ls)
+  -- none to buy, and none on the panel: nothing to show
+  if not row and not (ref and R.Plan(ls, ref, R.Opts(id))) then return end
+  if row and row.done then return end
   local was = row and F.FlipIsReady(row)
   if not row then
     row = { kind = "resell", id = id }
     table.insert(S.rows, 1, row)
   end
-  row.known, row.done = known, nil
-  if not Apply(row, ls, ref) then F.Changed() return end
+  row.known = R.Known(id)
+  if not (ref and Apply(row, ls, ref)) then F.Changed() return end
   if not was then R.Alert(row) end
   -- vendor flips first: a resell is the one a press buys only when no vendor flip is
   local fr = F.S.flipReady
@@ -337,7 +424,7 @@ end
 
 -- A press's check of a resell came back. go: get the game's price straight away (it's paid by a click).
 function R.Live(row, kind, ls, go, quiet)
-  local ref = row.plan and row.plan.ref or R.Reference(row.id)
+  local ref = row.plan and row.plan.ref or R.RefFor(row.id, ls)
   if kind ~= "commodity" or not Apply(row, ls, ref) then
     row.gone, row.live = true, nil
     if F.S.flipReady == row then F.S.flipReady = nil end
@@ -358,11 +445,12 @@ function R.Alert(row)
   if now - (S.said[row.id] or -1e9) < R.SAY_EVERY then return end
   S.said[row.id] = now
   local p = row.plan
-  F.Say(R.ChatLine(row.id, p))
+  F.Say(R.ChatLine(row.id, p, row.known and row.known.usual))
 end
 
-function R.ChatLine(id, p)
-  return "resell: " .. p.n .. " " .. F.ItemName(id) .. " at " .. Money(p.top) .. ", usually " .. Money(p.ref)
+function R.ChatLine(id, p, usual)
+  return "resell: " .. p.n .. " " .. F.ItemName(id) .. " at " .. Money(p.top)
+    .. (usual and (", usually " .. Money(usual)) or "")
     .. ". Relist at " .. Money(p.relist) .. " for +" .. Money(p.profit) .. "."
 end
 
@@ -411,8 +499,8 @@ function R.TipLines(row)
     -- what it's been selling for, and how sure that is: in yellow when thin, never a reason it isn't shown
     local k = row.known or {}
     local usual = k.usual or p.ref
-    add("Usual", Money(usual))
-    if p.ref < usual then add("Last 2 days", Money(p.ref), "warn") end
+    if k.usual then add("Usual", Money(usual)) else add("Usual", "not known", "warn") end
+    if k.usual and p.ref < usual then add("Last 2 days", Money(p.ref), "warn") end
     if k.days then add("History", k.days .. (k.days == 1 and " day" or " days"), k.days < R.USUAL_DAYS and "warn" or nil) end
     if k.sold then add("Sells a day", tostring(math.floor(k.sold + 0.5)), k.sold < R.SELLS and "warn" or nil)
     else add("Sells a day", "not known", "warn") end
@@ -456,7 +544,7 @@ end
 
 -- Off with the auction house closed.
 function R.Clear()
-  S.hot, S.rows = {}, {}
+  S.hot, S.rank, S.rows = {}, {}, {}
 end
 
 -- /mw resell on, /mw resell off. Off: what's under way for a resell stops.
@@ -486,7 +574,8 @@ function R.Slash(msg)
   if not F.DB() then return end
   if arg == "on" or arg == "off" then R.SetOn(arg == "on") end
   F.Say("resell: " .. (R.On() and ("on, " .. R.Words()) or "off") .. ". Stackables listed cheap under the rest, "
-    .. "bought to list again under the next seller. /mw resell on, off")
+    .. "checked at every full scan and when the sweep sees one listed cheaper, bought to list again under the next "
+    .. "seller. /mw resell on, off")
 end
 
 if MW.OnLook then

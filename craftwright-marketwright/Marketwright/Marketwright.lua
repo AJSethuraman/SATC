@@ -1761,6 +1761,7 @@ local function ReadScan()
     local enc, data = Pack("key,count,buyout,minBid,timeLeft,owner\n" .. table.concat(lines, "\n"))
     result.prev = { t = at, enc = enc, data = data, veryLong = veryLong, auctions = auctions }
     result.auctions = auctions
+    result.rows = rows
   end, function(ok)
     S.reading, S.rush, S.readStep, S.readFrac = false, false, nil, nil
     if not ok then
@@ -1786,6 +1787,14 @@ local function ReadScan()
       if not okR then Log("record: %s", tostring(errR)) end
     end
     if MW.Flips and MW.Flips.ScanVendor then pcall(MW.Flips.ScanVendor, m.items, at) end   -- vendor prices, read now
+    -- resell: every stackable's listings, worked out in steps of their own (a slip there leaves the scan read)
+    local rr = MW.Resell
+    if rr and rr.ScanRows and rr.On and rr.On() then
+      local rows, ids = result.rows, nil
+      Run("resell", function(yield) ids = rr.ScanRows(rows, yield) end,
+        function(okR) if okR and ids and rr.Scanned then rr.Scanned(ids) end end)
+    end
+    result.rows = nil
     local pairId
     if result.sold then
       pairId = MW.Me() .. "@" .. at
