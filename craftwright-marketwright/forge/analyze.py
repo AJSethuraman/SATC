@@ -219,6 +219,7 @@ SEARCH_GAP = SHORT_GAP   # two searches of an item further apart than this aren'
 RATE_CLOSE = 6 * 3600    # hours of scans SHORT_GAP or less apart before sales a day come from those alone
 SEARCH_CLOSE = 7 * 60    # two searches of an item this close or closer: its sales between them come from the searches
 SEARCH_CLOSE_ONE = 30 * 60   # ... and this close for an item sold one at a time (the game's watch list, every 20 minutes)
+SEARCHED_ONE = 6 * 3600  # hours of such searches of an item sold one at a time before its sales a day come from those alone
 GLOBAL_MIN = 50       # ... and across all items before any share is
 WEIGH_MIN = 50        # units sold in close looks before the hours of the day are weighed
 HOURS = 168           # sales each hour for the item page's charts: the last 7 days, ending with the newest look's hour
@@ -588,7 +589,7 @@ def market_items(store, mk, now=None, info=None):
     for t, i, kind, text in db.execute('SELECT t, id, kind, listings FROM searches WHERE market = ? AND t >= ?',
                                        (mk, since)):
         per[i].append((t, kind, text))
-    per_sd, looked = {}, {}
+    per_sd, looked, alone = {}, {}, set()
     for i, rows in per.items():
         # only what a full scan can't tell from a sale: the dearer ones gone are out of its count already
         s, d = search_split(rows, lambda a, b, i=i: bought(i, a, b), cheap_only=True)
@@ -596,6 +597,13 @@ def market_items(store, mk, now=None, info=None):
         ls = search_looks(rows, lambda a, b, i=i: bought(i, a, b))
         if ls:
             looked[i] = ls
+            # Sold one at a time (as its newest search has it) and searched for SEARCHED_ONE: its searches alone
+            # are its sales a day, and the scans' hours of it are left out. A scan has no seller names, so the
+            # sellers undercutting each other read as sales (Lionheart Helm, 112 a day on 8 Dec 2026), and those
+            # hours stayed in the figure for the 14 days however much searching followed. As RATE_CLOSE does for
+            # long gaps: once there's enough of the look that can be trusted, the other isn't mixed in.
+            if max(rows)[1] != 'c' and sum(t1 - t0 for t0, t1, _ in ls) >= SEARCHED_ONE:
+                alone.add(i)
         sold_all, down_all = sold_all + s, down_all + d
     share_all = down_all / (sold_all + down_all) if sold_all + down_all >= GLOBAL_MIN else None
     for i, (s, d) in per_sd.items():
@@ -650,6 +658,8 @@ def market_items(store, mk, now=None, info=None):
                 continue
             if b - a <= SHORT_GAP:
                 hour_sold[_hour(a)] += s    # how busy the hour is, from the scans alone: every item the same way
+            if i in alone:
+                continue                    # its searches alone (above)
             # the seconds of the pair this item's searches looked through are theirs to count (below): the pair
             # keeps the rest of its seconds' worth
             s *= 1 - sum(y - x for x, y in _overlaps(looks, a, b)) / (b - a)
@@ -711,10 +721,13 @@ def market_items(store, mk, now=None, info=None):
         looks = looked.get(i, ())
         w_i, c_i = weighed, c_close if close_only else c_all
         if looks:
-            for a, b in counted:
-                for x, y in _overlaps(looks, a, b):
-                    w_i, c_i = w_i - _spread(x, y, w), c_i - (y - x)
             c_s = sum(t1 - t0 for t0, t1, _ in looks)
+            if i in alone:
+                w_i, c_i = 0.0, 0
+            else:
+                for a, b in counted:
+                    for x, y in _overlaps(looks, a, b):
+                        w_i, c_i = w_i - _spread(x, y, w), c_i - (y - x)
             w_i, c_i = w_i + sum(_spread(t0, t1, w) for t0, t1, _ in looks), c_i + c_s
             if round(c_s / 3600, 1) > 0:
                 e['hrs_srch'] = round(c_s / 3600, 1)     # the hours of `hrs` its searches looked through

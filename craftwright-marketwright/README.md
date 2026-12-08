@@ -70,7 +70,8 @@ Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\Ad
     one search in five while the rotation has an item due: the ones pinned with `/mw watch <item>`
     (`MarketwrightDB.watch`) first, then every one the last whole sweep had listed from 100g up, the most
     gold listed first. The Forge reads two searches of such an item up to 30 minutes apart as a look
-    (`analyze.SEARCH_CLOSE_ONE`); what stacks keeps 7. A pinned item that stacks goes first in the 5-minute
+    (`analyze.SEARCH_CLOSE_ONE`); what stacks keeps 7. Once such an item has 6 hours of looks
+    (`analyze.SEARCHED_ONE`) its sales a day come from them alone, the scans' count left out. A pinned item that stacks goes first in the 5-minute
     rotation instead. An item
     with under 2 hours watched has none; the old count from scans (`MW.ScanSoldPerDay`) is used only before
     the Forge has any. Sweeps carry a version (`Record.SWEEP_V`, the `w` header's 5th field); the Forge

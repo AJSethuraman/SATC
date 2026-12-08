@@ -88,6 +88,73 @@ def test_gear_searched_through_the_scans_reads_by_its_searches(tmp_path):
     assert e['sold'] == 0 and e['hrs_srch'] == 0.3
 
 
+def _helm(hours, kind='i', scans_gone=True):
+    """`hours` of searches of a helm every 20 minutes, in which one is bought in the first 20 and nothing after;
+    then two of our full scans 15 minutes apart, where one helm left and a cheaper one came (1 sold, by the scans)."""
+    helm = 12640
+    b = (fx.our_scan(10, T, [(helm, 1, 5300000, 4), (helm, 1, 5400000, 4)])
+         + fx.our_scan(12, T + 900, [(helm, 1, 5290000, 4) if scans_gone else (helm, 1, 5300000, 4), (helm, 1, 5400000, 4)]))
+    t0 = T - 8 * H
+    left = (lambda t: 3) if kind == 'i' else (lambda t: 170000 - (t - t0))
+    rows = [(t0, helm, kind, [(5290000, 1, 'Ann', left(t0)), (5400000, 1, 'Bob', left(t0))])]
+    for k in range(1, hours * 3 + 1):
+        t = t0 + k * 1200
+        rows.append((t, helm, kind, [(5400000, 1, 'Bob', left(t))]))
+    return helm, b + [fx.batch(20, 'q', rows[-1][0], fx.searches(t0, rows[-1][0], rows))]
+
+
+def test_gear_searched_six_hours_reads_by_its_searches_alone(tmp_path):
+    # 1 sold in 6 searched hours: 4 a day. The scans' quarter hour, where a seller's relist read as a sale, is out
+    assert analyze.SEARCHED_ONE == 6 * H
+    helm, b = _helm(6)
+    e = analyze.items(_ingest(tmp_path, b))[helm]
+    assert e['sold'] == round(1 * DAY / (6 * H), 1) == 4.0
+    assert e['hrs'] == 6.0 and e['hrs_srch'] == 6.0 and e['est'] == 0
+    h0, hourly = e['h']
+    assert round(sum(hourly), 3) == 1                # the hours chart too: the searches' one, not the scans' as well
+
+
+def test_gear_searched_under_six_hours_still_counts_the_scans(tmp_path):
+    # 5 hours 40 minutes searched: the scans' quarter hour and its 1 are still in, with the searches' 1
+    helm, b = _helm(5)
+    e = analyze.items(_ingest(tmp_path, b))[helm]
+    assert e['sold'] == round(2 * DAY / (5 * H + 900), 1)
+    assert e['hrs'] == 5.2 and e['hrs_srch'] == 5.0
+
+
+def test_what_stacks_searched_six_hours_still_counts_the_scans(tmp_path):
+    # the rule is for what's sold one at a time: a stack's scans stay in however long it was searched
+    helm, b = _helm(6, kind='c')
+    e = analyze.items(_ingest(tmp_path, b))[helm]
+    assert 'hrs_srch' not in e                       # 20 minutes apart is no look for a stack: its scans alone
+    assert e['sold'] == round(1 * DAY / 900, 1)
+    # and searched every 5 minutes for 6 hours, its scans still count beside the searches
+    t0 = T - 8 * H
+    rows = [(t0 + k * 300, helm, 'c', [(5290000, 100 - (1 if k else 0), 'Ann', 170000 - k * 300)]) for k in range(73)]
+    b = [x for x in b if '	q	' not in str(x)][:4] + [fx.batch(21, 'q', rows[-1][0], fx.searches(t0, rows[-1][0], rows))]
+    e = analyze.items(_ingest(tmp_path / 'close', b))[helm]
+    assert e['hrs_srch'] == 6.0 and e['hrs'] == 6.2 and e['sold'] == round(2 * DAY / (6 * H + 900), 1)
+
+
+def test_gear_by_its_searches_alone_leaves_the_hour_weights_and_other_items(tmp_path):
+    # Two hours of our scans, 15 minutes apart: cloth sells in the first hour (80) and helms in the second (40), so
+    # the second hour's share of the day comes from the helms. Cloth reads the same whether the helm goes by its
+    # searches alone (6 searched hours) or not (5): how busy an hour is still counts the helm's sales in the scans.
+    def cloth(hours):
+        helm, b = _helm(hours)
+        s0 = T + 30 * H
+        for k in range(9):
+            b += fx.our_scan(40 + 2 * k, s0 + k * 900, [(2589, 20, 1000, 4)] * max(1, 5 - k)
+                             + [(helm, 1, 5300000, 4)] * (50 - 10 * max(0, k - 4)))
+        got = analyze.items(_ingest(tmp_path / str(hours), b))
+        return got[2589]['sold'], got[helm]['hrs']
+    (six, helm_six), (five, helm_five) = cloth(6), cloth(5)
+    assert helm_six == 6.0 and helm_five > 6.0       # the helm did change over
+    assert six == five > 0
+    # and the hours are weighed: the same 80 in two flat hours would read 80 * 12 a day
+    assert six != round(80 * DAY / (2 * H), 1)
+
+
 def test_a_look_with_none_sold_is_still_a_look():
     rows = [(0, 'c', '50:100:Ann:80000'), (300, 'c', '50:100:Ann:79700')]
     assert analyze.search_looks(rows) == [(0, 300, 0)]
