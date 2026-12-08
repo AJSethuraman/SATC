@@ -29,7 +29,6 @@ R.USUAL_DAYS = 5        -- days behind the usual price, at least
 -- relist under gets a line of its own. The owner, 8 Dec 2026: "ranges should be defined by some math or something for
 -- intervals, like some stuff will have way way above market value auctions that we dont reallyt care about".
 R.BANDS = { 0.7, 0.8, 0.9, 1.0, 1.1, 1.2 }
-R.WALL = 0.85           -- relisting under the next seller's price, never under this share of the usual
 R.WARN_SHARE = 50       -- %: a buy spending more of your gold than this says so
 R.TRY_EVERY = 120       -- seconds before an item the sweep sent is searched for resell again
 R.SAY_EVERY = 30 * 60   -- seconds between an item's chat lines
@@ -120,8 +119,10 @@ end
 -- What to buy from a search's listings { price each, qty, own }, against the usual price ref. o: { step (the smallest
 -- price move, 1 or 100), budget (the most to spend), min (the least it must make), cut }.
 -- Only what's listed at or under R.UNDER of ref is bought, cheapest first; what's dearer is the wall to sell under.
--- The relist price is the next seller's less a step, or ref when nobody's under it, and never under R.WALL of ref
--- (too near: not worth it). Of the ways to buy, the one that makes most. Your own listings are neither bought nor
+-- The relist price is the next seller's less a step, or ref when nobody's under it, however near what was paid: the
+-- least it must make is what turns a thin one away. There was a floor at 85% of ref, and it threw out the owner's
+-- ladder 20s, 21s, 22s, 23s, 35s, 41s... of a 50s usual, 50 bought and relisted at 40s 99c for +7g 37s; dropped 8 Dec
+-- 2026. Of the ways to buy, the one that makes most. Your own listings are neither bought nor
 -- undercut.
 -- Returns { n, cost, top (the dearest price paid), relist, net (each, after the cut), worth, profit, wall (the next
 -- seller's price, nil if none under ref), ahead (cheap ones the budget left, cheaper than yours), ladder { price, qty },
@@ -155,7 +156,7 @@ function R.Plan(ls, ref, o)
     local relist = math.floor((wall and (wall - step) or ref) / step) * step
     local net = math.floor(relist * (1 - cut))
     local profit = n * net - cost
-    if relist >= ref * R.WALL and profit > 0 and (not best or profit > best.profit) then
+    if profit > 0 and (not best or profit > best.profit) then
       local copy = {}
       for i, x in ipairs(ladder) do copy[i] = { price = x.price, qty = x.qty } end
       best = { n = n, cost = cost, top = lv.price, relist = relist, net = net, worth = n * net, profit = profit,
