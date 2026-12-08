@@ -125,10 +125,12 @@ check(cards[3][1] == "CHEAP NOW?" and cards[3][2] == "Cheap" and cards[3][3] == 
 check(ex["SELL"] and ex["List at 79c"] and ex["BUY TO RESELL"] and ex["Buy now"] and ex["CHEAP NOW?"] and ex["Cheap"], "the cards on screen")
 check(tx:find("Sales estimate, use with care:", 1, true) and tx:find("almost none sold.", 1, true), "the caution under the cards, whole")
 check(not ex["PRICE NOW"] and not ex["LOWEST"], "none of the table's words")
--- where the price sits: the vendor's price, the list price, the lowest; the biggest pile (81c and 82c: 32)
+-- where the price sits: the list price, the lowest; the biggest pile (81c and 82c: 32). No vendor mark: the owner, 7 Dec
+-- 2026, "in 'where the price sits' i think the vendor line is not that useful" (the cards still say what a vendor pays)
 local L = MC.line
-check(L and #L.marks == 3, "three marks: vendor, list, lowest (typical isn't a tenth over) (got " .. tostring(L and #L.marks) .. ")")
-check(ex["WHERE THE PRICE SITS"] and ex["25c vendor"] and ex["list 79c"] and ex["80c lowest"], "the marks' words")
+check(L and #L.marks == 2, "two marks: list, lowest (typical isn't a tenth over) (got " .. tostring(L and #L.marks) .. ")")
+check(ex["WHERE THE PRICE SITS"] and ex["list 79c"] and ex["80c lowest"], "the marks' words")
+check(not ex["25c vendor"], "no vendor mark")
 check(ex["32 at 81c: the wall"], "the biggest pile, called the wall as in the mockup (got " .. tx:sub(1, 400) .. ")")
 local piled = 0
 for _, n in ipairs(L.piles) do piled = piled + n end
@@ -162,8 +164,8 @@ local styles = {}
 for _, e in ipairs(PG.line.marks) do
   if e.fs:IsShown() then styles[e.fs.text] = e.dash:IsShown() and e.dash.style or (e.line:IsShown() and "solid") or "none" end
 end
-check(styles["25c vendor"] == "dash" and styles["80c lowest"] == "solid" and styles["list 79c"] == "solid",
-  "the vendor dashed, the lowest and list solid (got " .. tostring(styles["25c vendor"]) .. ", " .. tostring(styles["80c lowest"]) .. ")")
+check(styles["80c lowest"] == "solid" and styles["list 79c"] == "solid",
+  "the lowest and list solid (got " .. tostring(styles["80c lowest"]) .. ", " .. tostring(styles["list 79c"]) .. ")")
 local wallK = MC.line.wall.k
 local wallA, pileA = nil, nil
 for k, t in ipairs(PG.line.piles) do
@@ -173,7 +175,7 @@ check(wallA == 1 and pileA and pileA < 0.8, "the wall bright, the small piles di
 local typed = MC.PriceLine({ low = 80, typical = 100, vendor = 25 })
 local tStyle = {}
 for _, mk in ipairs(typed.marks) do tStyle[mk.label] = mk.style or "solid" end
-check(tStyle["1s typical"] == "dot" and tStyle["25c vendor"] == "dash" and tStyle["80c lowest"] == "solid", "typical dotted, vendor dashed")
+check(tStyle["1s typical"] == "dot" and tStyle["80c lowest"] == "solid" and not tStyle["25c vendor"], "typical dotted, no vendor mark")
 check(PG.fast.sub[1]:IsShown() and not PG.fast.sub[2]:IsShown(), "how fast: one line of words, then its bar under it")
 PG.fast.Set("HOW FAST IT SELLS", "About 9 a day", "From the Forge: every copy's scans, 21 hours watched, and more words than one line holds by far.")
 check(PG.fast.sub[1]:IsShown() and not PG.fast.sub[2]:IsShown(), "a long line still one line: it ran into the bar under it")

@@ -1257,7 +1257,8 @@ function C.PriceLine(p, lots)
   local marks = {}
   local function add(v, label, color, above, style) if v and v > 0 then marks[#marks + 1] = { v = v, label = label, color = color, above = above, style = style } end end
   local M = MW.Money
-  add(p.vendor, M(p.vendor or 0) .. " vendor", T.faint, nil, "dash")
+  -- no vendor mark: the owner, 7 Dec 2026, "in 'where the price sits' i think the vendor line is not that useful".
+  -- The cards still say when a vendor pays more (SELL, FLIP)
   add(p.craft, M(math.floor((p.craft or 0) + 0.5)) .. " to craft", T.blue)
   if p.sellAt and not p.sellIsMine then add(p.sellAt, "list " .. M(p.sellAt), T.accent, true) end
   add(p.low, M(p.low or 0) .. " lowest", T.text)
