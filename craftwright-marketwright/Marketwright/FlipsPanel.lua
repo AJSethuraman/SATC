@@ -94,6 +94,22 @@ function U.ButtonState()
   return long, short, a and a.can or false, a
 end
 
+-- When the next buy is a resell: the relist price and what it makes, and the share of your gold when it's over half,
+-- for the foot line (the Buy button has room for one line). pending: its price is in, waiting for your click.
+function U.ResellNote()
+  local q = S.quote
+  if q and q.flip and q.flip.resell then
+    local a = F.Action()
+    return a and a.sub, true
+  end
+  local a = F.FlipNext()
+  local row = a and a.row
+  if row and row.kind == "resell" and row.plan and a.n and a.n > 0 then
+    return "Relist at " .. Money(row.plan.relist) .. ": +" .. Money(a.gain or 0) .. "." .. MW.Resell.SpendNote(a.pay), false
+  end
+  return nil
+end
+
 function U.QuickSync(force)
   local q = pf and pf.buy
   if not (q and pf:IsShown()) then return end
@@ -327,9 +343,16 @@ function U.Render()
     else Fit(pf.sum.text, (fl and fl.missing) and "No scan yet" or ((not fl or S.flipJob) and "Working it out" or "None under a vendor's price")) end
   end
   local book = F.FlipBook()
-  if S.msg then
+  local note, pending = U.ResellNote()
+  local function ShowNote()
+    Ink(pf.foot, note:find("% of your gold", 1, true) and T.warn or (pending and T.accent or T.dim))
+    pf.foot:SetText(note)
+  end
+  if note and pending then ShowNote()
+  elseif S.msg then
     Ink(pf.foot, T[S.msg.tone] or T.dim)
     pf.foot:SetText(S.msg.text)
+  elseif note then ShowNote()
   elseif book.life.sold > 0 then
     Ink(pf.foot, T.good)
     pf.foot:SetText("Made +" .. Money(F.FlipMade(S.flipSession)) .. " this session, +" .. Money(F.FlipMade(book.life)) .. " in all")

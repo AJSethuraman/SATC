@@ -85,6 +85,7 @@ local txt = visible()
 check(txt:find("Example Herb", 1, true) and txt:find("+4g 54s", 1, true), "the row's name and profit (got " .. txt .. ")")
 check(select(2, txt:gsub("Resell", "")) >= 2, "the title and the heading say Resell")
 check(txt:find("Buy 20 Example Herb", 1, true), "the Buy button says what it buys")
+check(txt:find("Relist at 44s 99c: +4g 54s.", 1, true), "and the relist under it")
 check(txt:find("1 resell  ", 1, true) and not txt:find("click to buy all", 1, true), "the sum says resell, and no buying them all")
 
 local cut = false
@@ -118,6 +119,10 @@ for _, c in ipairs(AHCALLS) do if c[1] == "confirm" then confirmed = true end en
 check(not confirmed, "a resell isn't paid by itself")
 local a = FL.Action()
 check(a and a.kind == "confirm" and a.sub:find("Relist at 44s 99c", 1, true) and a.key == false, "a click pays: it says the relist")
+FL.S.msg = { text = "an older message", tone = "dim", untilT = GetTime() + 10 }   -- the price to pay goes over it
+FL.UI.Render()
+check(visible():find("Pay 4g: 20 Example Herb", 1, true) and visible():find("Relist at 44s 99c: +4g 54s. Click to buy.", 1, true),
+  "the panel shows the price to pay and the relist (got " .. visible() .. ")")
 FL.Press(true)
 confirmed = false
 for _, c in ipairs(AHCALLS) do if c[1] == "confirm" then confirmed = true end end
@@ -241,6 +246,9 @@ local big = R.Row(201)
 check(big and big.n == 150 and big.cost == 300000, "a whole share: 150 for 30g (got " .. tostring(big and big.n) .. ")")
 local act = FL.Action()
 check(act and act.sub:find("60% of your gold.", 1, true), "Buy says 60% of your gold (got " .. tostring(act and act.sub) .. ")")
+FL.S.msg = nil
+FL.UI.Render() Advance(0.1)
+check(visible():find("Relist at 44s 99c: +34g 11s. 60% of your gold.", 1, true), "on the panel, under Buy (got " .. visible() .. ")")
 -- the settings window: the box and the warning
 SlashCmdList.MARKETWRIGHT("")
 Advance(0.1)
