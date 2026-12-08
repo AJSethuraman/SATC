@@ -325,7 +325,7 @@ def test_sending_opens_no_window(monkeypatch):
 
 # -- after an update --------------------------------------------------------------------------------------------------
 
-def test_after_an_update_the_new_codes_brains_go_to_the_pcs_lately_heard_from(tmp_path):
+def test_after_an_update_the_new_codes_brain_goes_to_the_pc_last_heard_from(tmp_path):
     # 7 Dec 2026: the Forge took the update with the day-by-day figures at 19:14, the last saved file had come at 19:13,
     # and the market window kept saying "The Forge hasn't sent its day-by-day figures yet" until another came in
     import fixtures as fx
@@ -345,8 +345,14 @@ def test_after_an_update_the_new_codes_brains_go_to_the_pcs_lately_heard_from(tm
     got = forge.resend(str(data), 'desktop-main', send=lambda p, pc, log=None: sent.append((os.path.basename(p), pc)) or True,
                        log=lambda m: None)
     assert got == ['ACC']
-    assert sorted({pc for _, pc in sent}) == ['desktop-22umnl6', 'desktop-main'], sent
-    assert ('MarketwrightBrain-Brain.lua', 'desktop-22umnl6') in sent and ('MarketwrightBrain.toc', 'desktop-main') in sent
+    # only the PC the newest file came from: 7 Dec 2026 the other was off, and each send to it waited 10 minutes
+    assert sent == [('MarketwrightBrain.toc', 'desktop-main'), ('MarketwrightBrain-Brain.lua', 'desktop-main')], sent
+    # the newest from a named PC goes to that PC
+    fx.write(done / 'Marketwright-ACC~desktop-22umnl6-1796690000.lua', fx.saved(b))
+    sent.clear()
+    forge.resend(str(data), 'desktop-main', send=lambda p, pc, log=None: sent.append((os.path.basename(p), pc)) or True,
+                 log=lambda m: None)
+    assert {pc for _, pc in sent} == {'desktop-22umnl6'}, sent
     # nothing heard from yet: nothing sent
     assert forge.resend(str(tmp_path / 'empty'), 'desktop-main', send=lambda *a, **k: True, log=lambda m: None) == []
 

@@ -120,28 +120,22 @@ def send_brains(st, data, accounts, to, send, log, now=None):
     return sent
 
 
-RESEND_DAYS = 7   # after an update, brains go to the PCs whose saved files came in this long before
-
-
 def resend(data, send_to, send=None, log=print, now=None):
-    """After an update: every account's brain made again by the new code and sent to each PC a saved file came from
-    lately, so the change reaches the game at its next /reload. Until 7 Dec 2026 a brain was made only when a saved
-    file came in: the update with the market window's day-by-day figures sat unused while the owner played, and the
-    window said "The Forge hasn't sent its day-by-day figures yet". Returns the accounts sent."""
+    """After an update: each account's brain made again by the new code and sent to the PC its newest saved file came
+    from, so the change reaches the game at its next /reload. Until 7 Dec 2026 a brain was made only when a saved file
+    came in: the update with the market window's day-by-day figures sat unused while the owner played, and the window
+    said "The Forge hasn't sent its day-by-day figures yet". Only that PC: the first try also sent to every PC heard
+    from that week, one of them was off, and each send to it waited out its 10 minutes first. Another PC gets its brain
+    as ever, when its own saved file comes in. Returns the accounts sent."""
     send = send or link.send
-    done = pending(os.path.join(data, 'inbox-done'))
-    if not done:
+    newest = {}
+    for t, acct, _, pc in pending(os.path.join(data, 'inbox-done')):
+        newest[acct] = pc   # sorted oldest first: the last one stays
+    if not newest:
         return []
-    newest = max(t for t, _, _, _ in done)
-    accounts, to = [], {}
-    for t, acct, _, pc in done:
-        if newest - t > RESEND_DAYS * 86400:
-            continue
-        if acct not in accounts:
-            accounts.append(acct)
-        dest = (pc, pc) if pc else ('', send_to)
-        if dest[1] and dest not in to.setdefault(acct, []):
-            to[acct].append(dest)
+    accounts = sorted(newest)
+    to = {acct: [(pc, pc) if pc else ('', send_to)] for acct, pc in newest.items()}
+    to = {acct: [d for d in ds if d[1]] for acct, ds in to.items()}
     st = Store(os.path.join(data, 'archive.sqlite'))
     try:
         log('brains made again by the new code, sent to the PCs they go to')
