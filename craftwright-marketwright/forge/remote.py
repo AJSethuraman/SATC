@@ -3,7 +3,7 @@
     python remote.py key                      make the key, if there isn't one (%USERPROFILE%\\.marketwright-forge\\key)
     python remote.py update [--forge satc-forge]
                                               this folder's code, signed, sent to the Forge, which puts it in place
-    python remote.py ask status|backtest|rebuild|market|gaps [--names The,Alt] [--forge satc-forge]
+    python remote.py ask status|backtest|rebuild|market|gaps|archive [--names The,Alt] [--forge satc-forge]
                                               market: every item's sales a day, usual price and listed (export.py)
     python remote.py replies                  the Forge's replies that have come back, newest last
 

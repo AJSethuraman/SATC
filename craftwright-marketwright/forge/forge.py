@@ -238,10 +238,42 @@ def _status(data):
     return '\n'.join(lines + ['', 'forge.log, last %d lines:' % len(tail)] + tail)
 
 
+ARCHIVE_SEND = 3600   # seconds the archive's copy may take to go: hundreds of MB, where a brain is 5
+
+
+def archive_copy(data, t):
+    """A copy of the archive as it stands, safe to read while the Forge goes on writing: Marketwright-archive-<t>.sqlite
+    in the data folder's replies. For looking through every scan on the gaming PC: the owner, 8 Dec 2026, "use the
+    forge, don't pretend you can't access the data in there"."""
+    import sqlite3
+    out = os.path.join(data, 'replies', 'Marketwright-archive-%d.sqlite' % t)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    if os.path.exists(out):
+        os.remove(out)
+    src = sqlite3.connect(os.path.join(data, 'archive.sqlite'))
+    try:
+        dst = sqlite3.connect(out)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+    finally:
+        src.close()
+    return out
+
+
 def run_job(job, args, data):
     """The output of one job from signing.JOBS, as text."""
     import contextlib
     import io
+    if job == 'archive':
+        st = Store(os.path.join(data, 'archive.sqlite'))
+        try:
+            return 'the archive follows as Marketwright-archive-<t>.sqlite: %d MB, %s' % (
+                os.path.getsize(os.path.join(data, 'archive.sqlite')) // (1 << 20),
+                ', '.join('%s %d' % kv for kv in st.counts().items()))
+        finally:
+            st.close()
     if job == 'status':
         return _status(data)
     if job == 'market':
@@ -308,6 +340,17 @@ def requests(inbox, data, send_to, send=None, log=print):
             f.write(text)
         if send_to:
             send(out, send_to, log)
+        if r['job'] == 'archive' and send_to:
+            try:
+                copy = archive_copy(data, r['t'])
+                # the default send gives up after SEND_TIMEOUT, a brain's worth: this one gets ARCHIVE_SEND
+                if send is link.send:
+                    send(copy, send_to, log, run_=lambda args, _t: link.run(args, ARCHIVE_SEND))
+                else:
+                    send(copy, send_to, log)
+                os.remove(copy)
+            except Exception as e:
+                log('archive: could not send a copy: %r' % e)
         ran.append(r['job'])
     return ran
 

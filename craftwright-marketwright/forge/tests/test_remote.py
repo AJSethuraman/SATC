@@ -437,3 +437,39 @@ def test_reloaded_code_starts_fresh():
     forge.FRESH = False
     importlib.reload(forge)
     assert forge.FRESH is True
+
+
+def test_an_archive_request_sends_a_copy_of_the_archive(tmp_path):
+    import sqlite3
+    from store import Store
+    inbox, data, _ = setup(tmp_path)
+    st = Store(os.path.join(data, 'archive.sqlite'))
+    st.db.execute("INSERT INTO scans VALUES ('p', 'me', 5, '-Horde', NULL, 1, NULL, NULL)")
+    st.db.commit()
+    st.close()
+    put_request(inbox, signing.make_request(KEY, 'archive', 300), 300)
+    sent, seen = [], {}
+
+    def send(p, d, log):
+        sent.append(os.path.basename(p))
+        if p.endswith('.sqlite'):      # read while it's there: the copy is removed once sent
+            db = sqlite3.connect(p)
+            seen['scans'] = db.execute('SELECT COUNT(*) FROM scans').fetchone()[0]
+            db.close()
+        return True
+    assert forge.requests(inbox, data, 'gamepc', send=send, log=lambda m: None) == ['archive']
+    assert sent == ['Marketwright-reply-300-archive.txt', 'Marketwright-archive-300.sqlite']
+    assert seen == {'scans': 1}
+    assert not os.path.exists(os.path.join(data, 'replies', 'Marketwright-archive-300.sqlite'))
+    assert os.path.exists(os.path.join(data, 'archive.sqlite'))
+    text = open(os.path.join(data, 'replies', 'Marketwright-reply-300-archive.txt'), encoding='utf-8').read()
+    assert 'scans 1' in text
+
+
+def test_with_nowhere_to_send_no_copy_is_made(tmp_path):
+    from store import Store
+    inbox, data, _ = setup(tmp_path)
+    Store(os.path.join(data, 'archive.sqlite')).close()
+    put_request(inbox, signing.make_request(KEY, 'archive', 300), 300)
+    assert forge.requests(inbox, data, None, log=lambda m: None) == ['archive']
+    assert [n for n in os.listdir(os.path.join(data, 'replies')) if n.endswith('.sqlite')] == []
