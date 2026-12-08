@@ -3900,7 +3900,8 @@ end
         end,
     })
     local mm = DezzStreakKit.MinimapButton({
-        name = "DezzStreakMinimapButton", letter = "D", angle = 215,
+        -- the Alliance and Horde shields, the game's own round minimap art for PvP (file 136454 in this client)
+        name = "DezzStreakMinimapButton", letter = "D", icon = "Interface\\Minimap\\Tracking\\BattleMaster", angle = 215,
         store = function() return store end,
         onLeft = function()
             if IsShiftKeyDown and IsShiftKeyDown() then SlashCmdList.DEZZSTREAK("test 5")
@@ -3931,7 +3932,9 @@ end
     function MMRefresh()
         if not DB then return end
         mm:Sync()
-        mm.letter:SetAlpha(DB.enabled and 1 or 0.4)
+        -- dimmed while off: the icon, or the letter if the game wouldn't load the icon
+        local face = mm.icon or mm.letter
+        face:SetAlpha(DB.enabled and 1 or 0.4)
         if DB.enabled and streak > 0 then
             local _, last = TierFor(streak)
             local c = last and last[3] or DezzStreakTheme.cur.a

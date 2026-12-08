@@ -86,6 +86,38 @@ def test_minimap_button_left_opens_right_toggles_shift_previews_drag_moves():
     assert ev(l, "return DB.mmAngle") == 0
 
 
+# the minimap button's textures say what file they were given (the mock's SetTexture keeps nothing)
+RECORD_ICON = r"""
+local make = CreateFrame
+CreateFrame = function(kind, name, ...)
+  local f = make(kind, name, ...)
+  if name == "DezzStreakMinimapButton" then
+    f.CreateTexture = function(self)
+      local t = PX()
+      t.SetTexture = function(tex, file) tex.file = file return true end
+      t.SetAlpha = function(tex, a) tex.alpha = a end
+      return t
+    end
+  end
+  return f
+end
+"""
+ICON = "Interface\\Minimap\\Tracking\\BattleMaster"
+
+
+def test_the_minimap_button_shows_the_pvp_shields_and_dims_them_while_off():
+    """8 Dec 2026, the owner: "actual icons for our circle icons on the map, not just the letters"."""
+    l = world(RECORD_ICON)
+    mm = "NAMED.DezzStreakMinimapButton"
+    assert ev(l, "return " + mm + ".icon and " + mm + ".icon.file") == ICON
+    assert ev(l, "return " + mm + ".letter._shown") is False
+    ev(l, mm + "._scripts.OnClick(" + mm + ", 'RightButton')")  # off
+    assert ev(l, "return DB.enabled") is False
+    assert ev(l, "return " + mm + ".icon.alpha") == 0.4
+    ev(l, mm + "._scripts.OnClick(" + mm + ", 'RightButton')")  # on again
+    assert ev(l, "return " + mm + ".icon.alpha") == 1
+
+
 def test_hiding_the_minimap_button_is_saved_where_it_always_was():
     l = world(db="{mmShow=false, mmAngle=99}")
     assert ev(l, "return NAMED.DezzStreakMinimapButton._shown") is False
