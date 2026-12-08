@@ -423,6 +423,13 @@ function MW.OnLook(fn, label) S.lookers[#S.lookers + 1] = fn S.lookLabel[fn] = l
 -- ids = { [itemID] = { b = lowest, q = listed } }
 function MW.OnBrowseAll(fn, label) S.allLookers[#S.allLookers + 1] = fn S.lookLabel[fn] = label end
 
+-- This PC's newest search of an item at this auction house: { b = lowest, q = how many listed, v = typical, t = when },
+-- or nil. Read it, don't change it.
+function MW.Searched(id)
+  local m = Market()
+  return m and m.searched and m.searched[tonumber(id) or id] or nil
+end
+
 -- A search of one item (MW.AH): its listings { price each, qty }, cheapest first or not. Kept a week.
 function MW.NoteSearch(id, listings)
   local m = Market()

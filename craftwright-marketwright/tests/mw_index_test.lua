@@ -458,6 +458,39 @@ check(sp.card:IsVisible() and clean(sp.card.path.text) == "One scan's reading: t
   "the card says it's one scan's reading, in warning colour (got " .. clean(sp.card.path.text) .. ")")
 local ok2, cut2 = nothingCut()
 check(ok2, "nothing cut short with the path line (got " .. cut2 .. ")")
+-- the newest price there is: this PC's search, when it's newer than the Forge's last scan (8 Dec 2026: Purple Lotus's
+-- last scan said 67s 67c, the item page's search 30s 39c, and the window went on with +577%)
+local lastScan = sc[7][1]
+local realSearched, SEARCH = MW.Searched, nil
+MW.Searched = function(id) if id == 8396 then return SEARCH end end
+local function Card(at)
+  MW.Brain = { at = at, scans = 114, days = 2 }
+  local dd = X.Compute()
+  X.st.sectors.sector, X.st.sectors.item = gz.sec, 8396
+  X.Show("sectors")
+  return dd.byId[8396]
+end
+check(math.floor((lastScan + 60) / 86400) == TODAY, "the test's search is today's")
+SEARCH = { b = 34000, q = 40, v = 35000, t = lastScan + 60 }
+local gs = Card(SERVER - 590)
+check(gs.now == 35000 and gs.was == 21569 and math.abs(gs.p - (35000 / 21569 - 1) * 100) < 1e-6 and gs.searched, "a newer search: its price, and the change from it (got " .. tostring(gs.now) .. ", " .. tostring(gs.p) .. ")")
+check(clean(sp.card.path.text) == "From this PC's search " .. MW.Ago(lastScan + 60) .. ". The Forge's last scan, " .. MW.Ago(lastScan) .. ", said 2g 19s."
+  and sp.card.path.tc[1] == Marketwright.Kit.T.dim[1], "the card says where the price is from, not in warning colour (got " .. clean(sp.card.path.text) .. ")")
+check(gs.listed == 756, "supply stays the Forge's scan")
+SEARCH = { b = 21000, q = 40, v = 22500, t = lastScan + 60 }
+Card(SERVER - 580)
+check(clean(sp.card.path.text):find("The Forge's last scan agrees.", 1, true), "within 10% of the scan: agrees (got " .. clean(sp.card.path.text) .. ")")
+SEARCH = { b = 34000, q = 40, v = 35000, t = lastScan - 60 }
+gs = Card(SERVER - 570)
+check(gs.now == 21944 and not gs.searched and clean(sp.card.path.text):find("^One scan's reading"), "a search older than the scan: the scan (got " .. tostring(gs.now) .. ")")
+SEARCH = { b = 34000, q = 40, v = 35000, t = (TODAY - 1) * 86400 + 100 }
+gs = Card(SERVER - 560)
+check(gs.now == 21944, "yesterday's search, before today's scans: the scan")
+SEARCH = { q = 0, t = lastScan + 60 }
+gs = Card(SERVER - 550)
+check(gs.now == 21944, "a search that found none: no price from it")
+MW.Searched = realSearched
+check(X.PathText(nil, { t = lastScan + 60 }) == "From this PC's search " .. MW.Ago(lastScan + 60) .. ".", "no scan to set beside it")
 -- an older Forge sends no scans: the card says so, nothing breaks
 FORGE[8396].s = nil
 MW.Brain = { at = SERVER - 300, scans = 114, days = 2 }

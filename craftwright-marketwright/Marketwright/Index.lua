@@ -120,10 +120,23 @@ function X.Path(pts, today)
   return h
 end
 
--- The card's line for it.
-function X.PathText(h)
-  if not h then return nil end
+-- The card's line for it. searched (Good's g.searched): the price is this PC's search, newer than the Forge's last scan,
+-- and the line says so, and what that scan said when it was different.
+function X.PathText(h, searched)
   local M = MW.Money
+  if searched then
+    local say = "From this PC's search " .. MW.Ago(searched.t) .. "."
+    local s, v = tonumber(searched.scan), tonumber(searched.now)
+    if s and s > 0 and v and v > 0 and searched.scanAt then
+      if math.abs(s / v - 1) * 100 > X.HELD + EPS then
+        say = say .. " The Forge's last scan, " .. MW.Ago(searched.scanAt) .. ", said " .. M(s) .. "."
+      else
+        say = say .. " The Forge's last scan agrees."
+      end
+    end
+    return say
+  end
+  if not h then return nil end
   if h.lone then return "One scan's reading: the scan before said " .. M(h.before) .. "." end
   if h.n == 1 then return "One scan today, " .. MW.Ago(h.at) .. "." end
   if h.lo == h.hi then return "Today " .. M(h.lo) .. " at all " .. h.n .. " scans." end
@@ -152,11 +165,22 @@ local function Good(c, id)
     -- the Forge's listed is the newest scan that HAD the item: when none of today's did, that's an old count, and
     -- what's up now isn't known (it may have sold out), so it isn't shown as today's supply
     if not t then listed = nil end
+    -- The newest price there is: this PC's own search, when it's newer than the Forge's last scan of the item.
+    -- On 8 Dec 2026 Purple Lotus's last scan said 67s 67c for the quarter hour after a buyout, the item page's
+    -- search said 30s 39c, and the window went on with +577% (the owner: "how can these disagree so much", "use the
+    -- newest"). Supply stays the Forge's: a search may hold only the cheapest listings.
+    local pts = MW.ForgeScans and MW.ForgeScans(id)
+    local scanAt = pts and pts[#pts] and pts[#pts][1]
+    local se = MW.Searched and MW.Searched(id)
+    local searched
+    if se and (tonumber(se.v) or 0) > 0 and se.t and (not scanAt or se.t > scanAt) then
+      now, searched = tonumber(se.v), { t = se.t, scan = now, scanAt = scanAt, now = tonumber(se.v) }
+    end
     if now and now > 0 then
       local sold = MW.ForgeSold(id)
       local usual = tonumber(e.usual)
       g = { id = id, now = now, was = y and y[2] or nil, sold = sold, usual = usual, listed = listed,
-            lt = t and t[3] and listed or nil, ly = y and y[3] or nil }
+            lt = t and t[3] and listed or nil, ly = y and y[3] or nil, searched = searched }
       g.p = Pct(g.now, g.was)
       g.lp = Pct(g.lt, g.ly)
       g.cover = (listed and sold and sold > 0) and listed / sold or nil
@@ -164,7 +188,7 @@ local function Good(c, id)
       g.moved = (g.p and sold) and (g.now - g.was) * sold or nil
       g.why = X.Signal(g.p, g.lp)
       g.sec = X.Kind(id)
-      g.path = X.Path(MW.ForgeScans and MW.ForgeScans(id), c.today)
+      g.path = X.Path(pts, c.today)
     end
   end
   c.cache[id] = g
@@ -898,7 +922,8 @@ local function BuildSectors(p)
   p.card = cd
   p.goods = Table(p, {
     { key = "name", label = "Good", sort = "name", first = 1 },
-    { key = "now", label = "Last", w = 64, align = "RIGHT", sort = "now" },
+    { key = "now", label = "Last", w = 64, align = "RIGHT", sort = "now",
+      tip = "The newest price: the Forge's last full scan, or this PC's own search when it's newer." },
     { key = "p", label = "Chg", w = 46, align = "RIGHT", sort = "p" },
     { key = "sold", label = "Volume", w = 54, align = "RIGHT", sort = "sold" },
     { key = "cover", label = "Supply", w = 84, align = "RIGHT", sort = "cover", first = 1 },
@@ -921,8 +946,8 @@ local function CardOf(p, d, g)
   local s = cd.stats
   Fit(s[1].value, MW.Money(g.now) .. " " .. Paint(X.PctText(g.p), Tone(g.p)))
   Fit(s[1].sub, "yesterday " .. (g.was and MW.Money(g.was) or "-"))
-  Fit(cd.path, X.PathText(g.path) or ((MW.ForgeScans and MW.ForgeScans(g.id)) and "No scan today has it." or "The Forge hasn't sent each scan's price yet."))
-  Ink(cd.path, (g.path and g.path.lone) and T.warn or T.dim)
+  Fit(cd.path, X.PathText(g.path, g.searched) or ((MW.ForgeScans and MW.ForgeScans(g.id)) and "No scan today has it." or "The Forge hasn't sent each scan's price yet."))
+  Ink(cd.path, (g.path and g.path.lone and not g.searched) and T.warn or T.dim)
   Fit(s[2].value, MW.Commas(Round(g.sold or 0)))
   Fit(s[2].sub, X.Gold(g.gold) .. " of it")
   Fit(s[3].value, Paint(MW.Commas(g.listed or 0) .. " · " .. X.Span(g.cover), CoverTone(g.cover)))
@@ -1053,7 +1078,7 @@ local function DrawSectors(p, d)
   for _, g in ipairs(list) do
     entries[#entries + 1] = {
       cells = { name = { (ItemName(g.id) or "") .. (a and ("  " .. Paint(g.sec, T.faint)) or "") },
-                now = { MW.Money(g.now), (g.path and g.path.lone) and T.warn or T.dim }, p = { X.PctText(g.p), Tone(g.p) }, sold = { X.Many(g.sold), T.dim },
+                now = { MW.Money(g.now), (g.path and g.path.lone and not g.searched) and T.warn or T.dim }, p = { X.PctText(g.p), Tone(g.p) }, sold = { X.Many(g.sold), T.dim },
                 cover = { X.Many(g.listed) .. " · " .. X.Span(g.cover), CoverTone(g.cover) },
                 why = { g.why or "-", tone = SIGNAL_TONE[g.why] } },
       on = st.item == g.id,
