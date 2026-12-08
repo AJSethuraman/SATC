@@ -236,6 +236,54 @@ function X.Chains(c)
   return out
 end
 
+-- What an item is used in: every recipe in the game that takes it (Craftwright's book, not only what you know), one
+-- row per item made, each with that item's figures. The owner, 7 Dec 2026, of Mithril Bar up 2-3s over a few days:
+-- "how can we sort of efficiently see output prices and such that might be pushing it up". use: how many one craft
+-- takes; pull: how many its sales use a day (sold a day times use, over how many a craft makes), a ranking rather than
+-- a count, since sales include resellers' buyouts and crafters use what they gathered themselves. nil without
+-- Craftwright.
+function X.UsedIndex()
+  local CW = rawget(_G, "Craftwright")
+  local K = type(CW) == "table" and CW.Book and CW.Book.Known
+  if not (K and K.Skills and K.Recipes) then return nil end
+  local idx = {}
+  for _, skill in ipairs(K.Skills() or {}) do
+    for _, r in ipairs(K.Recipes(skill) or {}) do
+      if r.item and (r.makes or 0) > 0 then
+        local rg = r.reagents or {}
+        for i = 1, #rg, 2 do
+          local mid, n = rg[i], rg[i + 1]
+          if mid and n and mid ~= r.item then
+            local l = idx[mid] or {}
+            idx[mid] = l
+            local seen = false
+            for _, u in ipairs(l) do if u.r.item == r.item then seen = true break end end
+            if not seen then l[#l + 1] = { r = r, skill = skill, n = n } end
+          end
+        end
+      end
+    end
+  end
+  return idx
+end
+
+function X.UsedIn(c, id)
+  if c.usedIndex == nil then c.usedIndex = X.UsedIndex() or false end
+  if not c.usedIndex then return nil end
+  local out = {}
+  for _, u in ipairs(c.usedIndex[id] or {}) do
+    local r = u.r
+    local e = { id = r.item, skill = u.skill, use = u.n, makes = r.makes }
+    local o = Good(c, r.item)
+    if o then
+      e.now, e.p, e.lp, e.listed, e.sold, e.why = o.now, o.p, o.lp, o.listed, o.sold, o.why
+      if o.sold then e.pull = o.sold * u.n / r.makes end
+    end
+    out[#out + 1] = e
+  end
+  return out
+end
+
 -- Chains by profession, the way goods go by sector: what each profession's positive spreads make a day across the
 -- market (w), that against yesterday's (chg, %), how many are widening and narrowing (as the asks count them), and its
 -- best. Cooldowns are left out: they're under Cooldowns, and a transmute's gold a day isn't anyone's to take. The
@@ -407,10 +455,12 @@ local function ToneOf(key) return T[key] or T.dim end
 
 -- state: the tab, and on each tab what's asked, picked and sorted
 X.tab = "sectors"
+X.USED_ROWS = 6   -- rows of a card's "what it's used in"; the rest scroll
 X.st = {
   sectors = { q = nil, sector = nil, sort = "gold", dir = -1, off = 0 },
   chains = { q = nil, prof = nil, sort = "aday", dir = -1, off = 0, profs = { off = 0 } },
   movers = { side = "up", why = nil, sort = "moved", dir = -1, off = 0 },
+  used = { sort = "pull", dir = -1, off = 0 },   -- a good's card: what it's used in
 }
 
 local function Draw() if X.Draw then X.Draw() end end
@@ -437,7 +487,8 @@ end
 -- A table: cols { key, label, w (nil: what's left), align, sort (the field sorted by; nil: not sortable), first
 -- (its first direction: 1 lowest first), badge (drawn as a coloured tag) }. Rows are buttons; each cell has a top
 -- line and, with two lines, a smaller one under it.
-local function Table(parent, cols, n, rowH, st)
+local function Table(parent, cols, n, rowH, st, tw)
+  local IW = tw or IW   -- its width: the panel's, or narrower inside a card
   local t = CreateFrame("Frame", nil, parent)
   t.cols, t.n, t.rowH, t.st = cols, n, rowH, st
   local fixed = 0
@@ -478,6 +529,7 @@ local function Table(parent, cols, n, rowH, st)
     r.line = Tex(r, "BACKGROUND", T.line) r.line:SetHeight(1) r.line:SetPoint("TOPLEFT") r.line:SetPoint("TOPRIGHT")
     r.hi = Kit.Fill(r, "HIGHLIGHT", T.white, 0.05)
     r.on = Kit.Fill(r, "BACKGROUND", T.accent, 0.12)
+    r.tint = Kit.Fill(r, "BACKGROUND", T.good, 0.10)
     r.cells = {}
     for _, c in ipairs(cols) do
       local cell = {}
@@ -547,6 +599,7 @@ local function Table(parent, cols, n, rowH, st)
         end
         r.pick, r.tip, r.entry = e.pick, e.tip, e
         r.on:SetShown(e.on and true or false)
+        r.tint:SetShown(e.tint and true or false)
         r:Show()
       else
         r.pick, r.tip, r.entry = nil, nil, nil
@@ -777,9 +830,9 @@ local function BuildSectors(p)
   cd.say:SetPoint("TOPLEFT", 100, -87)
   cd.spreadsHead = Text(cd, "GameFontNormalSmall", IW - 16, "LEFT", T.faint)
   cd.spreadsHead:SetPoint("TOPLEFT", 8, -106)
-  Fit(cd.spreadsHead, "SPREADS IT'S PART OF")
+  Fit(cd.spreadsHead, "ITS SPREAD")
   cd.spreads = {}
-  for i = 1, 3 do
+  for i = 1, 1 do
     local b = CreateFrame("Button", nil, cd)
     b:SetSize(IW - 16, 13)
     b:SetPoint("TOPLEFT", 8, -119 - (i - 1) * 13)
@@ -802,6 +855,19 @@ local function BuildSectors(p)
     Kit.Tip(b, "Open this chain", { "On the Chains screen: what each material costs and its signal." })
     cd.spreads[i] = b
   end
+  -- what it's used in (X.UsedIn): every craft that takes it, each sortable by any heading
+  cd.usedHead = Text(cd, "GameFontNormalSmall", IW - 196, "LEFT", T.faint)
+  Fit(cd.usedHead, "WHAT IT'S USED IN")
+  cd.usedCount = Text(cd, "GameFontHighlightSmall", 176, "RIGHT", T.faint)
+  cd.usedSay = Text(cd, "GameFontHighlightSmall", IW - 16, "LEFT", T.dim)
+  cd.used = Table(cd, {
+    { key = "name", label = "Craft", sort = "name", first = 1 },
+    { key = "use", label = "Each", w = 44, align = "RIGHT", sort = "use" },
+    { key = "p", label = "Price", w = 96, align = "RIGHT", sort = "p" },
+    { key = "lp", label = "Listed", w = 54, align = "RIGHT", sort = "lp" },
+    { key = "pull", label = "Used a day", w = 84, align = "RIGHT", sort = "pull" },
+    { key = "why", label = "Signal", w = 86, badge = true, sort = "why", first = 1 },
+  }, X.USED_ROWS, ROW, X.st.used, IW - 16)
   p.card = cd
   p.goods = Table(p, {
     { key = "name", label = "Good", sort = "name", first = 1 },
@@ -812,6 +878,13 @@ local function BuildSectors(p)
     { key = "why", label = "Signal", w = 92, badge = true, sort = "why", first = 1 },
   }, 10, ROW, st)
   p.foot = Foot(p, 4)
+end
+
+-- listed against yesterday: falling is buyers taking it (good), rising is more for sale (warn)
+local function ListedTone(lp)
+  if not lp then return T.faint end
+  if lp < -2 then return T.good elseif lp > 2 then return T.warn end
+  return T.dim
 end
 
 local function CardOf(p, d, g)
@@ -832,39 +905,79 @@ local function CardOf(p, d, g)
   Ink(cd.badge, tone)
   Kit.Paint(cd.badgeBg, tone, 0.18)
   Fit(cd.say, X.Say(g))
-  -- the spreads it's part of: made from it, or it made, the most gold a day first
-  local cs = {}
-  for _, ch in ipairs(d.chains or {}) do
-    if ch.id == g.id then cs[#cs + 1] = { "Crafting it yourself", ch }
-    else
-      for _, m in ipairs(ch.mats) do if m.id == g.id then cs[#cs + 1] = { "Goes into", ch } break end end
-    end
+  -- its own spread, when it's crafted: Crafting it yourself, which opens its chain
+  local ch = d.chainOf and d.chainOf[g.id]
+  local b = cd.spreads[1]
+  local y = -106
+  if ch then
+    b.ch = ch
+    Fit(b.what, "Crafting it yourself")
+    Fit(b.gap, Paint(X.Signed(ch.gap), ch.gap < 0 and T.bad or T.good))
+    Fit(b.sold, X.Many(ch.sold) .. " a day")
+    local v, vt = X.Verdict(ch)
+    Fit(b.v, v)
+    Ink(b.v, ToneOf(vt))
+    b:Show()
+    cd.spreadsHead:ClearAllPoints() cd.spreadsHead:SetPoint("TOPLEFT", 8, y)
+    b:ClearAllPoints() b:SetPoint("TOPLEFT", 8, y - 13)
+    y = y - 32
+  else
+    b.ch = nil
+    b:Hide()
   end
-  table.sort(cs, function(a, b) return math.abs(a[2].aday) > math.abs(b[2].aday) end)
-  local any = false
-  for i, b in ipairs(cd.spreads) do
-    local e = cs[i]
-    local out
-    if e and e[1] == "Goes into" then out = ItemName(e[2].id) elseif e then out = "" end
-    if e and out then
-      any = true
-      b.ch = e[2]
-      Fit(b.what, e[1] .. (out ~= "" and (" " .. out) or ""))
-      Fit(b.gap, Paint(X.Signed(e[2].gap), e[2].gap < 0 and T.bad or T.good))
-      Fit(b.sold, X.Many(e[2].sold) .. " a day")
-      local v, vt = X.Verdict(e[2])
-      Fit(b.v, v)
-      Ink(b.v, ToneOf(vt))
-      b:Show()
-    else
-      b.ch = nil
-      b:Hide()
-    end
+  cd.spreadsHead:SetShown(ch and true or false)
+  -- what it's used in
+  local st = X.st.used
+  if st.of ~= g.id then st.of, st.off = g.id, 0 end
+  local list = X.UsedIn(d, g.id)
+  local any = list and #list > 0
+  cd.usedHead:SetShown(any and true or false) cd.usedCount:SetShown(any and true or false)
+  cd.usedSay:SetShown(any and true or false) cd.used:SetShown(any and true or false)
+  if not any then
+    cd:SetHeight(-y + 2)
+    return
   end
-  cd.spreadsHead:SetShown(any)
-  local n = 0
-  for _, b in ipairs(cd.spreads) do if b:IsShown() then n = n + 1 end end
-  cd:SetHeight(any and (122 + n * 13) or 106)
+  list = SortList(list, st.sort, st.dir, function(e) return ItemName(e.id) end)
+  local up = {}
+  for _, e in ipairs(list) do if e.why == "Confirmed" then up[#up + 1] = e end end
+  local names = {}
+  for k = 1, math.min(2, #up) do names[k] = ItemName(up[k].id) or "?" end
+  local say
+  if #up == 0 then say = "None of what it's used in is up with its supply falling."
+  else
+    say = #up .. " of the " .. #list .. " " .. (#up == 1 and "is" or "are") .. " up with supply falling: "
+      .. table.concat(names, ", ") .. (#up > 2 and (" and " .. (#up - 2) .. " more") or "")
+  end
+  cd.usedHead:ClearAllPoints() cd.usedHead:SetPoint("TOPLEFT", 8, y)
+  cd.usedCount:ClearAllPoints() cd.usedCount:SetPoint("TOPRIGHT", -8, y - 1)
+  Fit(cd.usedCount, Count(math.min(#list, cd.used.n), #list, #list == 1 and "craft" or "crafts"))
+  cd.usedSay:ClearAllPoints() cd.usedSay:SetPoint("TOPLEFT", 8, y - 14)
+  Fit(cd.usedSay, say)
+  Ink(cd.usedSay, #up > 0 and T.good or T.dim)
+  cd.used:ClearAllPoints() cd.used:SetPoint("TOPLEFT", 8, y - 32)
+  local entries = {}
+  for _, e in ipairs(list) do
+    local name = ItemName(e.id) or ("item " .. e.id)
+    local good = d.byId[e.id]
+    entries[#entries + 1] = {
+      cells = { name = { name .. "  " .. Paint(e.skill or "", T.faint) },
+                use = { X.Many(e.use), T.dim },
+                p = { e.now and (MW.Money(e.now) .. " " .. Paint(X.PctText(e.p), Tone(e.p))) or "-", e.now and T.text or T.faint },
+                lp = { X.PctText(e.lp), ListedTone(e.lp) },
+                pull = { e.pull and X.Many(e.pull) or "-", e.pull and T.text or T.faint },
+                why = { e.why or "-", tone = SIGNAL_TONE[e.why] } },
+      tint = e.why == "Confirmed",
+      pick = function() if good then X.st.sectors.item = e.id Draw() else OpenPage(e.id) end end,
+      tip = { name, (e.skill or "") .. ": " .. X.Many(e.use) .. " " .. (ItemName(g.id) or "") .. " a craft"
+                .. (e.makes ~= 1 and (", makes " .. X.Many(e.makes)) or "") .. ".",
+              e.sold and (X.Many(e.sold) .. " sold a day uses about " .. X.Many(e.pull) .. ". A ranking, not a count: sales include resellers, and crafters use what they gathered.")
+                or "The Forge has no sales for it.",
+              e.why and X.Say(e) or "No signal.",
+              { good and "Click for its card." or "Click for its page.", T.accent } },
+    }
+  end
+  cd.used:Fill(entries)
+  cd:SetHeight(-(y - 32) + cd.used:GetHeight() + 6)
 end
 
 local function DrawSectors(p, d)

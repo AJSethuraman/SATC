@@ -229,13 +229,59 @@ chip(sp.chips, "Confirmed rallies"):Click()
 sp.goods.rows[2].scripts.OnClick(sp.goods.rows[2])
 check(sp.card:IsVisible() and clean(sp.card.name.text) == "Purple Lotus  Herb" and sp.card.badge.text == "Confirmed", "Purple Lotus's card")
 check(clean(sp.card.stats[1].value.text) == "60s +20%" and sp.card.stats[3].sub.text == "yesterday 80", "its price and supply (got " .. clean(sp.card.stats[1].value.text) .. ")")
-check(sp.card.spreads[1]:IsShown() and sp.card.spreads[1].what.text == "Goes into Major Mana Potion"
-  and sp.card.spreads[2].what.text == "Goes into Major Healing Potion", "the spreads it goes into, the most gold a day first")
+-- what it's used in: every craft that takes it, sortable by any heading. The owner, 7 Dec 2026: "how can we sort of
+-- efficiently see output prices and such that might be pushing it up", and of the mockup: "all things should be
+-- sortable right"
+local cd = sp.card
+local used = cd.used
+local function usedNames() local t = {} for _, r in ipairs(used.rows) do if r:IsShown() then t[#t + 1] = clean(r.cells.name.a.text) end end return table.concat(t, ",") end
+check(not cd.spreads[1]:IsShown() and not cd.spreadsHead:IsShown(), "Purple Lotus isn't crafted: no spread of its own")
+check(used.rows[1]:GetWidth() == wf:GetWidth() - 24 - 16, "inside the card: its width, not the panel's (got " .. used.rows[1]:GetWidth() .. ")")
+check(used:IsVisible() and cd.usedHead.text == "WHAT IT'S USED IN" and cd.usedCount.text == "2 crafts", "its list, and how many (got " .. tostring(cd.usedCount.text) .. ")")
+check(usedNames() == "Major Mana Potion  Alchemy,Major Healing Potion  Alchemy", "the most used a day first, a tie by item (got " .. usedNames() .. ")")
+local r1, r2 = used.rows[1].cells, used.rows[2].cells
+check(r1.use.a.text == "2" and r2.use.a.text == "4", "how many a craft takes (got " .. r1.use.a.text .. ", " .. r2.use.a.text .. ")")
+check(clean(r1.p.a.text) == "3g 30s +10%" and r1.lp.a.text == "-37%" and r1.pull.a.text == "400" and r1.why.a.text == "Confirmed",
+  "the potion's price and change, listed change, used a day, signal (got " .. clean(r1.p.a.text) .. " / " .. r1.lp.a.text .. " / " .. r1.pull.a.text .. ")")
+check(r2.lp.a.text == "0%" and r2.pull.a.text == "400" and r2.why.a.text == "Diverging", "the other potion (got " .. r2.lp.a.text .. ")")
+check(used.rows[1].tint:IsShown() and not used.rows[2].tint:IsShown(), "up with its supply falling: tinted")
+check(cd.usedSay.text == "1 of the 2 is up with supply falling: Major Mana Potion", "what's pulling on it, said (got " .. tostring(cd.usedSay.text) .. ")")
 ok, cut = nothingCut()
 check(ok, "nothing cut short with the card open (got " .. cut .. ")")
--- a spread on the card: its chain
+local function head(label) for _, h in ipairs(used.heads) do if h.col.label == label then return h end end end
+for _, c in ipairs(used.cols) do check(c.sort, "every heading sorts (" .. c.label .. ")") end
+head("Each"):Click()
+check(usedNames():find("^Major Healing") and head("Each").mark:IsShown() and head("Each").mark.down, "by each, most first (got " .. usedNames() .. ")")
+head("Each"):Click()
+check(usedNames():find("^Major Mana"), "again: fewest first")
+head("Craft"):Click()
+check(usedNames():find("^Major Healing"), "by name, A first")
+head("Listed"):Click()
+check(usedNames():find("^Major Healing"), "by listed change, most first (0% over -37%)")
+head("Signal"):Click()
+check(usedNames():find("^Major Mana"), "by signal, Confirmed first")
+head("Price"):Click()
+head("Used a day"):Click()
+check(X.st.used.sort == "pull" and X.st.used.dir == -1, "back to used a day, most first")
+-- more than fit: scroll
+X.USED_ROWS_SAVED = used.n
+used.n = 1
+X.Draw()
+check(cd.usedCount.text == "1 of 2, scroll for more", "more than fit: says scroll (got " .. tostring(cd.usedCount.text) .. ")")
+used.scripts.OnMouseWheel(used, -1)
+check(usedNames() == "Major Healing Potion  Alchemy", "scrolled: the next")
+used.n = X.USED_ROWS_SAVED
+X.st.used.off = 0
+X.Draw()
+-- another good's card starts at the top of its list
+X.st.used.off = 1
+-- a craft in the list: its card, and from there its own spread opens its chain
+used.rows[2].scripts.OnClick(used.rows[2])
+check(X.st.sectors.item == 13446 and clean(cd.name.text):find("^Major Healing Potion") and X.st.used.off == 0, "a craft in the list: its card")
+check(cd.spreads[1]:IsShown() and cd.spreads[1].what.text == "Crafting it yourself" and cd.spreadsHead:IsShown(), "a crafted good: its own spread")
+check(not used:IsShown() and not cd.usedHead:IsShown(), "used in nothing: no list")
 X.st.chains.prof = "Tailoring"   -- another profession open on Chains: the chain still opens in its own
-sp.card.spreads[2]:Click()
+sp.card.spreads[1]:Click()
 local cp = wf.panels.chains
 check(X.tab == "chains" and cp:IsVisible() and X.st.chains.picked == 13446 and cp.card:IsVisible(), "the card's spread opens its chain")
 check(X.st.chains.prof == "Alchemy" and rowsOf(cp.profs, "name") == "Alchemy,Tailoring" and cp.profs.rows[1].on:IsShown()
@@ -382,5 +428,27 @@ FORGE[8396].s = nil
 MW.Brain = { at = SERVER - 300, scans = 114, days = 2 }
 X.Show("sectors")
 check(sp.card:IsVisible() and sp.card.path.text == "The Forge hasn't sent each scan's price yet.", "an older Forge: says so, no error (got " .. tostring(sp.card.path.text) .. ")")
+
+-- without Craftwright: no list, nothing breaks
+do
+  local cw = Craftwright
+  Craftwright = nil
+  local c2 = X.Compute()
+  check(c2 and X.UsedIn(c2, 8831) == nil, "without Craftwright: no used-in list")
+  Craftwright = cw
+  -- a craft that makes 2 uses half as many a day for what sells; a second recipe for the same item: one row
+  local recipes = cw.Book.Known.Recipes
+  cw.Book.Known.Recipes = function(skill)
+    if skill ~= "Alchemy" then return recipes(skill) end
+    return { { spell = 17580, item = 13444, makes = 2, reagents = { 8831, 2, 8925, 1 } },
+             { spell = 17581, item = 13444, makes = 2, reagents = { 8831, 3 } } }
+  end
+  Forge(13444, 30000, 200, 38, 30000, 60, 33000, 40)
+  local c3 = X.Compute()
+  local l3 = X.UsedIn(c3, 8831)
+  check(#l3 == 1 and l3[1].id == 13444, "two recipes for one item: one row (got " .. #l3 .. ")")
+  check(l3[1].pull == 200 and l3[1].use == 2 and l3[1].makes == 2, "makes 2: 200 sold a day uses 200 (got " .. tostring(l3[1].pull) .. ")")
+  cw.Book.Known.Recipes = recipes
+end
 
 print(fails == 0 and "INDEX OK" or ("INDEX FAILS " .. fails))
