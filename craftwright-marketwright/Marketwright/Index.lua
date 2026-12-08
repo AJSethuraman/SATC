@@ -306,8 +306,11 @@ function X.Professions(chains)
       end
       -- against yesterday: only the chains with a spread yesterday, each counted what it made (a loss counts nothing)
       if ch.gy then
-        p.wt = p.wt + math.max(ch.aday, 0)
-        p.wy = p.wy + math.max(ch.gy * ch.sold / ch.made, 0)
+        local now, was = math.max(ch.aday, 0), math.max(ch.gy * ch.sold / ch.made, 0)
+        p.wt = p.wt + now
+        p.wy = p.wy + was
+        -- the craft that moved it most, either way: what its Gold/day vs yday is mostly made of
+        if now ~= was and (not p.mover or math.abs(now - was) > math.abs(p.moved)) then p.mover, p.moved = ch, now - was end
       end
       if ch.gap > 0 and ch.change and ch.change > 0 then p.wid = p.wid + 1 end
       if ch.gy and ch.gy > 0 and ch.change and ch.change < 0 then p.nar = p.nar + 1 end
@@ -485,7 +488,7 @@ local function Chevron(parent)
 end
 
 -- A table: cols { key, label, w (nil: what's left), align, sort (the field sorted by; nil: not sortable), first
--- (its first direction: 1 lowest first), badge (drawn as a coloured tag) }. Rows are buttons; each cell has a top
+-- (its first direction: 1 lowest first), badge (drawn as a coloured tag), tip (what it is, on the heading) }. Rows are buttons; each cell has a top
 -- line and, with two lines, a smaller one under it.
 local function Table(parent, cols, n, rowH, st, tw)
   local IW = tw or IW   -- its width: the panel's, or narrower inside a card
@@ -517,7 +520,9 @@ local function Table(parent, cols, n, rowH, st, tw)
         s.off = 0
         Draw()
       end)
-      Kit.Tip(h, c.label, { "Click to sort by it; again to turn it round." })
+      Kit.Tip(h, c.label, c.tip and { c.tip, "Click to sort by it; again to turn it round." } or { "Click to sort by it; again to turn it round." })
+    elseif c.tip then
+      Kit.Tip(h, c.label, { c.tip })
     end
     t.heads[#t.heads + 1] = h
   end
@@ -1074,7 +1079,9 @@ local function BuildChains(p)
   -- the professions, like the sectors: click one for its chains
   p.profs = Table(p, {
     { key = "name", label = "Profession", w = 110 },
-    { key = "chg", label = "Chg", w = 56, align = "RIGHT" },
+    -- named for what it is (the owner, 7 Dec 2026: "so what is CHG in like chains ... on its own not sure what it means")
+    { key = "chg", label = "Gold/day vs yday", w = 104, align = "RIGHT",
+      tip = "What its profitable crafts make a day at today's prices, against the same crafts at yesterday's. Hover a profession for the craft that moved it most." },
     { key = "gold", label = "Gold a day", w = 76, align = "RIGHT" },
     { key = "wn", label = "Wid / Nar", w = 64 },
     { key = "best", label = "Best" },
@@ -1153,7 +1160,8 @@ local function BuildChains(p)
     { key = "cin", label = "In", w = 48, align = "RIGHT", sort = "cin" },
     { key = "oout", label = "Out", w = 48, align = "RIGHT", sort = "oout" },
     { key = "gap", label = "Spread", w = 70, align = "RIGHT", sort = "gap" },
-    { key = "change", label = "Chg", w = 46, align = "RIGHT", sort = "change" },
+    { key = "change", label = "vs yday", w = 58, align = "RIGHT", sort = "change",
+      tip = "Spread per craft against yesterday's prices: what it sells for less what goes in." },
     { key = "vol", label = "Vol", w = 60, align = "RIGHT", sort = "sold" },
     { key = "aday", label = "Gold a day", w = 96, badge = true, sort = "aday" },
   }, 8, ROW2, st)
@@ -1265,7 +1273,8 @@ local function DrawChains(p, d)
       on = not st.q and st.prof == pr.name,
       pick = function() st.q, st.prof, st.sort, st.dir, st.picked, st.off = nil, pr.name, "aday", -1, nil, 0 Draw() end,
       tip = { pr.name, pr.n .. (pr.n == 1 and " chain, " or " chains, ") .. pr.pos .. " with a positive spread: " .. X.Gold(pr.w) .. " a day across the market.",
-              "Chg " .. X.Chg(pr.chg) .. " against what the same chains made yesterday.",
+              "Gold a day " .. X.Chg(pr.chg) .. " against the same crafts at yesterday's prices.",
+              pr.mover and ("Moved most by " .. (MadeName(pr.mover) or "?") .. ": " .. (pr.moved < 0 and "-" or "+") .. (math.abs(pr.moved) >= 10000 and X.Gold(math.abs(pr.moved)) or MW.Money(Round(math.abs(pr.moved)))) .. " a day.") or "Nothing moved since yesterday.",
               pr.wid .. " widening and " .. pr.nar .. " narrowing since yesterday.",
               best and ("Best: " .. best .. ", " .. X.Signed(pr.best.aday) .. " a day.") or "None with a positive spread.",
               { "Click for its chains.", T.accent } },
@@ -1305,7 +1314,7 @@ local function DrawChains(p, d)
   if ch then ChainCard(p, d, ch) end
   p.foot:Set("Click a profession for its chains, a chain for what each material costs, a heading to sort.",
     "Spread: what comes out less what goes in at today's prices, before the auction house's cut.",
-    "Chg: against yesterday's spread. Gold a day: the spread times the volume.",
+    "vs yday: the spread per craft against yesterday's. Gold a day: the spread times the volume.",
     X.Source(d))
   return Flow(p, { { p.chips, 10 }, { p.profs, 10 }, { p.head, 4 }, { p.card, 8 }, { p.list, 10 }, { p.foot, 0 } })
 end

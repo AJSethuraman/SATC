@@ -288,6 +288,27 @@ check(X.st.chains.prof == "Alchemy" and rowsOf(cp.profs, "name") == "Alchemy,Tai
   and cp.head.title.text == "Alchemy", "under it, its profession's chains (got " .. rowsOf(cp.profs, "name") .. ")")
 check(cp.profs.rows[1].cells.gold.a.text == "410g" and cp.profs.rows[1].cells.chg.a.text == "+5.1%" and cp.profs.rows[1].cells.wn.a.text == "1 / 0"
   and cp.profs.rows[1].cells.best.a.text == "Major Mana Potion", "Alchemy's row (got " .. cp.profs.rows[1].cells.chg.a.text .. ")")
+-- the two "Chg" columns, named for what they are. The owner, 7 Dec 2026: "so what is CHG in like chains, the amount of
+-- gold listed? ... on its own not sure what it means"
+local function headOf(tbl, label) for _, h in ipairs(tbl.heads) do if h.col.label == label then return h end end end
+local function tipOf(f) TIP = {} f.scripts.OnEnter(f) return table.concat(TIP, " | ") end
+local gh, vh = headOf(cp.profs, "Gold/day vs yday"), headOf(cp.list, "vs yday")
+check(gh and gh.text.text == "GOLD/DAY VS YDAY" and vh and vh.text.text == "VS YDAY", "the two columns' new names, whole")
+check(not headOf(cp.profs, "Chg") and not headOf(cp.list, "Chg"), "no Chg left on Chains")
+check(tipOf(gh):find("against the same crafts at yesterday's", 1, true) and tipOf(gh):find("moved it most", 1, true), "the profession column says what it is (got " .. tipOf(gh) .. ")")
+check(tipOf(vh):find("Spread per craft against yesterday's prices", 1, true) and tipOf(vh):find("Click to sort", 1, true), "the chain column says what it is, and still sorts")
+local rt = tipOf(cp.profs.rows[1])
+check(rt:find("Moved most by Major Mana Potion: +20g a day.", 1, true), "a profession's row: the craft that moved it most (got " .. rt .. ")")
+local rt2 = tipOf(cp.profs.rows[2])
+check(rt2:find("Nothing moved since yesterday.", 1, true), "Tailoring's bolt held still: says so (got " .. rt2 .. ")")
+-- the most either way: a fall bigger than a rise names the fall
+do
+  local P = X.Professions({
+    { skill = "S", gap = 100, gy = 50, aday = 1000, sold = 10, made = 1, id = 1, change = 50 },    -- +500 a day
+    { skill = "S", gap = 10, gy = 90, aday = 100, sold = 10, made = 1, id = 2, change = -80 },     -- -800 a day
+  })
+  check(P[1].mover and P[1].mover.id == 2 and P[1].moved == -800, "the biggest move either way (got " .. tostring(P[1].moved) .. ")")
+end
 check(cp.card.title.text == "Major Healing Potion" and cp.card.mats[1].cells.name.text == "4 Purple Lotus" and cp.card.mats[2].cells.why.text == "Vendor"
   and cp.card.v.text == "Negative spread", "the chain's card: what goes in")
 check(cp.card.notes[1]:IsShown() and cp.card.notes[1].text:find("Purple Lotus is in a confirmed rally", 1, true), "a note: a material in a rally")
