@@ -24,7 +24,7 @@ def archive(tmp_path, outbox_id=1796400000):
     st = Store(str(tmp_path / 'a.sqlite'))
     # our scans a minute apart, 5 gone; every search a sale; a guildmate's scan (a name to escape) before them
     b = (fx.our_scan(1, 1000, [(2589, 5, 305, 4)] * 4) + fx.our_scan(3, 1060, [(2589, 5, 305, 4)] * 3)
-         + [fx.all_sold(5, 400), fx.batch(6, 's', 500, fx.snapshot(500, [(2589, 61, 20, 61)], by='Friend "Q"-Realm'))])
+         + [fx.all_sold(5, 400, item=99), fx.batch(6, 's', 500, fx.snapshot(500, [(2589, 61, 20, 61)], by='Friend "Q"-Realm'))])
     st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b, outbox_id=outbox_id))), 'ACC')
     return st
 
@@ -55,7 +55,7 @@ def test_brain_carries_the_sales_each_hour(tmp_path):
     st = Store(str(tmp_path / 'a.sqlite'))
     t = 1796497200 + 1800   # half past an hour
     b = (fx.our_scan(1, t, [(2589, 5, 305, 4)] * 4) + fx.our_scan(3, t + 60, [(2589, 5, 305, 4)] * 3)
-         + [fx.all_sold(5, t - 600)])
+         + [fx.all_sold(5, t - 600, item=99)])
     st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
     text = brain.text(st, 'ACC', now=t + 100)
     lua = lua_runtime()

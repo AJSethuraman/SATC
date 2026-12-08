@@ -170,7 +170,8 @@ check(#tip == 0, "tooltip lines off: none of them")
 MarketwrightDB.tooltip = true
 fakeTip.GetItem = function() return "Bait", "|Hitem:5555::|h[Bait]|h" end
 -- the Forge's answer (MarketwrightBrain): what weeks of sweeps and searches say, one fact a line
-MW.Brain = { markets = { [MW.MarketKey()] = { [2589] = { sold = 412.4, days = 9, hrs = 31.5, est = 0.6, reups = 11, takedowns = 1 }, [5555] = { sold = 0.3, days = 1, hrs = 2 } },
+MW.Brain = { markets = { [MW.MarketKey()] = { [2589] = { sold = 412.4, days = 9, hrs = 31.5, est = 0.6, reups = 11, takedowns = 1 }, [5555] = { sold = 0.3, days = 1, hrs = 2 },
+                                              [5557] = { sold = 812.1, days = 3, hrs = 13.8, hrs_srch = 7.2 }, [5558] = { sold = 40, days = 3, hrs = 12.4, hrs_srch = 0.4 } },
                          ["Elsewhere-Alliance"] = { [5556] = { sold = 9, days = 2 } } } }
 tip = {}
 fakeTip.GetItem = function() return "Linen Cloth", "|Hitem:2589::|h[Linen Cloth]|h" end
@@ -179,6 +180,15 @@ local function line(t) for _, l in ipairs(tip) do if l == t then return true end
 -- the Forge's figure is the "Sells" line now (MW.SoldPerDay), how long it watched under it
 check(line("  Sells | about 412 a day") and line("  Watched | 32 hours, mostly estimated"), "the Forge's count (got " .. table.concat(tip, " / ") .. ")")
 check(line("  Re-posted | 11 times") and line("  Taken down | 1 time"), "re-posted and taken down")
+-- hours of it your searches looked through: said from half an hour up
+tip = {}
+fakeTip.GetItem = function() return "Thick Spider's Silk", "|Hitem:5557::|h[Thick Spider's Silk]|h" end
+hook(fakeTip)
+check(line("  Sells | about 812 a day") and line("  Watched | 14 hours, 7.2 of them by search"), "the searched hours (got " .. table.concat(tip, " / ") .. ")")
+tip = {}
+fakeTip.GetItem = function() return "Barely Searched", "|Hitem:5558::|h[Barely Searched]|h" end
+hook(fakeTip)
+check(line("  Watched | 12 hours"), "under half an hour searched: not said (got " .. table.concat(tip, " / ") .. ")")
 tip = {}
 fakeTip.GetItem = function() return "Bait", "|Hitem:5555::|h[Bait]|h" end
 hook(fakeTip)

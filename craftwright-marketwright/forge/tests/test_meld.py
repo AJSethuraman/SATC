@@ -20,10 +20,12 @@ def _ingest(tmp_path, batches, buys=None):
 def _searches_40_sold_10_down(t):
     # Ann's 40 at the cheapest sold; Cal's 10, also under Bob's that stayed, relisted lower by Cal: taken down. A
     # dearer one gone (taken down too) isn't counted in the share: the full scans' cheapest rule takes those out
-    return fx.batch(9, 'q', t, fx.searches(t - 200, t, [
-        (t - 200, 2589, 'c', [(40, 40, 'Ann', 40000), (45, 10, 'Cal', 40000), (50, 5, 'Bob', 40000),
+    # (ten minutes apart: near enough to learn the share from, too far for the searches to be the item's count of
+    # sales for those minutes in place of the scans', analyze.SEARCH_CLOSE)
+    return fx.batch(9, 'q', t, fx.searches(t - 700, t, [
+        (t - 700, 2589, 'c', [(40, 40, 'Ann', 40000), (45, 10, 'Cal', 40000), (50, 5, 'Bob', 40000),
                               (70, 30, 'Dee', 40000)]),
-        (t - 100, 2589, 'c', [(35, 10, 'Cal', 40000), (50, 5, 'Bob', 40000)])]))
+        (t - 100, 2589, 'c', [(35, 10, 'Cal', 40000), (50, 5, 'Bob', 39400)])]))
 
 
 def _our_scans(a, b):
@@ -62,7 +64,7 @@ def test_your_own_buy_between_two_searches_is_not_a_sale(tmp_path):
 def test_a_listing_about_to_run_out_isnt_counted(tmp_path):
     # under 30 minutes left (band 1 here, the game's Short): gone in 15 minutes may have run out
     rows_a = [(2589, 20, 1000, 1)] * 2 + [(2589, 20, 1000, 4)]
-    b = fx.our_scan(10, T, rows_a) + fx.our_scan(12, T + 900, []) + [fx.all_sold(20, T - H)]
+    b = fx.our_scan(10, T, rows_a) + fx.our_scan(12, T + 900, []) + [fx.all_sold(20, T - H, item=99)]
     e = analyze.items(_ingest(tmp_path, b))[2589]
     assert e['sold'] == round(20 * DAY / 900, 1)
 
@@ -116,7 +118,7 @@ def test_a_pair_of_scans_is_read_once(tmp_path):
 def test_hours_of_the_day_weighed(tmp_path):
     # our scans every 15 minutes, 8 to 9 pm twice and 3 to 4 am once, each more than 2 days from the next (so
     # nothing is counted between them); 40 sold each evening, none at night
-    b, n = [fx.all_sold(1, T - H)], 2
+    b, n = [fx.all_sold(1, T - H, item=99)], 2
     night = T + 3 * DAY - 17 * H
     for start in (T, night, T + 6 * DAY):
         evening = start != night

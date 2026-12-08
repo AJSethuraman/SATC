@@ -1,0 +1,163 @@
+"""An item's sales for the minutes it was searched closely come from its searches, not from the full scans (8 Dec
+2026). Two full scans 15 minutes apart never see what was posted and bought between them: against searches a few
+minutes apart, the scans' sales a day were a third of what sold for the middle item, and for Thick Spider's Silk,
+searched closely for 7.2 hours, 8,700 a day against the searches' 19,600. The owner: "build it and get this buttoned
+up so i can look at it in game"."""
+import analyze
+import brain
+import fixtures as fx
+from store import Store
+
+DAY = 86400
+H = 3600
+T = 10 * DAY + 20 * H
+
+
+def _ingest(tmp_path, batches, buys=None):
+    st = Store(str(tmp_path / 'a.sqlite'))
+    st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(batches, buys=buys))), 'ACC')
+    return st
+
+
+def _scans(a, b, gone=1):
+    """Our two full scans: five listings of 20 with days left, `gone` of them gone at the second (20 units each)."""
+    return fx.our_scan(10, a, [(2589, 20, 1000, 4)] * 5) + fx.our_scan(12, b, [(2589, 20, 1000, 4)] * (5 - gone))
+
+
+def _searched(n, rows, item=2589):
+    """rows: [(t, units at 50c)]: searches of the item, Ann's at the cheapest and Bob's 5 dearer that stay."""
+    t0 = rows[0][0]
+    return fx.batch(n, 'q', rows[-1][0], fx.searches(t0, rows[-1][0], [
+        (t, item, 'c', [(50, q, 'Ann', 80000 - (t - t0)), (60, 5, 'Bob', 80000 - (t - t0))]) for t, q in rows]))
+
+
+# --- the looks themselves ------------------------------------------------------------------------------------------
+
+def test_two_searches_close_together_are_a_look():
+    rows = [(0, 'c', '50:100:Ann:80000;60:5:Bob:80000'), (300, 'c', '50:70:Ann:79700;60:5:Bob:79700')]
+    assert analyze.search_looks(rows) == [(0, 300, 30)]
+
+
+def test_further_apart_than_seven_minutes_is_no_look():
+    assert analyze.SEARCH_CLOSE == 7 * 60
+    def rows(gap):
+        return [(0, 'c', '50:100:Ann:80000'), (gap, 'c', '50:70:Ann:%d' % (80000 - gap))]
+    assert analyze.search_looks(rows(analyze.SEARCH_CLOSE)) == [(0, analyze.SEARCH_CLOSE, 30)]
+    assert analyze.search_looks(rows(analyze.SEARCH_CLOSE + 1)) == []
+    # each two next to each other, never the first against the third
+    three = [(0, 'c', '50:100:Ann:80000'), (400, 'c', '50:90:Ann:79600'), (800, 'c', '50:70:Ann:79200')]
+    assert analyze.search_looks(three) == [(0, 400, 10), (400, 800, 20)]
+
+
+def test_a_look_with_none_sold_is_still_a_look():
+    rows = [(0, 'c', '50:100:Ann:80000'), (300, 'c', '50:100:Ann:79700')]
+    assert analyze.search_looks(rows) == [(0, 300, 0)]
+
+
+def test_a_look_counts_what_sold_not_what_was_taken_down_or_bought_by_you():
+    # Bob's dearer 5 gone while Ann's stayed: taken down, not sold
+    rows = [(0, 'c', '50:100:Ann:80000;60:5:Bob:80000'), (300, 'c', '50:70:Ann:79700')]
+    assert analyze.search_looks(rows) == [(0, 300, 30)]
+    # 20 of the 30 were your own buy; never under none
+    assert analyze.search_looks(rows, lambda a, b: 20 if (a, b) == (0, 300) else 0) == [(0, 300, 10)]
+    assert analyze.search_looks(rows, lambda a, b: 99) == [(0, 300, 0)]
+
+
+def test_a_look_reads_the_clock():
+    # 800 gone above a price a listing joined: not known, so not taken down, and not sold either
+    rows = [(0, 'c', '200:5:Ann:20000;204:800:Bob:30000'), (100, 'c', '200:13:Zed:28795')]
+    assert analyze.search_looks(rows) == [(0, 100, 0)]
+
+
+# --- in the item's sales a day -------------------------------------------------------------------------------------
+
+def test_with_no_searches_the_scans_count_as_before(tmp_path):
+    e = analyze.items(_ingest(tmp_path, _scans(T, T + 900) + [fx.all_sold(20, T - H, item=99)]))[2589]
+    assert e['sold'] == round(20 * DAY / 900, 1) and e['hrs'] == 0.2 and 'hrs_srch' not in e
+
+
+def test_searched_right_through_the_pair_the_searches_are_the_count(tmp_path):
+    # the scans saw 20 leave in their 15 minutes; the searches, every 5 minutes across the same 15, saw 90 bought
+    # (most posted and bought between the scans): 90, not 20, and not 110
+    b = _scans(T, T + 900) + [_searched(20, [(T, 100), (T + 300, 60), (T + 600, 30), (T + 900, 10)])]
+    e = analyze.items(_ingest(tmp_path, b))[2589]
+    assert e['sold'] == round(90 * DAY / 900, 1)
+    assert e['hrs'] == 0.2 and e['hrs_srch'] == 0.2
+
+
+def test_searched_through_part_of_the_pair_the_scans_keep_the_rest(tmp_path):
+    # searched for the first 5 of the 15 minutes, 40 bought: the scans' 20 count for the other 10 minutes' worth
+    b = _scans(T, T + 900) + [_searched(20, [(T, 100), (T + 300, 60)])]
+    e = analyze.items(_ingest(tmp_path, b))[2589]
+    assert e['sold'] == round((40 + 20 * 600 / 900) * DAY / 900, 1)
+    assert e['hrs'] == 0.2 and e['hrs_srch'] == 0.1
+
+
+def test_searched_outside_any_pair_adds_its_minutes_and_its_sales(tmp_path):
+    # an hour before the scans: 5 minutes more watched, 40 more sold
+    b = _scans(T, T + 900) + [_searched(20, [(T - H, 100), (T - H + 300, 60)])]
+    e = analyze.items(_ingest(tmp_path, b))[2589]
+    assert e['sold'] == round((20 + 40) * DAY / 1200, 1)
+    assert e['hrs'] == 0.3 and e['hrs_srch'] == 0.1
+
+
+def test_searched_across_the_end_of_the_pair(tmp_path):
+    # the last 200 seconds of the pair and 200 after it, 40 bought: the scans keep 700 of their 900 seconds' worth
+    b = _scans(T, T + 900) + [_searched(20, [(T + 700, 100), (T + 1100, 60)])]
+    e = analyze.items(_ingest(tmp_path, b))[2589]
+    assert e['sold'] == round((40 + 20 * 700 / 900) * DAY / 1100, 1)
+    assert e['hrs'] == 0.3 and e['hrs_srch'] == 0.1
+
+
+def test_another_items_searches_leave_this_one_alone(tmp_path):
+    b = _scans(T, T + 900) + [_searched(20, [(T, 100), (T + 300, 60)], item=2592)]
+    got = analyze.items(_ingest(tmp_path, b))
+    assert got[2589]['sold'] == round(20 * DAY / 900, 1) and 'hrs_srch' not in got[2589]
+    assert got[2592]['sold'] == round(40 * DAY / 900, 1)     # no scan holds it: its 5 searched minutes and the pair
+
+
+def test_your_own_buys_come_off_the_searches_count(tmp_path):
+    b = _scans(T, T + 900) + [_searched(20, [(T, 100), (T + 300, 60), (T + 600, 30), (T + 900, 10)])]
+    e = analyze.items(_ingest(tmp_path, b, [(2589, T + 100, 25)]))[2589]
+    assert e['sold'] == round(65 * DAY / 900, 1)
+
+
+def test_searches_too_far_apart_change_nothing(tmp_path):
+    b = _scans(T, T + 900) + [_searched(20, [(T, 100), (T + 800, 60)])]
+    e = analyze.items(_ingest(tmp_path, b))[2589]
+    assert e['sold'] == round(20 * DAY / 900, 1) and 'hrs_srch' not in e
+
+
+def test_the_hours_chart_carries_the_searches_count(tmp_path):
+    b = _scans(T, T + 900) + [_searched(20, [(T, 100), (T + 300, 60), (T + 600, 30), (T + 900, 10)])]
+    h0, hourly = analyze.items(_ingest(tmp_path, b))[2589]['h']
+    assert round(sum(hourly), 3) == 90 and round(hourly[(T - h0) // H], 3) == 90
+
+
+def test_the_hour_weights_stay_the_scans_for_every_item(tmp_path):
+    # how busy each hour of the day is comes from the scans alone, searched item or not: an item's searches change
+    # its own count, never how another item's hours are weighed. 8 to 9 pm twice (50 an hour) and 3 to 4 am (none)
+    def archive(searched):
+        b, n = [fx.all_sold(1, T - 2 * H, item=99)], 2
+        night = T + 3 * DAY - 17 * H
+        for start in (T, night, T + 6 * DAY):
+            for k in range(5):
+                gone = 5 if start != night and k else 0
+                b += fx.our_scan(n, start + k * 900, [(2589, 2, 100, 4)] * (100 - gone * k) + [(2592, 2, 100, 4)] * (100 - gone * k))
+                n += 2
+        if searched:
+            b.append(_searched(90, [(T + 60, 500), (T + 360, 100)], item=2592))
+        return b
+    (tmp_path / 'a').mkdir()
+    (tmp_path / 'b').mkdir()
+    plain = analyze.items(_ingest(tmp_path / 'a', archive(False)))
+    with_s = analyze.items(_ingest(tmp_path / 'b', archive(True)))
+    assert plain[2589]['sold'] == with_s[2589]['sold'] and plain[2589]['sold'] > 0
+    assert with_s[2592]['sold'] > plain[2592]['sold']
+
+
+def test_the_brain_carries_the_searched_hours(tmp_path):
+    b = _scans(T, T + 900) + [_searched(20, [(T + k * 300, 1000 - 10 * k) for k in range(4)])]
+    st = _ingest(tmp_path, b)
+    text = brain.text(st, 'ACC', now=T + 1000)
+    assert 'hrs_srch = 0.2' in text

@@ -15,7 +15,7 @@ def test_markets_kept_apart(tmp_path):
     # our scans a minute apart in each house: 5 gone in the Horde's, 40 in the Alliance's; every search a sale
     b = (fx.our_scan(1, 1000, [(2589, 5, 305, 4)] * 4) + fx.our_scan(3, 1060, [(2589, 5, 305, 4)] * 3)
          + fx.our_scan(5, 1001, [(2589, 10, 750, 4)] * 9, market=a) + fx.our_scan(7, 1061, [(2589, 10, 750, 4)] * 5, market=a)
-         + [fx.all_sold(9, 500), fx.all_sold(10, 501, market=a)])
+         + [fx.all_sold(9, 500, item=99), fx.all_sold(10, 501, item=99, market=a)])
     st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
     text = brain.text(st, 'ACC', now=1)
     from test_brain_link import lua_runtime

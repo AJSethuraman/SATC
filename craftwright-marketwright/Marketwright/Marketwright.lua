@@ -1909,7 +1909,11 @@ local function TooltipLines(tt, id)
     end
     if sold then
       row("Sells", sold > 0 and aDay(sold) or "none seen", sold >= 0.05 and VALUE or MUTED)
-      row("Watched", H(hrs) .. ((est or 0) >= 0.5 and ", mostly estimated" or ""), MUTED)
+      -- the hours of it your searches of the item looked through, a few minutes apart: those count every sale, where
+      -- two full scans 15 minutes apart miss what was posted and bought between them (the Forge's hrs_srch)
+      local srch = type(forge[id]) == "table" and tonumber(forge[id].hrs_srch) or 0
+      local bySearch = srch >= 0.5 and (", " .. (H(srch):gsub(" hours?$", "")) .. " of them by search") or ""
+      row("Watched", H(hrs) .. bySearch .. ((est or 0) >= 0.5 and ", mostly estimated" or ""), MUTED)
     elseif (hrs or 0) > 0 then
       -- under MW.FORGE_HRS: minutes scaled to a day are noise (20 gone in 6 min is not 4,800 a day)
       row("Sells", "watched " .. H(hrs) .. " so far", MUTED)

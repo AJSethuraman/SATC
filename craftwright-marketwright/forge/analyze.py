@@ -217,6 +217,7 @@ WINDOW = 14 * DAY     # the last two weeks, as Marketwright's own count
 SHARE_MIN = 10        # units of searched sales and takedowns an item's own share is drawn toward all items' by
 SEARCH_GAP = SHORT_GAP   # two searches of an item further apart than this aren't compared (search_split)
 RATE_CLOSE = 6 * 3600    # hours of scans SHORT_GAP or less apart before sales a day come from those alone
+SEARCH_CLOSE = 7 * 60    # two searches of an item this close or closer: its sales between them come from the searches
 GLOBAL_MIN = 50       # ... and across all items before any share is
 WEIGH_MIN = 50        # units sold in close looks before the hours of the day are weighed
 HOURS = 168           # sales each hour for the item page's charts: the last 7 days, ending with the newest look's hour
@@ -244,6 +245,29 @@ def search_split(rows, bought=None, cheap_only=False):
             s, d = s + max(0, a - (bought(prev_t, t) if bought else 0)), d + b
         prev, prev_t = ls, t
     return s, d
+
+
+def search_looks(rows, bought=None):
+    """One item's searches [(t, kind, listings)]: [(t0, t1, units sold)] for each two next to each other and
+    SEARCH_CLOSE or less apart. For those seconds the searches are the count of the item's sales and the full scans
+    aren't (market_items): two scans 15 minutes apart never see what was posted and bought between them, and against
+    searches this close the scans' count was a third of what sold for the middle item (8 Dec 2026: Thick Spider's
+    Silk, searched closely for 7.2 hours, 19,600 a day by its searches and 8,700 by the scans). bought(a, b): your
+    own buys between the two, taken off."""
+    out = []
+    prev = prev_t = None
+    for t, kind, text in sorted(rows):
+        ls = parse_listings(text)
+        if prev is not None and 0 < t - prev_t <= SEARCH_CLOSE:
+            sold, _ = search_units(kind, prev, ls, dt=t - prev_t)
+            out.append((prev_t, t, max(0, sold - (bought(prev_t, t) if bought else 0))))
+        prev, prev_t = ls, t
+    return out
+
+
+def _overlaps(looks, a, b):
+    """The parts of a to b that an item's looks [(t0, t1, ...)] cover: [(from, to)]."""
+    return [(max(a, x[0]), min(b, x[1])) for x in looks if min(b, x[1]) > max(a, x[0])]
 
 
 def item_share(s, d, share_all):
@@ -556,11 +580,14 @@ def market_items(store, mk, now=None, info=None):
     for t, i, kind, text in db.execute('SELECT t, id, kind, listings FROM searches WHERE market = ? AND t >= ?',
                                        (mk, since)):
         per[i].append((t, kind, text))
-    per_sd = {}
+    per_sd, looked = {}, {}
     for i, rows in per.items():
         # only what a full scan can't tell from a sale: the dearer ones gone are out of its count already
         s, d = search_split(rows, lambda a, b, i=i: bought(i, a, b), cheap_only=True)
         per_sd[i] = (s, d)
+        ls = search_looks(rows, lambda a, b, i=i: bought(i, a, b))
+        if ls:
+            looked[i] = ls
         sold_all, down_all = sold_all + s, down_all + d
     share_all = down_all / (sold_all + down_all) if sold_all + down_all >= GLOBAL_MIN else None
     for i, (s, d) in per_sd.items():
@@ -600,8 +627,9 @@ def market_items(store, mk, now=None, info=None):
     # --- each item, pair by pair
     hour_sold = defaultdict(float)
     h0 = (looks[-1] // 3600 - (HOURS - 1)) * 3600 if looks else 0   # the first of the last 168 hours
-    for i in set(total) | {i for u in own.values() for i in u}:
+    for i in set(total) | {i for u in own.values() for i in u} | set(looked):
         at = total.get(i, {})
+        looks = looked.get(i, ())
         measured = estimated = close_est = 0.0
         hourly = [0.0] * HOURS
         for a, b in usable:
@@ -612,18 +640,27 @@ def market_items(store, mk, now=None, info=None):
                 s = drop * ratio(i) if drop > 0 else 0
             if not s:
                 continue
+            if b - a <= SHORT_GAP:
+                hour_sold[_hour(a)] += s    # how busy the hour is, from the scans alone: every item the same way
+            # the seconds of the pair this item's searches looked through are theirs to count (below): the pair
+            # keeps the rest of its seconds' worth
+            s *= 1 - sum(y - x for x, y in _overlaps(looks, a, b)) / (b - a)
+            if not s:
+                continue
             if (a, b) in own and b - a <= SHORT_GAP:
                 measured += s
             else:
                 estimated += s
                 if b - a <= SHORT_GAP:
                     close_est += s      # a guildmate's scans close together: totals only
-            if b - a <= SHORT_GAP:
-                hour_sold[_hour(a)] += s
             if b > h0:
                 _hourly(a, b, s, h0, hourly)
+        for t0, t1, n in looks:
+            if n and t1 > h0:
+                _hourly(t0, t1, n, h0, hourly)
         e = out.setdefault(i, {'lows': []})
         e['measured'], e['estimated'], e['close_est'] = measured, estimated, close_est
+        e['searched'] = sum(n for _, _, n in looks)
         e['hourly'] = (h0, hourly)
     if info is not None:
         info['cover'] = (h0, coverage(usable, h0))
@@ -655,14 +692,29 @@ def market_items(store, mk, now=None, info=None):
     c_close = sum(b - a for a, b in usable if b - a <= SHORT_GAP)
     c_all = sum(b - a for a, b in usable)
     close_only = c_close >= RATE_CLOSE
-    weighed = sum(_spread(a, b, w) for a, b in usable if not close_only or b - a <= SHORT_GAP)
+    counted = [(a, b) for a, b in usable if not close_only or b - a <= SHORT_GAP]
+    weighed = sum(_spread(a, b, w) for a, b in counted)
     for i, e in out.items():
         e['days'] = days[i]
-        if weighed > 0 and 'measured' in e:
+        if 'measured' not in e:
+            continue
+        # the item's own seconds: the scans', with those its searches looked through taken out and the searches'
+        # put in (so a search outside any pair of scans that counts adds its seconds and its sales)
+        looks = looked.get(i, ())
+        w_i, c_i = weighed, c_close if close_only else c_all
+        if looks:
+            for a, b in counted:
+                for x, y in _overlaps(looks, a, b):
+                    w_i, c_i = w_i - _spread(x, y, w), c_i - (y - x)
+            c_s = sum(t1 - t0 for t0, t1, _ in looks)
+            w_i, c_i = w_i + sum(_spread(t0, t1, w) for t0, t1, _ in looks), c_i + c_s
+            if round(c_s / 3600, 1) > 0:
+                e['hrs_srch'] = round(c_s / 3600, 1)     # the hours of `hrs` its searches looked through
+        if w_i > 0:
             est = e['close_est'] if close_only else e['estimated']
-            sold = e['measured'] + est
-            e['sold'] = round(sold * DAY / weighed, 1)
-            e['hrs'] = round((c_close if close_only else c_all) / 3600, 1)
+            sold = e['measured'] + est + e['searched']
+            e['sold'] = round(sold * DAY / w_i, 1)
+            e['hrs'] = round(c_i / 3600, 1)
             e['hrs_close'] = round(c_close / 3600, 1)
             e['est'] = round(est / sold, 2) if sold else 0
             if e['sold'] >= HOURS_MIN:
@@ -735,7 +787,7 @@ def items(store, market=None, now=None, info=None):
     final = {}
     for i, e in out.items():
         r = {}
-        for k in ('sold', 'hrs', 'hrs_close', 'est', 'takedowns', 'reups', 'sellers', 'low', 'h'):
+        for k in ('sold', 'hrs', 'hrs_close', 'hrs_srch', 'est', 'takedowns', 'reups', 'sellers', 'low', 'h'):
             if e.get(k) is not None:
                 r[k] = e[k]
         if e.get('typ'):

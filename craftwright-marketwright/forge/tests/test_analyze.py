@@ -94,7 +94,10 @@ def test_items_from_the_archive(tmp_path):
     st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
     got = analyze.items(st)
     e = got[2589]
-    assert 'sold' not in e   # sweeps and one scan: no two full scans, no sales
+    # sweeps and one scan: no two full scans. The minute between its first two searches is all that was watched: 4 of
+    # Ann's bought in it (the third search is too long after to count, analyze.SEARCH_CLOSE). The game shows no
+    # figure from under MW.FORGE_HRS hours
+    assert e['sold'] == round(4 * DAY / 60, 1) and e['hrs'] == 0 and 'hrs_srch' not in e and e['est'] == 0
     assert e['takedowns'] == 1 and e['reups'] == 1 and e['sellers'] == 2
     assert e['typ'] == 61 and e['low'] == 50 and e['days'] == 1
 

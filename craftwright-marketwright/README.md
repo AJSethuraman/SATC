@@ -60,7 +60,10 @@ Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\Ad
     recorded and nothing it didn't reach is called gone (`Record.SweepCut`, `Record.SWEEP_SHORT`).
     Marketwright 0.7.22: once the Forge has figures for this auction house they are the only sales a day
     (`MW.ForgeItems`, `MW.ForgeSold`, `MW.SoldPerDay`): the tooltip's "Sells" line, with "Watched: 32 hours"
-    under it ("mostly estimated" when over half is from long gaps), and Craftwright's money math. An item
+    under it ("mostly estimated" when over half is from long gaps; "14 hours, 7.2 of them by search" when
+    your searches of the item, a few minutes apart, looked through half an hour or more of it: for those
+    minutes the Forge counts what the searches saw sold, which two scans 15 minutes apart mostly miss),
+    and Craftwright's money math. An item
     with under 2 hours watched has none; the old count from scans (`MW.ScanSoldPerDay`) is used only before
     the Forge has any. Sweeps carry a version (`Record.SWEEP_V`, the `w` header's 5th field); the Forge
     leaves out every sweep without it, so its history starts with the sweeps that cover the whole house.
