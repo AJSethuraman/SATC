@@ -60,9 +60,9 @@ sweep({ { 2589, 50, 380 }, { 2592, 80, 200 } })
 -- wool: Abe's dear listing goes (Bo's cheaper ones stay): taken down; then Abe's back: re-posted
 search(2592, { { 80, 50, { "Bo" }, 40000 }, { 95, 20, { "Abe" }, 40000 } })
 later(300)
-search(2592, { { 80, 50, { "Bo" }, 40000 } })
+search(2592, { { 80, 50, { "Bo" }, 39700 } })
 later(300)
-search(2592, { { 80, 50, { "Bo" }, 40000 }, { 90, 20, { "Abe" }, 172800 } })
+search(2592, { { 80, 50, { "Bo" }, 39400 }, { 90, 20, { "Abe" }, 172800 } })
 -- linen: Cy's 60 at the cheapest bought out, Di's dearer 10 stay
 search(2589, { { 50, 60, { "Cy" }, 40000 }, { 55, 10, { "Di" }, 40000 } })
 later(60)

@@ -64,8 +64,8 @@ def against_searches(store, mk, buys=None):
             if len(inside) < 2 or (inside[-1][0] - inside[0][0]) < COVER * (b - a):
                 continue
             pair_sold = 0
-            for (_, _, x0), (_, k1, x1) in zip(inside, inside[1:]):
-                s_, d_ = analyze.search_units(k1, analyze.parse_listings(x0), analyze.parse_listings(x1))
+            for (t0, _, x0), (t1, k1, x1) in zip(inside, inside[1:]):
+                s_, d_ = analyze.search_units(k1, analyze.parse_listings(x0), analyze.parse_listings(x1), dt=t1 - t0)
                 r['search_sold'] += s_
                 r['search_down'] += d_
                 pair_sold += s_
@@ -110,7 +110,7 @@ def _shares(db, mk):
 def _shares_old(db, mk):
     """The takedown share the Forge used until 8 Dec 2026, to set beside the new: every pair of searches however far
     apart, and an item's own share alone from SHARE_MIN units. (Its search_units is today's: relists and running out
-    read the new way in both.)"""
+    read the new way in both, as is a price a listing joined.)"""
     per = defaultdict(list)
     for t, i, kind, text in db.execute('SELECT t, id, kind, listings FROM searches WHERE market = ?', (mk,)):
         per[i].append((t, kind, text))
@@ -118,8 +118,8 @@ def _shares_old(db, mk):
     for i, r in per.items():
         r.sort()
         s = d = 0
-        for (_, _, x0), (_, k1, x1) in zip(r, r[1:]):
-            a, b = analyze.search_units(k1, analyze.parse_listings(x0), analyze.parse_listings(x1))
+        for (t0, _, x0), (t1, k1, x1) in zip(r, r[1:]):
+            a, b = analyze.search_units(k1, analyze.parse_listings(x0), analyze.parse_listings(x1), dt=t1 - t0)
             s, d = s + a, d + b
         S, D = S + s, D + d
         if s + d >= analyze.SHARE_MIN:

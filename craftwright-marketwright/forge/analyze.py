@@ -72,19 +72,24 @@ def _expiring(kind, left):
 
 
 def _by_price(listings):
-    """A search's listings, ours left out, by price: { price: units }, { price: {seller names} }, { price: the least
-    time left }. By price, not by seller: a commodity's row holds every seller at its price, and the names the game
-    gives for it change between searches while its units don't (6 Dec 2026: 1,567 at 7.50s read "Kawka Bloodrage/
-    Orsi..." and then "Bot Man/Groknar...", and by seller 1,569 were counted sold when 45 had gone)."""
-    units, names, left = defaultdict(int), defaultdict(set), {}
+    """A search's listings by price: { price: units }, { price: {seller names} }, { price: its time left }, and
+    {prices you're listed at}. By price, not by seller: a commodity's row holds every seller at its price, and the
+    names the game gives for it change between searches while its units don't (6 Dec 2026: 1,567 at 7.50s read "Kawka
+    Bloodrage/Orsi..." and then "Bot Man/Groknar...", and by seller 1,569 were counted sold when 45 had gone).
+    A row you're in is left out of the units, and its price is in the last set: a commodity's row is everyone's at
+    its price, yours among them, and how many are yours isn't given, so a row you joined mustn't be read as its units
+    gone (_read). On 7 Dec 2026 the owner listed 6,000 Mithril Gyro-Shot at 25c beside four others' 6,000, and those
+    were counted sold."""
+    units, names, left, mine = defaultdict(int), defaultdict(set), {}, set()
     for price, qty, owners, l in listings:
         if _own(owners):
+            mine.add(price)
             continue
         units[price] += qty
         names[price] |= {o for o in (owners or '').split('/') if o}
         if l is not None:
             left[price] = l if price not in left else min(left[price], l)
-    return units, names, left
+    return units, names, left, mine
 
 
 ROWS_MAX = 60   # the listings the game keeps of one search, cheapest first (Record.ROWS_MAX)
@@ -98,25 +103,66 @@ def _cut_above(after):
     return max(p for p, _, _, _ in after)
 
 
-def search_changes(kind, before, after):
-    """Two searches of one item. Returns (sold units, [sellers who took one down])."""
-    a, na, left = _by_price(before)
-    b, nb, _ = _by_price(after)
-    stayed = [p for p in a if b.get(p, 0) > 0]
-    cheapest = min(stayed) if stayed else None
+CLOCK_SLACK = 15         # seconds a price's time left may be off between two searches and still be the same listings'
+CLOCK_MAX = 48 * 3600    # a time left over this isn't one (the game has given 1,193,046 hours)
+
+
+def _joined(kind, before_left, after_left, dt):
+    """A listing joined this price between two searches dt seconds apart: its time left, which is its newest
+    listing's (8 Dec 2026: of 47,742 rows with the same units in two searches, 47,715 had run down by the seconds
+    between them, within 15), is more than it could have run down to. Not known without both times and dt."""
+    if kind != 'c' or dt is None or before_left is None or after_left is None:
+        return False
+    if after_left > CLOCK_MAX:      # (one before reads as not joined by the sum below)
+        return False
+    return after_left > before_left - dt + CLOCK_SLACK
+
+
+def _read(kind, before, after, dt=None):
+    """Two searches of one item, dt seconds apart, by price. Returns (cheap, taken, unknown, ctx):
+      cheap    [(price, units gone)] at or under the cheapest price still there: sold, or its seller's doing
+      taken    { price: units gone } dearer than a price that held: taken down, since the game sells cheapest first
+      unknown  units gone that can't be told either way
+      ctx      (a, na, b, nb): the two searches by price, units and names
+    A price "held" only if it's the same listings: units of others' before and after, you not at it, and no listing
+    joined it since (_joined). A commodity's price you're at after is there, but how many of it are others' isn't
+    given: nothing is counted gone from it. (One at a time, each row is one seller's: yours are just left out.) One that's there after but can't be shown to be the same may have been bought
+    out and listed again: on 8 Dec 2026 13 Silk Cloth sat at 2s 00c "still there" while 800 left 2s 04c and 2s 05c,
+    posted five seconds before the search; of what two searches up to 20 minutes apart called taken down, half
+    stood under a price a listing had joined. Units gone between such a price and the cheapest that did hold are not
+    known; dearer than one that held, taken down. Without dt, or without the times left, every price there in both
+    is taken to have held, as before."""
+    a, na, left, ma = _by_price(before)
+    b, nb, left_b, mb = _by_price(after)
+    if kind != 'c':
+        ma = mb = set()
+    there = [p for p in set(a) | ma if b.get(p, 0) > 0 or p in mb]     # there before, there after
+    held = [p for p in there if p in a and p not in mb and not _joined(kind, left.get(p), left_b.get(p), dt)]
+    lowest, floor = (min(there) if there else None), (min(held) if held else None)
     top = _cut_above(after)
-    sold, down = 0, []
-    for p, q in a.items():
+    cheap, taken, unknown = [], {}, 0
+    for p, q in sorted(a.items()):
         gone = q - b.get(p, 0)
-        if gone <= 0 or (top is not None and p > top):
+        if gone <= 0 or p in mb or (top is not None and p > top) or _expiring(kind, left.get(p)):
             continue
-        if cheapest is None or p <= cheapest:
-            sold += gone
-        elif not _expiring(kind, left.get(p)):
-            # who: the names gone from that price; with none (the game hadn't named them), one unnamed seller
-            who = sorted(na.get(p, set()) - nb.get(p, set())) or sorted(na.get(p, set()))[:1] or ['?']
-            down.extend(who)
-    return sold, down
+        if lowest is None or p <= lowest:
+            cheap.append((p, gone))
+        elif floor is not None and p > floor:
+            taken[p] = gone
+        else:
+            unknown += gone
+    return cheap, taken, unknown, (a, na, b, nb)
+
+
+def search_changes(kind, before, after, dt=None):
+    """Two searches of one item, dt seconds apart. Returns (sold units, [sellers who took one down])."""
+    cheap, taken, _, (a, na, b, nb) = _read(kind, before, after, dt)
+    down = []
+    for p in sorted(taken):
+        # who: the names gone from that price; with none (the game hadn't named them), one unnamed seller
+        who = sorted(na.get(p, set()) - nb.get(p, set())) or sorted(na.get(p, set()))[:1] or ['?']
+        down.extend(who)
+    return sum(g for _, g in cheap), down
 
 
 def search_stats(rows):
@@ -128,18 +174,18 @@ def search_stats(rows):
     prev = None
     for t, kind, text in rows:
         ls = parse_listings(text)
-        _, names, _ = _by_price(ls)
+        _, names, _, _ = _by_price(ls)
         for ns in names.values():
             sellers |= ns
         if prev is not None:
-            s, down = search_changes(kind, prev[1], ls)
+            s, down = search_changes(kind, prev[1], ls, t - prev[0])
             sold += s
             for o in down:
                 takedowns += 1
                 if o != '?':
                     pending[o] = t
             # a seller at a price they weren't at before, who took one down lately (or just now): a re-up
-            _, before, _ = _by_price(prev[1])
+            _, before, _, _ = _by_price(prev[1])
             for p, ns in names.items():
                 for o in ns - before.get(p, set()):
                     at = pending.pop(o, None)
@@ -194,7 +240,7 @@ def search_split(rows, bought=None, cheap_only=False):
     for t, kind, text in sorted(rows):
         ls = parse_listings(text)
         if prev is not None and t - prev_t <= SEARCH_GAP:
-            a, b = search_units(kind, prev, ls, cheap_only)
+            a, b = search_units(kind, prev, ls, cheap_only, t - prev_t)
             s, d = s + max(0, a - (bought(prev_t, t) if bought else 0)), d + b
         prev, prev_t = ls, t
     return s, d
@@ -211,8 +257,9 @@ def item_share(s, d, share_all):
     return (d + SHARE_MIN * share_all) / (s + d + SHARE_MIN)
 
 
-def search_units(kind, before, after, cheap_only=False):
-    """Two searches of one item: (units sold, units taken down), by price (see _by_price). cheap_only: taken down
+def search_units(kind, before, after, cheap_only=False, dt=None):
+    """Two searches of one item, dt seconds apart: (units sold, units taken down), by price (see _read: units gone
+    under a price that may not be the same listings are in neither). cheap_only: taken down
     counts only those relisted lower from among the cheapest gone, the one kind a full scan can't tell from a sale
     (listing_gap's cheapest rule takes the dearer ones out itself).
 
@@ -225,26 +272,13 @@ def search_units(kind, before, after, cheap_only=False):
         that many count as taken down, not sold. Matched by name, as a row's units are by price: someone else
         undercutting while the cheap ones sell is still sales (6 Dec 2026, item 4337: 21 posted under 7.50s by
         another seller while 45 at 7.50s went). A name the game hadn't loaded matches nothing: counted as before."""
-    a, na, left = _by_price(before)
-    b, nb, _ = _by_price(after)
-    stayed = [p for p in a if b.get(p, 0) > 0]
-    cheapest = min(stayed) if stayed else None
-    top = _cut_above(after)
-    sold = down = 0
-    cheap_gone = []
-    for p, q in sorted(a.items()):
-        gone = q - b.get(p, 0)
-        if gone <= 0 or (top is not None and p > top) or _expiring(kind, left.get(p)):
-            continue
-        if cheapest is None or p <= cheapest:
-            cheap_gone.append((p, gone))
-        elif not cheap_only:
-            down += gone
-    if cheap_gone:
-        gone = sum(g for _, g in cheap_gone)
+    cheap, taken, _, (a, na, b, nb) = _read(kind, before, after, dt)
+    sold, down = 0, 0 if cheap_only else sum(taken.values())
+    if cheap:
+        gone = sum(g for _, g in cheap)
         # posted since, under the dearest of them, by one of their sellers: those relisted lower
-        dearest = max(p for p, _ in cheap_gone)
-        sellers = set().union(*(na[p] for p, _ in cheap_gone))
+        dearest = max(p for p, _ in cheap)
+        sellers = set().union(*(na[p] for p, _ in cheap))
         fresh = sum(n - a.get(pb, 0) for pb, n in b.items()
                     if pb < dearest and n > a.get(pb, 0) and nb[pb] & sellers)
         relisted = min(gone, fresh)

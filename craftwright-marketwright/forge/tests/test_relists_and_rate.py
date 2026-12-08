@@ -123,24 +123,37 @@ def test_the_hours_coverage_comes_back(tmp_path):
 
 # --- the backtest sets the old share's sales beside the new, and the close pairs apart -------------------------------
 
-def test_backtest_shows_old_and_new_and_the_close_pairs(tmp_path, capsys):
+def backtest_out(tmp_path, capsys, cy_left):
+    """A close pair: 25 sold; then a 2-hour pair: Bob's 5 gone while Cy's cheaper 2 stayed, with cy_left on them."""
     import backtest
     st = Store(str(tmp_path / 'archive.sqlite'))
     a = 400 * 3600
     b = fx.our_scan(1, a, [(2589, 5, 305, 4)] * 6) + fx.our_scan(3, a + 900, [(2589, 5, 305, 4)])
-    # a close pair: 25 sold; then a 2-hour pair: Bob's 5 taken down while Cy's cheaper 2 stayed. The old share counted
-    # that pair of searches (5 of 30 taken down); the new one doesn't (too far apart)
     b += fx.our_scan(7, a + 900 + 7200, [(2592, 1, 99, 4)])
     srch = fx.searches(a - 30, a + 930, [(a - 30, 2589, 'c', [(61, 25, 'Ann', 40000), (70, 5, 'Bob', 40000)]),
-                                         (a + 930, 2589, 'c', [(60, 2, 'Cy', 40000), (70, 5, 'Bob', 40000)])])
-    later = fx.searches(a + 930, a + 8130, [(a + 8130, 2589, 'c', [(60, 2, 'Cy', 40000)])])
+                                         (a + 930, 2589, 'c', [(60, 2, 'Cy', 40000), (70, 5, 'Bob', 39040)])])
+    later = fx.searches(a + 930, a + 8130, [(a + 8130, 2589, 'c', [(60, 2, 'Cy', cy_left)])])
     b += [fx.batch(5, 'q', a + 930, srch), fx.batch(9, 'q', a + 8130, later), fx.all_sold(10, a + 9000, item=99)]
     st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
     st.close()
     assert backtest.main(['--data', str(tmp_path)]) == 0
     out = capsys.readouterr().out
-    row = next(l for l in out.splitlines() if l.strip().startswith('2589 ')).replace('|', ' ').split()
+    return out, next(l for l in out.splitlines() if l.strip().startswith('2589 ')).replace('|', ' ').split()
+
+
+def test_backtest_shows_old_and_new_and_the_close_pairs(tmp_path, capsys):
+    # Bob's 5 taken down while Cy's cheaper 2 stayed, the same listings 2 hours on. The old share counted that pair
+    # of searches (5 of 30 taken down); the new one doesn't (too far apart)
+    out, row = backtest_out(tmp_path, capsys, 40000 - 7200)
     # the Forge saw 30 leave: 25 sold under the old share, all 30 under the new
     assert row[6:9] == ['30', '25.0', '30.0'], row
+    assert (row[3], row[5]) == ('25', '5'), row             # the searches inside the gaps: 25 sold, 5 taken down
     assert row[-2:] == ['25', '25.0'], row                  # close pairs only: searches 25 sold, the Forge 25
     assert 'old sold' in out and 'close pairs: searches saw 25 sold, the Forge 25' in out
+
+
+def test_backtest_reads_a_price_a_listing_joined_as_today_does(tmp_path, capsys):
+    # the same, but a listing joined Cy's price in those 2 hours: Bob's 5 aren't known taken down, in the old share too
+    out, row = backtest_out(tmp_path, capsys, 40000)
+    assert row[6:9] == ['30', '30.0', '30.0'], row
+    assert (row[3], row[5]) == ('25', '0'), row

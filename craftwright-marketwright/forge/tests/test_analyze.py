@@ -38,10 +38,13 @@ def test_search_own_left_out():
     before = [(40, 10, 'player', 40000), (50, 10, 'Ann', 40000)]
     after = [(50, 10, 'Ann', 40000)]
     assert analyze.search_changes('c', before, after) == (0, [])
-    # ours staying doesn't make a dearer one's going a takedown either
+    # ours staying doesn't make a dearer one's going a takedown, and it isn't a sale either: the game sells the
+    # cheapest first, and how many at our price are ours isn't given, so whether that price held isn't known
     before = [(40, 10, 'player', 40000), (50, 10, 'Ann', 40000)]
     after = [(40, 10, 'player', 40000)]
-    assert analyze.search_changes('c', before, after) == (10, [])
+    assert analyze.search_changes('c', before, after) == (0, [])
+    assert analyze.search_units('c', before, after) == (0, 0)
+    assert analyze._read('c', before, after)[2] == 10
 
 
 def test_a_row_whose_seller_names_change_is_not_a_sale():
@@ -61,18 +64,18 @@ def test_search_all_gone_is_sold():
 
 def test_reup_within_two_hours_only():
     rows = [
-        (0, 'c', '50:10:Ann:40000;70:5:Cal:40000'),
-        (60, 'c', '50:10:Ann:40000'),                      # Cal took theirs down
-        (600, 'c', '50:10:Ann:40000;65:5:Cal:40000'),      # and put it back up cheaper: a re-up
-        (700, 'c', '50:10:Ann:40000'),                     # down again
-        (700 + analyze.REUP + 1, 'c', '50:10:Ann:40000;66:5:Cal:40000'),   # too late: a new listing
+        (0, 'c', '50:10:Ann:80000;70:5:Cal:40000'),
+        (60, 'c', '50:10:Ann:79940'),                      # Cal took theirs down
+        (600, 'c', '50:10:Ann:79400;65:5:Cal:40000'),      # and put it back up cheaper: a re-up
+        (700, 'c', '50:10:Ann:79300'),                     # down again
+        (700 + analyze.REUP + 1, 'c', '50:10:Ann:72099;66:5:Cal:40000'),   # too late: a new listing
     ]
     sold, takedowns, reups, sellers = analyze.search_stats(rows)
     assert (sold, takedowns, reups, sellers) == (0, 2, 1, 2)
 
 
 def test_reprice_between_two_searches_is_a_takedown_and_reup():
-    rows = [(0, 'c', '50:10:Ann:40000;70:5:Cal:40000'), (60, 'c', '50:10:Ann:40000;64:5:Cal:40000')]
+    rows = [(0, 'c', '50:10:Ann:40000;70:5:Cal:40000'), (60, 'c', '50:10:Ann:39940;64:5:Cal:40000')]
     assert analyze.search_stats(rows) == (0, 1, 1, 2)
 
 
@@ -85,8 +88,8 @@ def test_items_from_the_archive(tmp_path):
          fx.batch(2, 'w', t0 + 60, fx.sweep(t0 + 60, [(2589, 50, 14)])),
          fx.batch(4, 'q', t0 + 200, fx.searches(t0, t0 + 3600, [
              (t0 + 10, 2589, 'c', [(50, 10, 'Ann', 40000), (70, 5, 'Cal', 40000), (45, 2, 'player', 40000)]),
-             (t0 + 70, 2589, 'c', [(50, 6, 'Ann', 40000)]),
-             (t0 + 900, 2589, 'c', [(50, 6, 'Ann', 40000), (68, 5, 'Cal', 40000)])])),
+             (t0 + 70, 2589, 'c', [(50, 6, 'Ann', 39940)]),
+             (t0 + 900, 2589, 'c', [(50, 6, 'Ann', 39110), (68, 5, 'Cal', 40000)])])),
          fx.batch(5, 's', t0, fx.snapshot(t0, [(2589, 50, 20, 61)]))]
     st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
     got = analyze.items(st)
