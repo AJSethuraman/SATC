@@ -18,10 +18,12 @@ def _ingest(tmp_path, batches, buys=None):
 
 
 def _searches_40_sold_10_down(t):
-    # Ann's 40 at the cheapest sold; Cal's 10 above Bob's that stayed were taken down
+    # Ann's 40 at the cheapest sold; Cal's 10, also under Bob's that stayed, relisted lower by Cal: taken down. A
+    # dearer one gone (taken down too) isn't counted in the share: the full scans' cheapest rule takes those out
     return fx.batch(9, 'q', t, fx.searches(t - 200, t, [
-        (t - 200, 2589, 'c', [(40, 40, 'Ann', 40000), (50, 5, 'Bob', 40000), (70, 10, 'Cal', 40000)]),
-        (t - 100, 2589, 'c', [(50, 5, 'Bob', 40000)])]))
+        (t - 200, 2589, 'c', [(40, 40, 'Ann', 40000), (45, 10, 'Cal', 40000), (50, 5, 'Bob', 40000),
+                              (70, 30, 'Dee', 40000)]),
+        (t - 100, 2589, 'c', [(35, 10, 'Cal', 40000), (50, 5, 'Bob', 40000)])]))
 
 
 def _our_scans(a, b):
@@ -95,9 +97,11 @@ def test_your_own_buys_come_off_guildmates_scans_and_the_share_learned_from_ours
     assert e['sold'] == round((24 + 15 * 24 / 70) * DAY / (15 * H), 1)
 
 
-def test_with_no_searches_to_learn_from_nothing_is_counted(tmp_path):
+def test_with_no_searches_our_scans_still_count(tmp_path):
+    # no share learned: none taken off. Until 8 Dec 2026 nothing was counted without 50 searched units: the share
+    # then had to take out every listing taken down, which the cheapest rule now does from the scans themselves
     got = analyze.items(_ingest(tmp_path, _our_scans(T, T + 900)))
-    assert 'sold' not in got.get(2589, {})
+    assert got[2589]['sold'] == round(80 * DAY / 900, 1)
 
 
 def test_a_pair_of_scans_is_read_once(tmp_path):
@@ -125,3 +129,10 @@ def test_hours_of_the_day_weighed(tmp_path):
     # evenings sell 40 an hour, the night hour none (weighed at the floor, 0.2): 2 evening hours weigh 2 each
     assert e['sold'] == round(80 * DAY / (2 * H * 2 + H * 0.2), 1)
     assert e['hrs'] == 3
+
+
+def test_one_listing_gone_with_no_searches_still_counts(tmp_path):
+    # too little gone for any ratio to be learned, and no searches: our own pair still counts what it saw
+    b = fx.our_scan(10, T, [(2589, 20, 1000, 4)] * 2) + fx.our_scan(12, T + 900, [(2589, 20, 1000, 4)])
+    got = analyze.items(_ingest(tmp_path, b))
+    assert got[2589]['sold'] == round(20 * DAY / 900, 1)

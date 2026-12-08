@@ -183,7 +183,7 @@ USUAL_DAYS_MAX = 99   # the day count as Marketwright caps it
 BAND_LEAST = {0: 0, 1: 30 * 60, 2: 2 * 3600, 3: 12 * 3600}
 
 
-def search_split(rows, bought=None):
+def search_split(rows, bought=None, cheap_only=False):
     """One item's searches [(t, kind, listings)]: (units sold, units taken down), from searches next to each other and
     SEARCH_GAP or less apart. Further apart, a dearer listing gone while a cheaper one stayed is as likely sold once
     the cheaper ones ran out, or reposted, as taken down: a pair across a night's gap set Mechanical Repair Kit's
@@ -194,7 +194,7 @@ def search_split(rows, bought=None):
     for t, kind, text in sorted(rows):
         ls = parse_listings(text)
         if prev is not None and t - prev_t <= SEARCH_GAP:
-            a, b = search_units(kind, prev, ls)
+            a, b = search_units(kind, prev, ls, cheap_only)
             s, d = s + max(0, a - (bought(prev_t, t) if bought else 0)), d + b
         prev, prev_t = ls, t
     return s, d
@@ -211,8 +211,10 @@ def item_share(s, d, share_all):
     return (d + SHARE_MIN * share_all) / (s + d + SHARE_MIN)
 
 
-def search_units(kind, before, after):
-    """Two searches of one item: (units sold, units taken down), by price (see _by_price).
+def search_units(kind, before, after, cheap_only=False):
+    """Two searches of one item: (units sold, units taken down), by price (see _by_price). cheap_only: taken down
+    counts only those relisted lower from among the cheapest gone, the one kind a full scan can't tell from a sale
+    (listing_gap's cheapest rule takes the dearer ones out itself).
 
     Gone at or under the cheapest price still there: sold; gone dearer than one still there: taken down. Two
     exceptions, both from sellers who list short and relist (the owner, 8 Dec 2026: "based was listing things for 2
@@ -236,7 +238,7 @@ def search_units(kind, before, after):
             continue
         if cheapest is None or p <= cheapest:
             cheap_gone.append((p, gone))
-        else:
+        elif not cheap_only:
             down += gone
     if cheap_gone:
         gone = sum(g for _, g in cheap_gone)
@@ -314,9 +316,12 @@ def _bought_down(gone, new, gap):
     return units + sum(w for w, u in zip(whole, used) if not u)
 
 
-def listing_gap(a, b, gap, banded=False):
+def listing_gap(a, b, gap, banded=False, cheapest=True):
     """Two of our full scans `gap` seconds apart (scan_listings): per item, units gone that couldn't have run out
-    (sold or taken down). Of a group of the same count and price, the ones gone are taken to be the shortest-lived:
+    (sold or taken down); with `cheapest`, of an item listed more than one at a time, only those that could have been
+    sold: the game sells it cheapest first, so units gone dearer than a listing there in both scans were taken down.
+    The Forge's gaps job (backtest.gaps_text) found 17% of what left between 8 Dec 2026's scans was that: Small Egg's
+    659 at 6s 24c went while 18 at 6s 00c stayed, and were reposted at 6s 00c and 5s 90c. Of a group of the same count and price, the ones gone are taken to be the shortest-lived:
     never more counted than could be. banded: a listing in the later scan with more time left than one in the
     earlier is a new one, not that one still there (_match); without it, one sold and one of the same count and
     price posted since cancel out. A smaller listing at the same price each is what's left of one partly bought
@@ -324,7 +329,7 @@ def listing_gap(a, b, gap, banded=False):
     out = {}
     for i, groups in a.items():
         later = b.get(i, {})
-        gone, new = defaultdict(list), defaultdict(list)
+        gone, new, stayed = defaultdict(list), defaultdict(list), []
         for key in set(groups) | set(later):
             bands, after = groups.get(key, ()), later.get(key, ())
             if banded:
@@ -334,9 +339,13 @@ def listing_gap(a, b, gap, banded=False):
                 g = sorted(bands)[:n] if n > 0 else []
                 f = sorted(after)[:-n] if n < 0 else []
             each = Fraction(key[1], key[0]) if key[0] else key[1]   # a scan's buyout is the whole auction's
+            if len(bands) > len(g):
+                stayed.append(each)
             gone[each] += [(key[0], band) for band in g]
             new[each] += [(key[0], band) for band in f]
-        units = sum(_bought_down(g, new[p], gap) for p, g in gone.items() if g)
+        # one at a time (gear): a buyer picks which, so nothing's ruled out by price
+        floor = min(stayed) if cheapest and stayed and any(n > 1 for n, _ in groups) else None
+        units = sum(_bought_down(g, new[p], gap) for p, g in gone.items() if g and (floor is None or p <= floor))
         if units:
             out[i] = units
     return out
@@ -395,7 +404,7 @@ def _p_scans(db, mk, since):
     return out
 
 
-GAP_RULES = 3   # the version of listing_gap's rules: a pair worked out under another is worked out again. 2: partial buys; 3: by price each (8 Dec 2026)
+GAP_RULES = 4   # the version of listing_gap's rules: a pair worked out under another is worked out again. 2: partial buys; 3: by price each; 4: cheapest first (8 Dec 2026)
 
 
 def _listing_gaps(store, mk, pairs, p_times, banded=False):
@@ -515,7 +524,8 @@ def market_items(store, mk, now=None, info=None):
         per[i].append((t, kind, text))
     per_sd = {}
     for i, rows in per.items():
-        s, d = search_split(rows, lambda a, b, i=i: bought(i, a, b))
+        # only what a full scan can't tell from a sale: the dearer ones gone are out of its count already
+        s, d = search_split(rows, lambda a, b, i=i: bought(i, a, b), cheap_only=True)
         per_sd[i] = (s, d)
         sold_all, down_all = sold_all + s, down_all + d
     share_all = down_all / (sold_all + down_all) if sold_all + down_all >= GLOBAL_MIN else None
@@ -525,14 +535,16 @@ def market_items(store, mk, now=None, info=None):
             share_item[i] = sh
 
     def down_share(i):
-        return share_item.get(i, share_all)
+        # none learned yet: none taken off. The cheapest rule (listing_gap) already took out the dearer ones gone,
+        # most of what was taken down; until 8 Dec 2026 a market without 50 searched units counted no sales at all
+        return share_item.get(i, share_all) or 0.0
 
     # --- our own scans, listing by listing: units gone that couldn't have run out, per pair
     own = _listing_gaps(store, mk, [(a, b) for a, b in pairs if a in p_times and b in p_times], p_times)
 
     # --- the share of a drop in an item's total that was sales: learned between our own scans
     ratio_num, ratio_den = defaultdict(float), defaultdict(float)
-    if share_all is not None:
+    if own:
         for (a, b), units in own.items():
             for i, at in total.items():
                 mine = bought(i, a, b)
@@ -549,8 +561,7 @@ def market_items(store, mk, now=None, info=None):
         return ratio_all
 
     # the pairs that can be counted: ours with a takedown share to take off, others with a ratio learned
-    usable = [(a, b) for a, b in pairs if ((a, b) in own and share_all is not None)
-              or ((a, b) not in own and ratio_all is not None)]
+    usable = [(a, b) for a, b in pairs if (a, b) in own or ratio_all is not None]
 
     # --- each item, pair by pair
     hour_sold = defaultdict(float)
