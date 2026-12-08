@@ -7,7 +7,7 @@ local T = Kit.T
 local Set = {}
 MW.Settings = Set
 
-local W, H, P = 340, 792, 12
+local W, H, P = 340, 824, 12
 local CW_ = W - 2 * P   -- a row's width
 local win, mini
 
@@ -184,7 +184,28 @@ local function Build()
       y = y - 26
       win.resellMin = money("Resell, least", "resellMin", P, { "A resell must make this after the cut.", "Type 1g or 50s." })
       win.resellMax = money("Most a buy", "resellMax", P + 160,
-        { "The most one resell spends. Never over a quarter of your gold.", "Type 50g, or off for only that quarter." })
+        { "The most one resell spends.", "Type 50g, or off for no gold limit." })
+      y = y - 32
+      -- the share of your gold one buy may spend: 25% unless changed, with a warning over half
+      local t = Kit.Text(win, "GameFontHighlightSmall", 74, "LEFT", T.text)
+      t:SetPoint("TOPLEFT", P, y - 3)
+      Kit.Fit(t, "Of your gold")
+      local eb = Box(win, 70)
+      eb:SetPoint("TOPLEFT", P + 78, y)
+      eb:SetJustifyH("CENTER")
+      eb:SetMaxLetters(5)
+      eb:SetScript("OnEnterPressed", function(self)
+        local v = MW.Resell.ParseShare(self:GetText())
+        self:ClearFocus()
+        if v ~= nil and F.DB() then F.DB().resellShare = v end
+        Set.Sync()
+      end)
+      eb:SetScript("OnEditFocusLost", function() Set.Sync() end)
+      Kit.Tip(eb, "Of your gold", { "The most of the gold you carry one resell spends.",
+        "Type 25%, 60%, or off for all of it. Over half says so on the Buy button." })
+      win.resellShare = eb
+      win.shareWarn = Kit.Text(win, "GameFontHighlightSmall", W - P - 160 - P, "LEFT", T.warn)
+      win.shareWarn:SetPoint("TOPLEFT", P + 160, y - 3)
       y = y - 32
     end
   end
@@ -310,7 +331,12 @@ function Set.Sync()
     win.flips:Sync()
     local _, sname = F.FlipSound()
     win.sound:SetLabel("Sound: " .. (sname or "off"))
-    if win.resell then win.resell:Sync() end
+    if win.resell then
+      win.resell:Sync()
+      local R = MW.Resell
+      if not win.resellShare:HasFocus() then win.resellShare:SetText(R.ShareText()) end
+      Kit.Fit(win.shareWarn, R.ShareRisky() and "Over half your gold a buy" or "")
+    end
     for _, eb in ipairs({ win.flipMin, win.flipMinGear, win.resellMin, win.resellMax }) do
       local v = F.DB()[eb.key]
       if not eb:HasFocus() then eb:SetText(v and F.Money(v) or "Off") end

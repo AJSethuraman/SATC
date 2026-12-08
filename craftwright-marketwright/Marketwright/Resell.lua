@@ -25,7 +25,7 @@ R.SELLS = 3             -- a day, at least, by the Forge
 R.HRS = 6               -- hours of the Forge watching behind that
 R.USUAL_DAYS = 5        -- days behind the usual price, at least
 R.WALL = 0.85           -- relisting under the next seller's price, never under this share of the usual
-R.GOLD = 0.25           -- of your gold, the most one buy spends
+R.WARN_SHARE = 50       -- %: a buy spending more of your gold than this says so
 R.TRY_EVERY = 120       -- seconds before an item the sweep sent is searched for resell again
 R.SAY_EVERY = 30 * 60   -- seconds between an item's chat lines
 R.KEEP = 10 * 60        -- seconds a resell stays on the panel after its search
@@ -34,6 +34,8 @@ R.KEEP = 10 * 60        -- seconds a resell stays on the panel after its search
 F.DEFAULTS.resell = false
 F.DEFAULTS.resellMin = 10000
 F.DEFAULTS.resellMax = 500000
+F.DEFAULTS.resellShare = 25   -- % of your gold one buy may spend; false: no limit. The owner, 8 Dec 2026: "always
+                              -- capped is never correct - it needs to be adjustable with a potential warning"
 
 function R.On()
   local d = F.DB()
@@ -151,7 +153,46 @@ function R.Plan(ls, ref, o)
   return best
 end
 
--- The plan's settings now: the price step, the most to spend (R.GOLD of your gold, and your own most), the least.
+-- The share of your gold one buy may spend, in %: the setting, or the default; false when there's no limit.
+function R.Share()
+  local d = F.DB() or {}
+  if d.resellShare == false then return false end
+  local v = tonumber(d.resellShare)
+  if not v or v <= 0 then return F.DEFAULTS.resellShare end
+  return math.min(100, v)
+end
+
+-- Typed in settings: "25%", "25", "off" (or 100: no limit) -> the share; anything else -> nil.
+function R.ParseShare(text)
+  local t = (text or ""):lower():gsub("%s", "")
+  if t == "off" or t == "none" then return false end
+  local n = tonumber((t:gsub("%%$", "")))
+  if not n or n <= 0 then return nil end
+  n = math.floor(n + 0.5)
+  if n >= 100 then return false end
+  return n
+end
+
+-- The share in words, for settings and chat: "25%" or "all your gold".
+function R.ShareText(v)
+  if v == nil then v = R.Share() end
+  return v and (v .. "%") or "Off"
+end
+
+-- Whether a share setting can put over R.WARN_SHARE of your gold into one buy.
+function R.ShareRisky(v)
+  if v == nil then v = R.Share() end
+  return v == false or v > R.WARN_SHARE
+end
+
+-- What a buy of `pay` is of your gold, when it's over R.WARN_SHARE: " 64% of your gold." Else "".
+function R.SpendNote(pay)
+  local money = GetMoney and GetMoney() or 0
+  if not (money > 0 and pay and pay * 100 > money * R.WARN_SHARE) then return "" end
+  return " " .. math.floor(pay * 100 / money + 0.5) .. "% of your gold."
+end
+
+-- The plan's settings now: the price step, the most to spend (the share of your gold, and your own most), the least.
 function R.Opts(id)
   local d = F.DB() or {}
   local step = 1
@@ -160,7 +201,8 @@ function R.Opts(id)
     if ok and st then step = st end
   end
   local money = GetMoney and GetMoney() or 0
-  local budget = math.floor(money * R.GOLD)
+  local share = R.Share()
+  local budget = share and math.floor(money * share / 100) or money
   if d.resellMax then budget = math.min(budget, d.resellMax) end
   return { step = step, budget = budget, min = d.resellMin or F.DEFAULTS.resellMin }
 end
@@ -371,8 +413,10 @@ end
 
 function R.Words()
   local d = F.DB() or {}
-  return "at least +" .. Money(d.resellMin or F.DEFAULTS.resellMin) .. ", at most " .. Money(d.resellMax or F.DEFAULTS.resellMax)
-    .. " a buy"
+  local most = d.resellMax == false and "" or (Money(d.resellMax or F.DEFAULTS.resellMax) .. " and ")
+  local share = R.Share()
+  return "at least +" .. Money(d.resellMin or F.DEFAULTS.resellMin) .. ", at most " .. most
+    .. (share and (share .. "% of your gold") or "all your gold") .. " a buy"
 end
 
 function R.Slash(msg)

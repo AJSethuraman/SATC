@@ -1365,7 +1365,8 @@ function F.Action()
     local worth = q.flip and q.flip.worth or q.total
     local p = q.flip and q.flip.resell and q.flip.row.plan
     return { kind = "confirm", label = "Pay " .. Money(q.total) .. ": " .. q.n .. " " .. name,
-             sub = p and ("Relist at " .. Money(p.relist) .. ": +" .. Money(worth - q.total) .. ". Click to buy.")
+             sub = p and ("Relist at " .. Money(p.relist) .. ": +" .. Money(worth - q.total) .. "." .. MW.Resell.SpendNote(q.total)
+               .. " Click to buy.")
                or ("A vendor pays " .. Money(worth) .. ": +" .. Money(worth - q.total) .. ". Click to buy."),
              id = q.id, run = F.ConfirmPurchase, key = false }
   end
@@ -1393,7 +1394,8 @@ function F.Action()
       local all = fr.live and fr.live.kind == "commodity" and part and fr.live.n
       local p = fr.kind == "resell" and fr.plan
       return { kind = "confirm", label = "Buy " .. n .. (all and (" of " .. all) or "") .. " " .. F.ItemName(fr.id) .. " for " .. Money(pay),
-               sub = p and ("Relist at " .. Money(p.relist) .. ": +" .. Money(worth - pay)) or part and ("What your gold buys. A vendor pays " .. Money(worth) .. ": +" .. Money(worth - pay))
+               sub = p and ("Relist at " .. Money(p.relist) .. ": +" .. Money(worth - pay) .. "." .. MW.Resell.SpendNote(pay))
+                 or part and ("What your gold buys. A vendor pays " .. Money(worth) .. ": +" .. Money(worth - pay))
                  or ("A vendor pays " .. Money(worth) .. ": +" .. Money(worth - pay) .. ". Click to buy."),
                id = fr.id, run = function() F.FlipDo(fr) end }
     end

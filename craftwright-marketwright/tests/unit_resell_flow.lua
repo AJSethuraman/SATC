@@ -188,6 +188,43 @@ DAYS[201] = { { 99, 3000, 200 }, { 100, 4600, 200 }, { 101, 4800, 200 } }
 check(R.Reference(201) == 4600, "the lowest of usual and the last two days, not before (got " .. tostring(R.Reference(201)) .. ")")
 DAYS[201] = nil
 
+-- the share of your gold a buy may spend: 25% unless set, adjustable, off for none; a warning past half
+MONEY = 500000
+check(R.Share() == 25 and R.Opts(201).budget == 125000, "25% of 50g by default: 12g 50s (got " .. tostring(R.Opts(201).budget) .. ")")
+check(R.ParseShare("60%") == 60 and R.ParseShare(" 40 ") == 40 and R.ParseShare("off") == false and R.ParseShare("100%") == false
+  and R.ParseShare("abc") == nil and R.ParseShare("0") == nil, "typed as 60%, 40, off or 100%")
+FL.DB().resellShare = 80
+check(R.Opts(201).budget == 400000 and R.ShareRisky(), "80%: 40g, and risky")
+FL.DB().resellShare = false
+check(R.Opts(201).budget == 500000 and R.ShareRisky() and R.ShareText() == "Off", "off: all of it, risky")
+FL.DB().resellMax = 200000
+check(R.Opts(201).budget == 200000, "the most a buy still holds with the share off")
+FL.DB().resellMax, FL.DB().resellShare = 500000, nil
+check(not R.ShareRisky(50) and R.ShareRisky(51), "over half is risky, half isn't")
+check(R.SpendNote(300000) == " 60% of your gold." and R.SpendNote(250000) == "", "a buy over half your gold says so")
+-- on the Buy button
+FL.DB().resellShare = 100
+R.Clear()
+MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 150 }, { price = 4500, qty = 30 } }, true)
+Advance(0.5)
+local big = R.Row(201)
+check(big and big.n == 150 and big.cost == 300000, "a whole share: 150 for 30g (got " .. tostring(big and big.n) .. ")")
+local act = FL.Action()
+check(act and act.sub:find("60% of your gold.", 1, true), "Buy says 60% of your gold (got " .. tostring(act and act.sub) .. ")")
+-- the settings window: the box and the warning
+SlashCmdList.MARKETWRIGHT("")
+Advance(0.1)
+local function shown(text) for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text == text then return true end end return false end
+check(shown("Over half your gold a buy"), "settings warn with the share off")
+FL.DB().resellShare = 25
+MW.Settings.Sync()
+check(not shown("Over half your gold a buy"), "and not at 25%")
+local cutS
+for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text:find("%.%.%.$") then cutS = fs.text end end
+check(not cutS, "nothing cut short in settings (cut: " .. tostring(cutS) .. ")")
+FL.DB().resellShare = nil
+R.Clear()
+
 -- turned off in settings: nothing waits to be searched
 R.S.hot[201] = GetTime()
 FL.DB().resell = false
