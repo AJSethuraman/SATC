@@ -266,42 +266,75 @@ def scan_listings(text, very_long=4):
     return out
 
 
-def _unmatched(before, after):
-    """The bands of the listings in `before` that no listing in `after` can be: a listing's time left only falls, so
-    one in `after` can be the same as one in `before` only if its band is no longer. As many matched as can be,
-    each later listing to the longest-lived earlier one, so those left over are the shortest-lived."""
+def _match(before, after):
+    """(bands of the listings in `before` that no listing in `after` can be, bands of those in `after` that none in
+    `before` can be): a listing's time left only falls, so one in `after` can be the same as one in `before` only if
+    its band is no longer. As many matched as can be, each later listing to the longest-lived earlier one, so those
+    left over before are the shortest-lived."""
     a, b = sorted(before, reverse=True), sorted(after, reverse=True)
-    left, i, j = [], 0, 0
+    left, new, i, j = [], [], 0, 0
     while i < len(a):
         if j < len(b) and a[i] >= b[j]:
             i, j = i + 1, j + 1
         elif j < len(b):
-            j += 1               # longer than any left before it: posted since
+            new.append(b[j])     # longer than any left before it: posted since
+            j += 1
         else:
             left.append(a[i])
             i += 1
-    return left
+    return left, new + b[j:]
+
+
+def _unmatched(before, after):
+    """The bands of the listings in `before` that no listing in `after` can be (_match)."""
+    return _match(before, after)[0]
+
+
+def _bought_down(gone, new, gap):
+    """Units sold of one item at one price. gone: [(count, band)] of listings no longer there whole; new: [(count,
+    band)] of listings there after that weren't before. A commodity auction partly bought stays listed at its price
+    with fewer units and no more time left, so a new one smaller than one gone, and no longer-lived, is what's left of
+    it: only the difference was sold, and none of it ran out. Gold Power Core, 8 Dec 2026: a 508 became a 507 and a
+    59 a 57, and all 567 were counted sold for 3. A gone listing not matched counts whole, as before, unless it could
+    have run out. Each new listing is what's left of one gone listing at most, matched largest first to the one that
+    counts the fewest units: never more counted than could be."""
+    whole = [n if BAND_LEAST[band] >= gap else 0 for n, band in gone]
+    used = [False] * len(gone)
+    units = 0
+    for m, mb in sorted(new, reverse=True):
+        best = None
+        for k, (n, band) in enumerate(gone):
+            if not used[k] and n > m and band >= mb and (best is None or n - m - whole[k] < best[0]):
+                best = (n - m - whole[k], k)
+        if best is not None:
+            k = best[1]
+            used[k] = True
+            units += gone[k][0] - m
+    return units + sum(w for w, u in zip(whole, used) if not u)
 
 
 def listing_gap(a, b, gap, banded=False):
     """Two of our full scans `gap` seconds apart (scan_listings): per item, units gone that couldn't have run out
     (sold or taken down). Of a group of the same count and price, the ones gone are taken to be the shortest-lived:
     never more counted than could be. banded: a listing in the later scan with more time left than one in the
-    earlier is a new one, not that one still there (_unmatched); without it, one sold and one of the same count and
-    price posted since cancel out."""
+    earlier is a new one, not that one still there (_match); without it, one sold and one of the same count and
+    price posted since cancel out. A smaller listing at the same price is what's left of one partly bought
+    (_bought_down)."""
     out = {}
     for i, groups in a.items():
-        units = 0
         later = b.get(i, {})
-        for key, bands in groups.items():
+        gone, new = defaultdict(list), defaultdict(list)
+        for key in set(groups) | set(later):
+            bands, after = groups.get(key, ()), later.get(key, ())
             if banded:
-                gone = _unmatched(bands, later.get(key, ()))
+                g, f = _match(bands, after)
             else:
-                n = len(bands) - len(later.get(key, ()))
-                gone = sorted(bands)[:n] if n > 0 else []
-            for band in gone:
-                if BAND_LEAST[band] >= gap:
-                    units += key[0]
+                n = len(bands) - len(after)
+                g = sorted(bands)[:n] if n > 0 else []
+                f = sorted(after)[:-n] if n < 0 else []
+            gone[key[1]] += [(key[0], band) for band in g]
+            new[key[1]] += [(key[0], band) for band in f]
+        units = sum(_bought_down(g, new[p], gap) for p, g in gone.items() if g)
         if units:
             out[i] = units
     return out
@@ -360,7 +393,7 @@ def _p_scans(db, mk, since):
     return out
 
 
-GAP_RULES = 1   # the version of listing_gap's rules: a pair worked out under another is worked out again
+GAP_RULES = 2   # the version of listing_gap's rules: a pair worked out under another is worked out again. 2: partial buys (8 Dec 2026)
 
 
 def _listing_gaps(store, mk, pairs, p_times, banded=False):
