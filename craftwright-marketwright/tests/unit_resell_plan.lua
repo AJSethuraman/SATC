@@ -1,5 +1,5 @@
 -- Resell's plan (Resell.lua R.Plan): what to buy from a search's listings, the price to relist at, what it makes, and
--- the split of what's listed against the buy price and the usual price.
+-- what's listed in bands of the usual price.
 dofile(TEST_ROOT .. "/stubs.lua")
 LoadAddon()
 local R = Marketwright.Resell
@@ -12,13 +12,18 @@ local p = R.Plan({ L(5000, 200), L(2000, 20), L(4500, 30) }, 5000, { step = 1, m
 check(p and p.n == 20 and p.cost == 40000 and p.top == 2000, "buys the 20 at 20s only (got " .. tostring(p and p.n) .. ")")
 check(p and p.relist == 4499 and p.wall == 4500, "relists a copper under the 45s wall (got " .. tostring(p and p.relist) .. ")")
 check(p and p.net == 4274 and p.profit == 20 * 4274 - 40000 and p.worth == 20 * 4274, "makes 20 x 42s 74c less 4g, after the 5% cut")
-check(p and p.split.under == 20 and p.split.mid == 30 and p.split.over == 200, "split: 20 at or under 20s, 30 between, 200 at 50s and up")
+local function bands(p) local t = {} for i, b in ipairs(p and p.bands or {}) do t[i] = b.hi .. ":" .. b.qty end return table.concat(t, " ") end
+check(bands(p) == "3500:20 4250:0 5000:230 5750:0", "bands of 50s: 20 to 35s, none to 42s 50c, 230 to 50s, none to 57s 50c (got " .. bands(p) .. ")")
 check(p and p.ref == 5000 and #p.ladder == 1 and p.ladder[1].price == 2000 and p.ladder[1].qty == 20, "the ladder is what's bought")
 
 -- two cheap prices: both bought, and the wall is the first dear one
 p = R.Plan({ L(2000, 20), L(3000, 10), L(4600, 5), L(5000, 100) }, 5000, { step = 1 })
 check(p and p.n == 30 and p.cost == 70000 and p.top == 3000 and p.relist == 4599, "both cheap prices, relisted under 46s")
-check(p and p.split.under == 30 and p.split.mid == 5 and p.split.over == 100, "split counts the 46s ones between")
+check(bands(p) == "3500:30 4250:0 5000:105 5750:0", "bands count the 46s ones with the 50s (got " .. bands(p) .. ")")
+p = R.Plan({ L(2000, 20), L(4300, 7), L(5500, 9), L(9000, 500) }, 5000, { step = 1 })
+check(bands(p) == "3500:20 4250:0 5000:7 5750:9", "way over usual isn't counted (got " .. bands(p) .. ")")
+local bs = bands({ bands = R.Bands({ L(3500, 1), L(3501, 10), L(4250, 2), L(5000, 3), L(5750, 4), L(5751, 5), L(100, 7, true) }, 5000) })
+check(bs == "3500:1 4250:12 5000:3 5750:4", "each band's top price is in it, the next copper in the next; own left out (got " .. bs .. ")")
 
 -- a cheap price with another cheap one right behind it: buying through it is what clears the way
 p = R.Plan({ L(2000, 20), L(3000, 30), L(5000, 200) }, 5000, { step = 1 })
@@ -33,7 +38,7 @@ check(p and p.relist == 4250, "a relist at exactly 85% of usual is allowed")
 
 -- nobody under the usual price: relisted at it
 p = R.Plan({ L(2000, 20), L(6000, 200) }, 5000, { step = 1 })
-check(p and p.relist == 5000 and p.wall == nil and p.profit == 20 * 4750 - 40000 and p.split.over == 200, "no wall: relisted at the usual price")
+check(p and p.relist == 5000 and p.wall == nil and p.profit == 20 * 4750 - 40000 and bands(p) == "3500:20 4250:0 5000:0 5750:0", "no wall: relisted at the usual price")
 
 -- whole silver only: the step rounds the relist down
 p = R.Plan({ L(2000, 20), L(4550, 30) }, 5000, { step = 100 })
@@ -41,7 +46,7 @@ check(p and p.relist == 4400, "steps of a silver: 45s 50c wall, relisted at 44s 
 
 -- your own listings: not bought, not undercut, not counted
 p = R.Plan({ L(1000, 50, true), L(2000, 20), L(4500, 30, true), L(4800, 10) }, 5000, { step = 1 })
-check(p and p.n == 20 and p.relist == 4799 and p.split.under == 20 and p.split.mid == 10, "own listings left out")
+check(p and p.n == 20 and p.relist == 4799 and bands(p) == "3500:20 4250:0 5000:10 5750:0", "own listings left out")
 
 -- a budget: as many as it buys, and the rest of that price ahead of yours
 p = R.Plan({ L(2000, 20), L(4500, 30) }, 5000, { step = 1, budget = 30000 })

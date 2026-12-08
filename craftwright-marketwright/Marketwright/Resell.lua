@@ -24,6 +24,10 @@ R.UNDER = 0.7           -- a sweep's lowest at or under this share of the usual 
 R.SELLS = 3             -- a day, at least, by the Forge
 R.HRS = 6               -- hours of the Forge watching behind that
 R.USUAL_DAYS = 5        -- days behind the usual price, at least
+-- What's listed, counted in bands of the usual price: at or under 70% (what's bought), to 85%, to 100%, to 115%;
+-- dearer than that isn't counted. The owner, 8 Dec 2026: "ranges should be defined by some math or something for
+-- intervals, like some stuff will have way way above market value auctions that we dont reallyt care about".
+R.BANDS = { 0.7, 0.85, 1.0, 1.15 }
 R.WALL = 0.85           -- relisting under the next seller's price, never under this share of the usual
 R.WARN_SHARE = 50       -- %: a buy spending more of your gold than this says so
 R.TRY_EVERY = 120       -- seconds before an item the sweep sent is searched for resell again
@@ -49,7 +53,8 @@ local function Money(c) return F.Money(c) end
 -- The figures
 
 -- What an item usually sells for, held low: the lowest of its usual price (from R.USUAL_DAYS days or more) and the
--- Forge's middle price of its last two days. nil when the usual price isn't known well enough.
+-- Forge's middle price of its last two days; and the usual price by itself. nil when the usual price isn't known well
+-- enough.
 function R.Reference(id)
   local H = MW.History
   if not (H and H.Get) then return nil end
@@ -65,7 +70,7 @@ function R.Reference(id)
       if d[2] and d[2] > 0 and d[2] < ref then ref = d[2] end
     end
   end
-  return ref
+  return ref, usual
 end
 
 -- More listed on the Forge's last day than the day before by over the Index's supply move (10%): the price is down
@@ -79,20 +84,37 @@ function R.Oversupplied(id)
   return t[3] > y[3] * (1 + move / 100)
 end
 
--- Whether a sweep's lowest is worth a search: the usual price it's under, and sales a day; nil and why not.
+-- Whether a sweep's lowest is worth a search: the price it's held to (R.Reference), sales a day, the hours the Forge
+-- watched, and the usual price; nil and why not.
 function R.Gate(id, low)
-  local ref = R.Reference(id)
+  local ref, usual = R.Reference(id)
   if not ref then return nil, "usual" end
   if not (low and low > 0 and low <= ref * R.UNDER) then return nil, "price" end
   if not MW.ForgeSold then return nil, "sales" end
   local sold, hrs = MW.ForgeSold(id)   -- both answers: "a and f()" keeps only the first
   if not (sold and (hrs or 0) >= R.HRS and sold >= R.SELLS) then return nil, "sales" end
   if R.Oversupplied(id) then return nil, "supply" end
-  return ref, sold
+  return ref, sold, hrs, usual
 end
 
 ---------------------------------------------------------------------------------------------------------------------
 -- The plan
+
+-- What's listed { price each, qty, own }, in bands of ref (R.BANDS): { { hi, qty } }, each band the units at or under
+-- hi and over the band before. Your own listings aren't counted, nor anything over the last band.
+function R.Bands(ls, ref)
+  local bands = {}
+  for i, share in ipairs(R.BANDS) do bands[i] = { hi = math.floor(ref * share), qty = 0 } end
+  for _, l in ipairs(ls or {}) do
+    local p, q = tonumber(l.price), tonumber(l.qty)
+    if not l.own and p and p > 0 and q and q > 0 then
+      for _, b in ipairs(bands) do
+        if p <= b.hi then b.qty = b.qty + q break end
+      end
+    end
+  end
+  return bands
+end
 
 -- What to buy from a search's listings { price each, qty, own }, against the usual price ref. o: { step (the smallest
 -- price move, 1 or 100), budget (the most to spend), min (the least it must make), cut }.
@@ -102,7 +124,7 @@ end
 -- undercut.
 -- Returns { n, cost, top (the dearest price paid), relist, net (each, after the cut), worth, profit, wall (the next
 -- seller's price, nil if none under ref), ahead (cheap ones the budget left, cheaper than yours), ladder { price, qty },
--- ref, split = { under (at or under top), mid (between), over (at or over ref) } }, or nil and why
+-- ref, bands = { { hi, qty } a band of R.BANDS: listed at or under hi and over the band before } }, or nil and why
 -- ("usual", "none", or "small" with the plan).
 function R.Plan(ls, ref, o)
   o = o or {}
@@ -142,13 +164,7 @@ function R.Plan(ls, ref, o)
   end
   if not best then return nil, "none" end
   best.ref = ref
-  local sp = { under = 0, mid = 0, over = 0 }
-  for _, lv in ipairs(levels) do
-    if lv.price <= best.top then sp.under = sp.under + lv.qty
-    elseif lv.price >= ref then sp.over = sp.over + lv.qty
-    else sp.mid = sp.mid + lv.qty end
-  end
-  best.split = sp
+  best.bands = R.Bands(levels, ref)
   if best.profit < (o.min or 0) then return nil, "small", best end
   return best
 end
@@ -280,7 +296,7 @@ function R.Found(id, ls, kind)
     if not l.own and (l.price or 0) > 0 and (not low or l.price < low) then low = l.price end
   end
   local row = R.Row(id)
-  local ref, sold = R.Gate(id, low)
+  local ref, sold, hrs, usual = R.Gate(id, low)
   if not ref then
     if row and not row.done then Apply(row, ls, row.plan and row.plan.ref or R.Reference(id)) F.Changed() end
     return
@@ -290,7 +306,7 @@ function R.Found(id, ls, kind)
     row = { kind = "resell", id = id }
     table.insert(S.rows, 1, row)
   end
-  row.sold, row.done = sold, nil
+  row.sold, row.hrs, row.usual, row.done = sold, hrs, usual, nil
   if not Apply(row, ls, ref) then F.Changed() return end
   if not was then R.Alert(row) end
   -- vendor flips first: a resell is the one a press buys only when no vendor flip is
@@ -374,14 +390,27 @@ function R.TipLines(row)
   local out = {}
   local function add(l, r, tone) out[#out + 1] = { l, r, tone } end
   if p then
-    add("Usual", Money(p.ref))
+    -- what it usually sells for, and how sure that is
+    local usual = row.usual or p.ref
+    add("Usual", Money(usual))
+    if p.ref < usual then add("Last 2 days", Money(p.ref), "warn") end
     if row.sold then add("Sells a day", tostring(math.floor(row.sold + 0.5))) end
-    add("At or under " .. Money(p.top), tostring(p.split.under), "good")
-    if p.split.mid > 0 then add(Money(p.top) .. " to " .. Money(p.ref), tostring(p.split.mid), "warn") end
-    add(Money(p.ref) .. " and up", tostring(p.split.over))
+    if row.hrs then add("Watched", math.floor(row.hrs + 0.5) .. " h") end
+    -- what's listed, in bands of that price
+    for i, b in ipairs(p.bands or {}) do
+      local lo = p.bands[i - 1]
+      add(lo and (Money(lo.hi) .. " to " .. Money(b.hi)) or (Money(b.hi) .. " and under"), tostring(b.qty), i == 1 and "good" or nil)
+    end
+    -- the buy, and whether it's worth it
     add("Buy " .. p.n, Money(p.cost))
     add("Relist at", Money(p.relist))
     add("Profit", "+" .. Money(p.profit), "good")
+    if p.cost > 0 then add("Return", math.floor(p.profit * 100 / p.cost + 0.5) .. "%") end
+    if (p.ahead or 0) > 0 then add("Cheaper than yours", tostring(p.ahead), "warn") end
+    if row.sold and row.sold > 0 then
+      local days = (p.n + (p.ahead or 0)) / row.sold
+      add("Days to sell", days < 10 and ("%.1f"):format(days) or tostring(math.floor(days + 0.5)))
+    end
   end
   if row.done then add("Bought", tostring(row.got or 0), "good")
   elseif row.gone then add("Gone", "none cheap enough") end

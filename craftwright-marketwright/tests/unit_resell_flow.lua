@@ -95,10 +95,13 @@ check(not cut, "nothing cut short")
 -- the tooltip: a label and a figure a line
 local tips = R.TipLines(row)
 local function tipHas(l, r) for _, x in ipairs(tips) do if x[1] == l and x[2] == r then return true end end return false end
-check(tipHas("Usual", "50s") and tipHas("Sells a day", "40"), "usual and sales a day")
-check(tipHas("At or under 20s", "20") and tipHas("20s to 50s", "30") and tipHas("50s and up", "200"), "the split")
+check(tipHas("Usual", "50s") and tipHas("Sells a day", "40") and tipHas("Watched", "18 h"), "usual, sales a day, hours watched")
+check(tipHas("35s and under", "20") and tipHas("35s to 42s 50c", "0") and tipHas("42s 50c to 50s", "230") and tipHas("50s to 57s 50c", "0"),
+  "what's listed, in bands of the usual price")
 check(tipHas("Buy 20", "4g") and tipHas("Relist at", "44s 99c") and tipHas("Profit", "+4g 54s"), "the buy, the relist, the profit")
-check(#tips == 8, "nothing more (got " .. #tips .. ")")
+check(tipHas("Return", "114%") and tipHas("Days to sell", "0.5"), "the return on the gold, and days to sell")
+local tipText = {} for _, x in ipairs(tips) do tipText[#tipText + 1] = x[1] .. "=" .. x[2] end
+check(#tips == 12, "nothing more: no Last 2 days, no Cheaper than yours (got " .. table.concat(tipText, ", ") .. ")")
 
 -- seen again: no second chat line, no second sound for the same count
 SOUNDS, SAID = {}, {}
@@ -249,6 +252,26 @@ check(act and act.sub:find("60% of your gold.", 1, true), "Buy says 60% of your 
 FL.S.msg = nil
 FL.UI.Render() Advance(0.1)
 check(visible():find("Relist at 44s 99c: +34g 11s. 60% of your gold.", 1, true), "on the panel, under Buy (got " .. visible() .. ")")
+-- your most a buy leaves some of the cheap ones: the tooltip says they're cheaper than yours, and days to sell counts them
+FL.DB().resellMax = 100000
+R.Clear()
+MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 150 }, { price = 4500, qty = 30 } }, true)
+Advance(0.5)
+local part = R.Row(201)
+local pt = part and R.TipLines(part) or {}
+local function has(l, r) for _, x in ipairs(pt) do if x[1] == l and x[2] == r then return true end end return false end
+check(part and part.n == 50 and has("Cheaper than yours", "100") and has("Days to sell", "3.8"), "50 of 150: 100 cheaper than yours, 3.8 days")
+FL.DB().resellMax = 500000
+-- the last two days lower than the usual: both shown, and the lower one used
+DAYS[201] = { { 100, 4800, 200 }, { 101, 4800, 200 } }
+R.Clear()
+MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
+Advance(0.5)
+pt = R.Row(201) and R.TipLines(R.Row(201)) or {}
+check(has("Usual", "50s") and has("Last 2 days", "48s") and has("33s 60c and under", "20"), "usual 50s, last 2 days 48s, bands of 48s")
+DAYS[201] = nil
+R.Clear()
+
 -- the settings window: the box and the warning
 SlashCmdList.MARKETWRIGHT("")
 Advance(0.1)
