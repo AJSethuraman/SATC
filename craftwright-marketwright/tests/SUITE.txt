@@ -4,6 +4,7 @@ mw_adv_sales_test.lua
 mw_ah_test.lua
 mw_demand_test.lua
 mw_jump_test.lua
+mw_watch_test.lua
 mw_bar_test.lua
 mw_browse_test.lua
 mw_sweep_test.lua

@@ -2378,6 +2378,40 @@ SlashCmdList.MARKETWRIGHT = function(msg)
   elseif msg == "measure" then
     DB.measure = DB.measure == false
     Say("measuring sales at the auction house: " .. (DB.measure ~= false and "on" or "off"))
+  elseif (msg == "watch" or msg:match("^watch%s")) and MW.Demand then
+    -- the watch list: what's sold one at a time and searched every 20 minutes (Demand.lua), and pinning an item to it
+    local D = MW.Demand
+    local what = strtrim(raw:sub(6))
+    local function name(id)
+      local info = C_Item and C_Item.GetItemInfo or rawget(_G, "GetItemInfo")
+      local ok, n, link = pcall(info or function() end, id)
+      return ok and (link ~= "link" and link or n) or ("item " .. id)
+    end
+    if what ~= "" then
+      local id = MW.Charts and MW.Charts.Find(what)
+      if not id then Say("no item called \"" .. what .. "\" seen yet.")
+      else
+        local on = D.Pin(id)
+        Say(on and ("watching " .. name(id) .. ". " .. (D.Single(id)
+            and "It's searched about every 20 minutes while the auction house is open."
+            or "It stacks, so it's searched every 5 minutes with the rest."))
+          or ("no longer pinned: " .. name(id) .. "."))
+      end
+    else
+      local ids, pinned = D.Gear(), D.Pinned()
+      if #ids == 0 then
+        Say("nothing on the watch list yet. It fills at the auction house, from what's sold one at a time and listed "
+          .. "from " .. MW.Money(D.GEAR_LEAST) .. " up. /mw watch <item link or name> pins one.")
+      else
+        Say("watching " .. #ids .. " sold one at a time, each searched about every 20 minutes. "
+          .. "/mw watch <item link or name> pins one, or lets it go.")
+        for _, id in ipairs(ids) do
+          local b, q = D.Listed(id)
+          Say("  " .. name(id) .. (q > 0 and (": " .. MW.Money(b) .. ", " .. q .. " listed") or ": none listed")
+            .. (pinned[id] and ", pinned" or ""))
+        end
+      end
+    end
   elseif (msg == "flip" or msg:match("^flips?%s") or msg == "flips") and MW.Flips then
     MW.Flips.Slash(msg)   -- vendor flips (Flips.lua): the list in chat, or on, off
   elseif (msg == "resell" or msg:match("^resell%s")) and MW.Resell then
@@ -2424,7 +2458,7 @@ function MW.StatusLines()
   end
   out[#out + 1] = "/mw (this window)  ·  /mw status  ·  /mw price <item> (or right-click it at the AH, Ctrl+right-click anywhere)  ·  /mw sales  ·  /mw market  ·  /mw scan  ·  /mw chat <tab>  ·  /mw auto (scan when the AH opens: " .. (DB.autoScan and "on" or "off") .. ")  ·  /mw tip (tooltip: "
     .. (DB.tooltip and "on" or "off") .. ")  ·  /mw hp (Hammerprice's tooltip too: " .. (DB.keepHammerprice and "yes" or "no")
-    .. ")  ·  /mw flips (on, off)  ·  /mw resell (on, off)  ·  /mw feedback <text>  ·  /mw errors  ·  /mw log  ·  /mw on, off  ·  /mw minimap"
+    .. ")  ·  /mw flips (on, off)  ·  /mw resell (on, off)  ·  /mw watch <item>  ·  /mw feedback <text>  ·  /mw errors  ·  /mw log  ·  /mw on, off  ·  /mw minimap"
   return out
 end
 

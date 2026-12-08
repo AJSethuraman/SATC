@@ -218,6 +218,7 @@ SHARE_MIN = 10        # units of searched sales and takedowns an item's own shar
 SEARCH_GAP = SHORT_GAP   # two searches of an item further apart than this aren't compared (search_split)
 RATE_CLOSE = 6 * 3600    # hours of scans SHORT_GAP or less apart before sales a day come from those alone
 SEARCH_CLOSE = 7 * 60    # two searches of an item this close or closer: its sales between them come from the searches
+SEARCH_CLOSE_ONE = 30 * 60   # ... and this close for an item sold one at a time (the game's watch list, every 20 minutes)
 GLOBAL_MIN = 50       # ... and across all items before any share is
 WEIGH_MIN = 50        # units sold in close looks before the hours of the day are weighed
 HOURS = 168           # sales each hour for the item page's charts: the last 7 days, ending with the newest look's hour
@@ -253,12 +254,19 @@ def search_looks(rows, bought=None):
     aren't (market_items): two scans 15 minutes apart never see what was posted and bought between them, and against
     searches this close the scans' count was a third of what sold for the middle item (8 Dec 2026: Thick Spider's
     Silk, searched closely for 7.2 hours, 19,600 a day by its searches and 8,700 by the scans). bought(a, b): your
-    own buys between the two, taken off."""
+    own buys between the two, taken off.
+
+    An item sold one at a time (gear, recipes, a Darkmoon deck) is given longer, SEARCH_CLOSE_ONE: it sells slowly, so
+    little is posted and bought inside 20 minutes, and its searches are the only look that sees who sells each one. A
+    full scan has no names, so a seller relisting a few gold lower reads as a sale: Lionheart Helm, 112 sold a day
+    by the scans on 8 Dec 2026, when 66 of the 73 that left between them came back cheaper. Marketwright searches its
+    watch list every 20 minutes for this (Demand.lua); the 30 is that with room for a search that had to wait. Not
+    measured against anything yet: there were 5 such items with searches when it was set."""
     out = []
     prev = prev_t = None
     for t, kind, text in sorted(rows):
         ls = parse_listings(text)
-        if prev is not None and 0 < t - prev_t <= SEARCH_CLOSE:
+        if prev is not None and 0 < t - prev_t <= (SEARCH_CLOSE if kind == 'c' else SEARCH_CLOSE_ONE):
             sold, _ = search_units(kind, prev, ls, dt=t - prev_t)
             out.append((prev_t, t, max(0, sold - (bought(prev_t, t) if bought else 0))))
         prev, prev_t = ls, t

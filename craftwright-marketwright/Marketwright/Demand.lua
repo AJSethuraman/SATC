@@ -21,6 +21,16 @@
 -- couple of minutes on: a search shows how many are at each price and who sells them. The owner, 8 Dec 2026: "like
 -- this would be automated to search that item then and there? and build it".
 --   Marketwright.Demand.Jumps()           what's waiting for its search: { { id, worth, at, follow }, ... }, next first
+--
+-- The watch list. What's sold one at a time (gear, recipes, Darkmoon decks) gets no figure worth having from full
+-- scans: on 8 Dec 2026 Lionheart Helm read 112 sold a day, when of 73 that left between scans 66 came back a few gold
+-- cheaper, their sellers undercutting each other. A search shows who sells each one, so a seller relisting lower is
+-- seen as that and not as a sale. The owner, 8 Dec 2026: "end game stuff like BIS and pre-BIS stuff is definitely
+-- worth looking at. trinkets like from the DMF". So up to D.GEAR_MAX of them are searched in turn, each about every
+-- 20 minutes (they sell slowly), one search in five while the rotation has an item due: the ones you pinned first
+-- (/mw watch <item>, MarketwrightDB.watch), then every one listed from 100g up, the most gold listed first.
+--   Marketwright.Demand.Gear()            the watch list, in order
+--   Marketwright.Demand.Pin(id, on)       pin or unpin (on nil: the other way); returns whether it's pinned now
 
 local MW = Marketwright
 local I = MW.I
@@ -43,6 +53,10 @@ D.JUMP_MAX = 8       -- jumps waiting at most, the most worth kept: half of them
 D.JUMP_KEEP = 90     -- seconds a jump waits for its search before it's too old to tell anything
 D.JUMP_FOLLOW = 120  -- seconds after its search an item is searched once more
 D.SWEEP_SHORT = 0.9  -- a sweep with under this share of the items the one before had stopped part way (as Record's)
+D.GEAR_EVERY = 1200  -- seconds between two searches of one item on the watch list
+D.GEAR_MAX = 20      -- items on the watch list (one search in D.GEAR_TURN, 12 seconds each: 20 in 20 minutes)
+D.GEAR_LEAST = 1000000   -- copper: sold one at a time and listed from this up (100g), it's watched without a pin
+D.GEAR_TURN = 5      -- one search in this many is the watch list's while the rotation has an item due
 
 local wants = {}     -- [source] = { id, ... }
 local lastAt = {}    -- [id] = GetTime() of the last full answer for it, anyone's search
@@ -50,6 +64,8 @@ local nextAt, cur, list, listAt = 0, nil, nil, nil
 local sweepNow, sweepWas = nil, nil   -- this sweep's items so far and the last whole one's: { at, t, b = {}, q = {} }
 local jumps = {}                       -- [id] = { worth, at (GetTime), follow = true for the second search, due }
 local jumpTurn = false                 -- the last search was a jump's: the rotation has the next turn if one is due
+local gear, gearAt = nil, nil          -- the watch list, and when it was worked out
+local sinceGear = 0                    -- the rotation's searches since the watch list's last
 
 local function DB() return I.DB and I.DB() end
 
@@ -60,7 +76,24 @@ end
 
 function D.Want(source, ids)
   wants[source] = type(ids) == "table" and ids or nil
-  list = nil
+  list, gear = nil, nil
+end
+
+-- what you pinned to be watched: { [id] = true }
+function D.Pinned()
+  local d = DB()
+  return d and type(d.watch) == "table" and d.watch or {}
+end
+
+function D.Pin(id, on)
+  local d = DB()
+  id = tonumber(id)
+  if not (d and id) then return nil end
+  if type(d.watch) ~= "table" then d.watch = {} end
+  if on == nil then on = not d.watch[id] end
+  d.watch[id] = on and true or nil
+  list, gear = nil, nil
+  return on and true or false
 end
 
 function D.IsCloth(id)
@@ -86,6 +119,15 @@ function D.Sold(days)
   return out
 end
 
+-- sold one at a time: the auction house's list said so (a sweep since you logged in), or it doesn't stack
+function D.Single(id)
+  if D.OneEach(id) then return true end
+  local info = C_Item and C_Item.GetItemInfo or rawget(_G, "GetItemInfo")
+  if not info then return false end
+  local ok, _, _, _, _, _, _, _, stack = pcall(info, id)
+  return ok and stack == 1 or false
+end
+
 function D.List()
   if list and GetTime() - listAt < D.LIST_AGAIN then return list end
   local out, seen = {}, {}
@@ -93,6 +135,11 @@ function D.List()
     id = tonumber(id)
     if id and not seen[id] and #out < D.MAX then seen[id] = true out[#out + 1] = id end
   end
+  -- what you pinned that stacks: first, searched every 5 minutes with the rest (one at a time: the watch list)
+  local pins = {}
+  for id in pairs(D.Pinned()) do if tonumber(id) and not D.Single(tonumber(id)) then pins[#pins + 1] = tonumber(id) end end
+  table.sort(pins)
+  for _, id in ipairs(pins) do add(id) end
   local sources = {}
   for k in pairs(wants) do sources[#sources + 1] = k end
   table.sort(sources)
@@ -122,6 +169,61 @@ function D.Pick()
   for _, id in ipairs(D.List()) do
     local at = lastAt[id] or -math.huge
     if now - at >= D.EVERY and (not best or at < bestAt) then best, bestAt = id, at end
+  end
+  return best
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- The watch list
+
+-- An item's lowest price and how many were up in the last whole sweep of the house's list; 0, 0 when it wasn't there.
+-- From the sweep, not the newest search: a search of ours would make every watched item its own newest figure.
+function D.Listed(id)
+  local w = sweepWas
+  return w and w.b[id] or 0, w and w.q[id] or 0
+end
+
+function D.Gear()
+  if gear and GetTime() - gearAt < D.LIST_AGAIN then return gear end
+  local rotation = {}
+  for _, id in ipairs(D.List()) do rotation[id] = true end   -- already searched every 5 minutes
+  local out, seen = {}, {}
+  local function fill(c)
+    table.sort(c, function(a, b) if a.w ~= b.w then return a.w > b.w end return a.id < b.id end)
+    for _, e in ipairs(c) do
+      if #out < D.GEAR_MAX and not seen[e.id] then seen[e.id] = true out[#out + 1] = e.id end
+    end
+  end
+  -- pinned: listed or not (so it's seen when one comes up), the most gold listed first
+  local pins = {}
+  for pin in pairs(D.Pinned()) do
+    local id = tonumber(pin)
+    if id and D.Single(id) and not rotation[id] then
+      local b, q = D.Listed(id)
+      pins[#pins + 1] = { id = id, w = b * q }
+    end
+  end
+  fill(pins)
+  -- the rest: what the last whole sweep of the house's list had up, one at a time, from D.GEAR_LEAST
+  local auto = {}
+  for id in pairs(sweepWas and sweepWas.q or {}) do
+    if D.OneEach(id) and not rotation[id] and not seen[id] then
+      local b, q = D.Listed(id)
+      if b >= D.GEAR_LEAST and q > 0 then auto[#auto + 1] = { id = id, w = b * q } end
+    end
+  end
+  fill(auto)
+  gear, gearAt = out, GetTime()
+  return out
+end
+
+-- the one waiting longest, if any has waited D.GEAR_EVERY
+function D.GearPick()
+  local best, bestAt
+  local now = GetTime()
+  for _, id in ipairs(D.Gear()) do
+    local at = lastAt[id] or -math.huge
+    if now - at >= D.GEAR_EVERY and (not best or at < bestAt) then best, bestAt = id, at end
   end
   return best
 end
@@ -171,7 +273,7 @@ function D.Swept()
   now.t = GetTime()
   -- one that came up short of the one before (a page never came) stopped part way: it can't say what left
   if was and now.n < was.n * D.SWEEP_SHORT then return end
-  sweepWas = now
+  sweepWas, gear = now, nil   -- and the watch list is worked out from this one
   if not (D.On() and was and now.t - was.t <= D.JUMP_FRESH) then return end
   for id, q0 in pairs(was.q) do
     local worth = D.JumpWorth(was.b[id], q0, now.b[id], now.q[id])
@@ -252,9 +354,13 @@ function D.Pump()
   if A.Sweeping and A.Sweeping() then return end
   -- a jump goes ahead of the rotation, but not twice running while a rotation item is due
   local jump, turn = D.JumpPick(), D.Pick()
+  -- the watch list has one search in D.GEAR_TURN while the rotation has an item due, and any when it has none
+  local watched, isGear = D.GearPick(), false
+  if watched and (not turn or sinceGear >= D.GEAR_TURN - 1) then turn, isGear = watched, true end
   local id = (jump and not (jumpTurn and turn)) and jump or turn or jump
   if not id then return end
   jumpTurn = id == jump
+  if not jumpTurn then sinceGear = isGear and 0 or sinceGear + 1 end
   if jumpTurn then
     local j = jumps[id]
     -- searched: once more in a while, to see what followed; a second search is the last
@@ -286,6 +392,7 @@ end
 function D.Reset()
   wants, lastAt, nextAt, cur, list, listAt = {}, {}, 0, nil, nil, nil
   sweepNow, sweepWas, jumps, jumpTurn = nil, nil, {}, false
+  gear, gearAt, sinceGear = nil, nil, 0
 end
 
 local ev = CreateFrame("Frame")

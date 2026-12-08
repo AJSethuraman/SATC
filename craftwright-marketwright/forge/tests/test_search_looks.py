@@ -14,6 +14,7 @@ T = 10 * DAY + 20 * H
 
 
 def _ingest(tmp_path, batches, buys=None):
+    tmp_path.mkdir(exist_ok=True)
     st = Store(str(tmp_path / 'a.sqlite'))
     st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(batches, buys=buys))), 'ACC')
     return st
@@ -47,6 +48,44 @@ def test_further_apart_than_seven_minutes_is_no_look():
     # each two next to each other, never the first against the third
     three = [(0, 'c', '50:100:Ann:80000'), (400, 'c', '50:90:Ann:79600'), (800, 'c', '50:70:Ann:79200')]
     assert analyze.search_looks(three) == [(0, 400, 10), (400, 800, 20)]
+
+
+def test_one_at_a_time_is_a_look_up_to_thirty_minutes():
+    # the game's watch list searches gear every 20 minutes; time left is a band there (3: over 12 hours)
+    assert analyze.SEARCH_CLOSE_ONE == 30 * 60
+    def rows(gap, kind='i'):
+        return [(0, kind, '5300000:1:Ann:3;5400000:1:Bob:3'), (gap, kind, '5400000:1:Bob:3')]
+    assert analyze.search_looks(rows(1200)) == [(0, 1200, 1)]
+    assert analyze.search_looks(rows(analyze.SEARCH_CLOSE_ONE)) == [(0, analyze.SEARCH_CLOSE_ONE, 1)]
+    assert analyze.search_looks(rows(analyze.SEARCH_CLOSE_ONE + 1)) == []
+    assert analyze.search_looks(rows(1200, 'c')) == []          # what stacks keeps its 7 minutes
+
+
+def test_one_at_a_time_a_seller_relisting_lower_is_not_a_sale():
+    # Lionheart Helm, 8 Dec 2026: the cheapest gone and its seller back a few gold under the next. A full scan, with
+    # no names, counts one sold; the search sees it's Ann again
+    rows = [(0, 'i', '5300000:1:Ann:3;5400000:1:Bob:3'), (1200, 'i', '5290000:1:Ann:3;5400000:1:Bob:3')]
+    assert analyze.search_looks(rows) == [(0, 1200, 0)]
+    # gone and not back: sold
+    rows = [(0, 'i', '5300000:1:Ann:3;5400000:1:Bob:3'), (1200, 'i', '5400000:1:Bob:3')]
+    assert analyze.search_looks(rows) == [(0, 1200, 1)]
+    # another seller coming in under it while it sells is still a sale
+    rows = [(0, 'i', '5300000:1:Ann:3;5400000:1:Bob:3'), (1200, 'i', '5250000:1:Cal:3;5400000:1:Bob:3')]
+    assert analyze.search_looks(rows) == [(0, 1200, 1)]
+
+
+def test_gear_searched_through_the_scans_reads_by_its_searches(tmp_path):
+    # two full scans 15 minutes apart: one helm gone and one new, a few gold cheaper (no names: 1 sold by the scans).
+    # Its two searches 20 minutes apart, around the scans, saw Ann take hers down and list it again: none sold
+    helm = 12640
+    b = (fx.our_scan(10, T, [(helm, 1, 5300000, 4), (helm, 1, 5400000, 4)])
+         + fx.our_scan(12, T + 900, [(helm, 1, 5290000, 4), (helm, 1, 5400000, 4)]))
+    assert analyze.items(_ingest(tmp_path / 'scans', b + [fx.all_sold(30, T - H, item=99)]))[helm]['sold'] > 0
+    srch = fx.batch(20, 'q', T + 1100, fx.searches(T - 100, T + 1100, [
+        (T - 100, helm, 'i', [(5300000, 1, 'Ann', 3), (5400000, 1, 'Bob', 3)]),
+        (T + 1100, helm, 'i', [(5290000, 1, 'Ann', 3), (5400000, 1, 'Bob', 3)])]))
+    e = analyze.items(_ingest(tmp_path / 'both', b + [srch]))[helm]
+    assert e['sold'] == 0 and e['hrs_srch'] == 0.3
 
 
 def test_a_look_with_none_sold_is_still_a_look():

@@ -63,7 +63,15 @@ Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\Ad
     under it ("mostly estimated" when over half is from long gaps; "14 hours, 7.2 of them by search" when
     your searches of the item, a few minutes apart, looked through half an hour or more of it: for those
     minutes the Forge counts what the searches saw sold, which two scans 15 minutes apart mostly miss),
-    and Craftwright's money math. An item
+    and Craftwright's money math.
+    The watch list (`Demand.Gear`, `/mw watch`): what's sold one at a time gets no figure worth having from
+    full scans, which have no seller names (Lionheart Helm read 112 sold a day when 66 of the 73 that left
+    came back a few gold cheaper). So up to 20 of them are searched in turn, each about every 20 minutes,
+    one search in five while the rotation has an item due: the ones pinned with `/mw watch <item>`
+    (`MarketwrightDB.watch`) first, then every one the last whole sweep had listed from 100g up, the most
+    gold listed first. The Forge reads two searches of such an item up to 30 minutes apart as a look
+    (`analyze.SEARCH_CLOSE_ONE`); what stacks keeps 7. A pinned item that stacks goes first in the 5-minute
+    rotation instead. An item
     with under 2 hours watched has none; the old count from scans (`MW.ScanSoldPerDay`) is used only before
     the Forge has any. Sweeps carry a version (`Record.SWEEP_V`, the `w` header's 5th field); the Forge
     leaves out every sweep without it, so its history starts with the sweeps that cover the whole house.

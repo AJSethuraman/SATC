@@ -109,7 +109,10 @@ local function Build()
     function(v) if (DB().measure ~= false) ~= v then Run("measure") end end, "Measure sales at the auction house",
     { "While it's open and you're not using it, one item every 12 seconds is searched: cloth, what you've sold lately,",
       "and with Craftwright its best crafts. It's how sales a day are counted. Never within 2 minutes of your own",
-      "search, nor while you sell. /mw measure" })
+      "search, nor while you sell. /mw measure",
+      "One search in five goes to what's sold one at a time and listed from 100g up, each about every 20 minutes:",
+      "a search shows who sells each, so a seller relisting lower isn't counted as a sale. /mw watch lists them,",
+      "and /mw watch <item> pins one." })
   win.next = Kit.Text(win, "GameFontHighlightSmall", 200, "LEFT", T.dim)
   win.next:SetPoint("TOPLEFT", P, y - 4)
   win.scan = Kit.Button(win, 78, 20, "Scan now")
