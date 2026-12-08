@@ -54,6 +54,16 @@ SCAN_DAYS = 2      # today and yesterday, each scan: the day's range, how long a
 SCAN_CAP = 96      # the newest this many scans of an item at most, so a day of reloads can't swell the brain
 
 
+def vendor(store):
+    """Each item's vendor price as the latest scan read it: {id: (sell, since, before)}, since the first scan that
+    read that price, before the price until then (None: no other seen)."""
+    out = {}
+    for i, since, sell in store.db.execute('SELECT id, since, sell FROM vendor ORDER BY id, since'):
+        prev = out.get(i)
+        out[i] = (sell, since, prev[0] if prev else None)
+    return out
+
+
 def scans(store, market=None, now_day=None):
     """Each item's price at every full scan of the last SCAN_DAYS UTC days (today: the newest scan's day, or now_day):
     { id: [(t, typical), ...] }, oldest first, the newest SCAN_CAP. A day's middle hides its path: on 7 Dec 2026 Vulture

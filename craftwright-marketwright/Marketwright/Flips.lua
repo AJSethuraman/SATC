@@ -235,11 +235,73 @@ end
 -- Whether the vendor price was read from the game this session, not only remembered: nothing is bought without it.
 function F.SellFresh(id) return F.Refused(id) or fresh[id] == true end
 
+-- Every scan of yours: the game's vendor price of what it saw, read then, so what a flip pays and what a vendor pays
+-- are of the same moment, and a change shows the scan it happened at (d.sellAt: the scan each was last read at). The
+-- collector sends them to the Forge, which keeps when each one changed and tells every copy (MW.ForgeItems' vp). The
+-- owner, 7 Dec 2026, after Bottled Screams: "why can we not save vendor price data when an item is scanned on the AH".
+--   Read: what's already known (in sellPrices) and anything listed under what the game says a vendor pays. Only what
+--   the game has loaded, where it can say (C_Item.IsItemDataCachedByID): never 30,000 asks of the server at once.
+F.SCAN_READ = 400   -- items a tick
+function F.ScanVendor(items, at)
+  if type(items) ~= "string" or not at then return end
+  local r = { ids = {}, low = {}, i = 0, at = at, read = {} }
+  for sid, low in items:gmatch("(%d+),(%d+)[^\n]*") do
+    local id = tonumber(sid)
+    r.ids[#r.ids + 1], r.low[id] = id, tonumber(low)
+  end
+  S.vread = r
+end
+function F.PumpScanVendor()
+  local r = S.vread
+  local d = DB()
+  if not (r and d) then return end
+  local cached = C_Item and C_Item.IsItemDataCachedByID
+  d.sellAt = d.sellAt or {}
+  for _ = 1, F.SCAN_READ do
+    r.i = r.i + 1
+    local id = r.ids[r.i]
+    if not id then
+      S.vread = nil
+      Log("vendor prices read at the scan: %d", #r.read)
+      F.SendVendor(r)
+      return
+    end
+    local known = d.sellPrices and d.sellPrices[id]
+    local sell = (known or (cached and cached(id))) and C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(id)) or nil
+    if sell and (known or (r.low[id] or math.huge) < sell) then
+      KeepSell(id, sell)
+      d.sellAt[id] = r.at
+      r.read[#r.read + 1] = id
+    end
+  end
+end
+-- The collector's reads to the Forge: what changed since last sent, and all of them once a day (an outbox the Forge
+-- never had shouldn't lose a price for good).
+function F.SendVendor(r)
+  local d = DB()
+  local R = MW.Record
+  if not (d and R and R.Collector and R.Collector() and #r.read > 0) then return end
+  d.vendorSent = d.vendorSent or {}
+  local day = math.floor(r.at / 86400)
+  local all = d.vendorSentDay ~= day
+  local lines = {}
+  for _, id in ipairs(r.read) do
+    local sell = d.sellPrices[id]
+    if sell and (all or d.vendorSent[id] ~= sell) then
+      lines[#lines + 1] = id .. "," .. sell
+      d.vendorSent[id] = sell
+    end
+  end
+  d.vendorSentDay = day
+  if #lines > 0 then R.Add("v", MW.MarketKey() .. "\t" .. r.at, lines) end
+end
+
 -- Whether a vendor price is in doubt, and why, so it's never suggested as a flip or bought on: nil when it isn't.
 --   "market": the item usually sells for well under it (the Forge's usual, F.DOUBT_UNDER). If a vendor really paid
 --     that, players would buy every one listed under it, so the price is wrong. Bottled Screams on 7 Dec 2026: 1,433
 --     listed at 99s 85c and up, usually 1g 21s, against a remembered 2g 50s. It was suggested anyway, and the owner:
 --     "the problem is the sale sure but it's also the fact that it was ever suggested".
+--   "forge": the Forge's latest read of the vendor price, from any copy's scan, is lower than this one.
 --   "vendor": a vendor visit sold it with others and the gold came up short, so which one paid less isn't known. Cleared
 --     once a sale with it in pays in full, or after F.DOUBT_DAYS (the market check still stands then).
 F.DOUBT_UNDER = 0.85
@@ -250,6 +312,9 @@ function F.Doubt(id, sell)
   if since and (since == true or GetServerTime() - since < F.DOUBT_DAYS * 86400) then return "vendor" end
   local items = MW.ForgeItems and MW.ForgeItems()
   local e = items and items[id]
+  -- the Forge has seen a vendor pay less (its latest read from any scan): the lower one stands until they agree
+  local vp = type(e) == "table" and tonumber(e.vp)
+  if sell and vp and vp < sell then return "forge" end
   local usual, sold = type(e) == "table" and tonumber(e.usual), type(e) == "table" and tonumber(e.sold)
   if sell and sell > 0 and usual and usual > 0 and (sold or 0) >= 1 and usual < sell * F.DOUBT_UNDER then return "market" end
   return nil
@@ -1958,6 +2023,7 @@ C_Timer.NewTicker(0.2, function()
   if not (F.ready and MW.On()) then return end
   local ok, err = pcall(function()
     F.PumpSellPrices()
+    F.PumpScanVendor()
     F.PumpSelling()
     F.FlipWatchSettle()
     if not AHOpen() then return end

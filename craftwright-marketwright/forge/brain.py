@@ -88,6 +88,7 @@ def text(store, account, now=None, market=None, pc=None):
         head += ['outbox = %d' % obid, 'acked = %d' % acked]
     # markets kept apart: the game reads its own (Marketwright.MarketKey(), as each batch's header has it)
     lines = ['MarketwrightBrain = {', '  ' + ', '.join(head) + ',', '  markets = {']
+    vendor = export.vendor(store)
     for mk in markets:
         stats = analyze.items(store, mk)
         if not stats:
@@ -104,6 +105,12 @@ def text(store, account, now=None, market=None, pc=None):
         for i, pts in export.scans(store, mk).items():
             if i in stats and pts:
                 stats[i]['s'] = pts
+        # what a vendor pays, as the latest scan read it, since when, and before: vendor flips buy on no higher price
+        for i, (sell, since, before) in vendor.items():
+            if i in stats:
+                stats[i]['vp'], stats[i]['vps'] = sell, since
+                if before is not None:
+                    stats[i]['vpo'] = before
         lines.append('    [%s] = {' % _lua_value(mk))
         for i in sorted(stats):
             e = stats[i]

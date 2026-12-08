@@ -1741,6 +1741,7 @@ local function ReadScan()
       local okR, errR = pcall(MW.Record.Scanned, m)
       if not okR then Log("record: %s", tostring(errR)) end
     end
+    if MW.Flips and MW.Flips.ScanVendor then pcall(MW.Flips.ScanVendor, m.items, at) end   -- vendor prices, read now
     local pairId
     if result.sold then
       pairId = MW.Me() .. "@" .. at

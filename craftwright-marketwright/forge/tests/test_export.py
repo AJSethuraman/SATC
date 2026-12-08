@@ -82,3 +82,26 @@ def test_a_day_of_reloads_cant_swell_the_brain(tmp_path):
     st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
     pts = export.scans(st, export.busiest(st))[2589]
     assert len(pts) == export.SCAN_CAP and pts[-1][0] == t0 + 60 * (export.SCAN_CAP + 9)   # the newest kept
+
+
+def test_vendor_prices_read_at_each_scan_kept_as_a_history_and_sent(tmp_path):
+    # 7 Dec 2026: Forever cut Bottled Screams from 2g 50s to 50s and a copy kept buying on 2g 50s. Each scan's read
+    # of what a vendor pays reaches the Forge, which keeps when it changed and tells every copy.
+    import brain
+    st = Store(str(tmp_path / 'a.sqlite'))
+    t0 = 10 * DAY
+    v = lambda n, t, rows: fx.batch(n, 'v', t, '\t'.join([fx.MARKET, str(t)]) + '\n' + '\n'.join('%d,%d' % r for r in rows))
+    b = (fx.our_scan(1, t0, [(2589, 5, 305, 4)] * 6) + fx.our_scan(3, t0 + 900, [(2589, 5, 305, 4)] * 4)
+         + [fx.all_sold(5, t0 - 100, item=99),
+            v(6, t0, [(2589, 25000), (77, 100)]),
+            v(7, t0 + 900, [(2589, 25000)]),
+            v(8, t0 + 1800, [(2589, 5000)])])
+    st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
+    rows = st.db.execute('SELECT id, since, last, sell FROM vendor ORDER BY id, since').fetchall()
+    assert rows == [(77, t0, t0, 100), (2589, t0, t0 + 900, 25000), (2589, t0 + 1800, t0 + 1800, 5000)]
+    assert export.vendor(st) == {77: (100, t0, None), 2589: (5000, t0 + 1800, 25000)}
+    line = next(l for l in brain.text(st, 'ACC', now=t0 + DAY).splitlines() if l.strip().startswith('[2589]'))
+    assert 'vp = 5000' in line and ('vps = %d' % (t0 + 1800)) in line and 'vpo = 25000' in line
+    # a late read of the old price, from before the change, doesn't undo it
+    st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-2.lua', fx.saved(b + [v(9, t0 + 1000, [(2589, 25000)])]))), 'ACC')
+    assert export.vendor(st)[2589][0] == 5000

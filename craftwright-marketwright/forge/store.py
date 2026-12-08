@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS search_spans (market TEXT, a INTEGER, b INTEGER, PRIM
 CREATE TABLE IF NOT EXISTS searches (market TEXT, t INTEGER, id INTEGER, kind TEXT, listings TEXT,
   PRIMARY KEY (market, t, id));
 CREATE TABLE IF NOT EXISTS buys (market TEXT, id INTEGER, t INTEGER, n INTEGER, PRIMARY KEY (market, id, t, n));
+CREATE TABLE IF NOT EXISTS vendor (id INTEGER, since INTEGER, last INTEGER, sell INTEGER, PRIMARY KEY (id, since));
 """
 
 
@@ -187,6 +188,17 @@ class Store:
                     rows.append((market, t, _int(p[0]), _int(p[1]), _int(p[2])))
             self.db.executemany('INSERT OR REPLACE INTO sweep_rows VALUES (?,?,?,?,?)', rows)
             return 0
+        if k == 'v':
+            # the game's vendor prices, read at a scan (Flips.lua F.ScanVendor): one row a price, from the first scan
+            # that read it to the last. Forever changes them: on 7 Dec 2026 Bottled Screams went from 2g 50s to 50s.
+            t = _int(f[1] if len(f) > 1 else b.get('t'))
+            if t is None:
+                return 0
+            for line in rest.split('\n'):
+                p = line.split(',')
+                if len(p) >= 2 and _int(p[0]) is not None and _int(p[1]) is not None:
+                    self._vendor(_int(p[0]), t, _int(p[1]))
+            return 0
         if k == 'q':
             market, a, z = f[0], _int(f[1] if len(f) > 1 else None), _int(f[2] if len(f) > 2 else None)
             if a is not None and z is not None:
@@ -206,6 +218,16 @@ class Store:
             self.db.executemany('INSERT OR REPLACE INTO searches VALUES (?,?,?,?,?)', rows)
             return 0
         return 0
+
+    def _vendor(self, i, t, sell):
+        db = self.db
+        at = db.execute('SELECT since, last, sell FROM vendor WHERE id = ? AND since <= ? ORDER BY since DESC LIMIT 1',
+                        (i, t)).fetchone()
+        if at and at[2] == sell:
+            if t > at[1]:
+                db.execute('UPDATE vendor SET last = ? WHERE id = ? AND since = ?', (t, i, at[0]))
+            return
+        db.execute('INSERT OR IGNORE INTO vendor VALUES (?,?,?,?)', (i, t, t, sell))
 
     def _listings_before(self, market, i, t):
         r = self.db.execute('SELECT listings FROM searches WHERE market = ? AND id = ? AND t < ? ORDER BY t DESC LIMIT 1',
