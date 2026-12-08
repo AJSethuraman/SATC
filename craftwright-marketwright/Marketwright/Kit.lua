@@ -526,6 +526,61 @@ function Kit.Window(name, w, h, title)
   return f
 end
 
+-- A corner to drag: the whole window bigger or smaller, its top left staying put, and kept for next time in
+-- MarketwrightDB.scales[key]. The owner, 7 Dec 2026: "i want to be able to increase MW Market window size". A window's
+-- pieces are laid out at one width, so it grows as a whole, text and all, the way the game's UI scale does.
+-- Double-click: back to its usual size.
+Kit.SCALE_MIN, Kit.SCALE_MAX = 0.75, 2
+function Kit.ScaleGrip(f, key)
+  local function Clamp(s) return math.max(Kit.SCALE_MIN, math.min(Kit.SCALE_MAX, s)) end
+  local d = MarketwrightDB
+  local saved = type(d) == "table" and type(d.scales) == "table" and tonumber(d.scales[key])
+  function f:SetSizeScale(s)
+    s = Clamp(s)
+    local was = self:GetScale() or 1
+    local l, t = self:GetLeft(), self:GetTop()
+    self:SetScale(s)
+    if l and t then
+      -- where it was, in the new scale's units
+      self:ClearAllPoints()
+      self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l * was / s, t * was / s)
+    end
+    local db = MarketwrightDB
+    if type(db) == "table" then
+      db.scales = type(db.scales) == "table" and db.scales or {}
+      db.scales[key] = (math.abs(s - 1) > 0.001) and s or nil
+    end
+  end
+  if saved then f:SetScale(Clamp(saved)) end
+  local g = CreateFrame("Button", nil, f)
+  g:SetSize(16, 16)
+  g:SetPoint("BOTTOMRIGHT", -2, 2)
+  g:SetFrameLevel((f:GetFrameLevel() or 1) + 10)
+  g:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+  g:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+  g:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+  g.tip = "Size"
+  Kit.Tip(g, "Size", { "Drag to make the window bigger or smaller.", "Double-click: back to its usual size." })
+  local function Stop() g:SetScript("OnUpdate", nil) end
+  g:SetScript("OnMouseDown", function()
+    local ue = UIParent:GetEffectiveScale() or 1
+    local cx = GetCursorPosition and GetCursorPosition()
+    local s0, l, w = f:GetScale() or 1, f:GetLeft(), f:GetWidth()
+    if not (cx and l and w and w > 0) then return end
+    local left = l * s0                         -- its left edge, in the screen's units: stays put
+    local grab = cx / ue - (left + w * s0)      -- where on the grip it was taken: no jump
+    g:SetScript("OnUpdate", function()
+      local x = GetCursorPosition()
+      if x then f:SetSizeScale((x / ue - grab - left) / w) end
+    end)
+  end)
+  g:SetScript("OnMouseUp", Stop)
+  g:SetScript("OnHide", Stop)
+  g:SetScript("OnDoubleClick", function() Stop() f:SetSizeScale(1) end)
+  f.grip = g
+  return g
+end
+
 ---------------------------------------------------------------------------------------------------------------------
 -- The theme picker: the ten themes, and a custom one from two hex colours
 

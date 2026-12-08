@@ -1328,6 +1328,7 @@ local function Build()
   wf = Kit.Window("MarketwrightMarket", W, 400, "Market")
   -- a place on screen: Kit.Window gives none, and a frame with none isn't drawn (6 Dec 2026: "/mw market" did nothing)
   wf:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -60, -60)   -- to the right, so an item's page has room beside it
+  Kit.ScaleGrip(wf, "market")   -- its corner: bigger or smaller, kept for next time
   wf.tabs = {}
   local x = -34
   for i = #TABS, 1, -1 do

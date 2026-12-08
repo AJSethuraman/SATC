@@ -132,6 +132,55 @@ SlashCmdList.MARKETWRIGHT("market")
 check(X.Shown(), "/mw market opens it")
 local wf = X.Frame()
 check(#wf.points >= 1, "it has a place on screen")
+
+-- its size: a corner grip scales the whole window, its top left staying put, kept for next time. The owner, 7 Dec
+-- 2026: "i want to be able to increase MW Market window size"
+do
+  local g = wf.grip
+  check(g and g:IsShown(), "a size grip in its corner")
+  local W = wf:GetWidth()
+  -- the game's answers for where things are: the window at 100, 700 (its own units), the UI at scale 1
+  wf.GetScale = function(self) return self.scale or 1 end
+  wf.GetLeft = function(self) return 100 / (self.scale or 1) end
+  wf.GetTop = function(self) return 700 / (self.scale or 1) end
+  UIParent.GetEffectiveScale = function() return 1 end
+  local cx = 100 + W - 5          -- the mouse on the grip, 5 in from the right edge
+  GetCursorPosition = function() return cx, 300 end
+  g.scripts.OnMouseDown(g)
+  cx = 100 + 1.5 * W - 5          -- dragged out: the window half as big again
+  g.scripts.OnUpdate(g, 0.02)
+  check(math.abs((wf.scale or 1) - 1.5) < 0.001, "dragged out: half as big again (got " .. tostring(wf.scale) .. ")")
+  local p = wf.points[1]
+  check(p and p[1] == "TOPLEFT" and math.abs(p[4] * 1.5 - 100) < 0.01 and math.abs(p[5] * 1.5 - 700) < 0.01,
+    "its top left where it was (got " .. tostring(p and p[4]) .. ", " .. tostring(p and p[5]) .. ")")
+  check(MarketwrightDB.scales and MarketwrightDB.scales.market == wf.scale, "kept for next time")
+  g.scripts.OnMouseUp(g)
+  check(not g.scripts.OnUpdate, "let go: it stops following the mouse")
+  -- no bigger than SCALE_MAX, no smaller than SCALE_MIN
+  g.scripts.OnMouseDown(g)
+  cx = 100 + 10 * W
+  g.scripts.OnUpdate(g, 0.02)
+  check(wf.scale == MW.Kit.SCALE_MAX, "at most " .. MW.Kit.SCALE_MAX .. " (got " .. tostring(wf.scale) .. ")")
+  cx = 100
+  g.scripts.OnUpdate(g, 0.02)
+  check(wf.scale == MW.Kit.SCALE_MIN, "at least " .. MW.Kit.SCALE_MIN .. " (got " .. tostring(wf.scale) .. ")")
+  g.scripts.OnMouseUp(g)
+  -- double-click: back to its usual size, and nothing kept
+  g.scripts.OnDoubleClick(g)
+  check(wf.scale == 1 and MarketwrightDB.scales.market == nil, "double-click: its usual size again")
+  -- a size kept from before is used when the window is made
+  MarketwrightDB.scales.market = 1.25
+  local f2 = MW.Kit.Window("MarketwrightTestScale", 200, 100, "T")
+  MW.Kit.ScaleGrip(f2, "market")
+  check(f2.scale == 1.25, "a kept size: used when it's made (got " .. tostring(f2.scale) .. ")")
+  MarketwrightDB.scales.market = 99
+  local f3 = MW.Kit.Window("MarketwrightTestScale2", 200, 100, "T")
+  MW.Kit.ScaleGrip(f3, "market")
+  check(f3.scale == MW.Kit.SCALE_MAX, "a kept size out of range: held to the most")
+  MarketwrightDB.scales.market = nil
+  wf.GetLeft, wf.GetTop, wf.GetScale = nil, nil, nil
+  wf.scale = 1
+end
 local function seen() local t = {} for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() and fs.text and fs.text ~= "" then t[fs.text] = fs end end return t end
 local function rowsOf(tbl, key) local t = {} for _, r in ipairs(tbl.rows) do if r:IsShown() then t[#t + 1] = r.cells[key].a.text end end return table.concat(t, ",") end
 local function clean(s) return (tostring(s or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
