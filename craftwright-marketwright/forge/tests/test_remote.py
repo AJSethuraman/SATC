@@ -311,16 +311,73 @@ def test_sending_opens_no_window(monkeypatch):
     # tailscale.exe is a console program; started from pythonw it flashed a window over the game
     import subprocess
     import link
-    seen = {}
+    seen = []
 
-    def run(cmd, **kw):
-        seen.update(kw)
-        return subprocess.CompletedProcess(cmd, 0, '', '')
-    monkeypatch.setattr(subprocess, 'run', run)
-    assert link.send('x.lua', 'satc-forge') is True
-    assert seen.get('creationflags') == link.NO_WINDOW
+    class P:
+        def __init__(self, cmd, **kw):
+            seen.append(kw.get('creationflags'))
+            self.pid = 1
+
+        def wait(self, timeout=None):
+            return 0
+    monkeypatch.setattr(subprocess, 'Popen', P)
+    assert link.send('x.lua', 'satc-forge', online_=lambda d: True) is True
+    assert link.status() is None   # no JSON from the stand-in: can't tell
+    assert seen == [link.NO_WINDOW, link.NO_WINDOW]
     if os.name == 'nt':
         assert link.NO_WINDOW == 0x08000000
+
+
+# -- a PC that's off, a send that doesn't finish ----------------------------------------------------------------------
+# 7 Dec 2026: the Forge's new brain went first to the second PC, off for two hours. The send waited, and the Forge's
+# loop with it, for over 25 minutes: no updates, no replies, no brain for the PC that was on, until a restart by hand.
+
+def test_a_pc_thats_off_is_never_sent_to():
+    import link
+    st = {'BackendState': 'Running', 'Self': {'DNSName': 'satc-forge.t.ts.net.'},
+          'Peer': {'a': {'DNSName': 'desktop-22umnl6.t.ts.net.', 'Online': False},
+                   'b': {'DNSName': 'desktop-8ea9hst.t.ts.net.', 'Online': True}}}
+    assert link.online('desktop-22umnl6', st) is False
+    assert link.online('desktop-8ea9hst', st) is True
+    assert link.online('nobody', st) is False
+    assert link.online('satc-forge', st) is True
+    ran, said = [], []
+    ok = link.send('b.lua', 'desktop-22umnl6', said.append, run_=lambda a, t: ran.append(a) or (0, ''),
+                   online_=lambda d: link.online(d, st))
+    assert ok is False and ran == [] and said == ['send b.lua to desktop-22umnl6: it is off, not sent']
+    assert link.send('b.lua', 'desktop-8ea9hst', said.append, run_=lambda a, t: ran.append(a) or (0, ''),
+                     online_=lambda d: link.online(d, st)) is True and len(ran) == 1
+    # Tailscale can't be asked: tried anyway
+    assert link.send('b.lua', 'x', None, run_=lambda a, t: (0, ''), online_=lambda d: None) is True
+
+
+def test_a_send_that_doesnt_finish_is_stopped():
+    import link
+    said = []
+    assert link.send('b.lua', 'pc', said.append, run_=lambda a, t: None, online_=lambda d: True) is False
+    assert said == ['send b.lua to pc: no answer in %d s, stopped' % link.SEND_TIMEOUT]
+    assert link.SEND_TIMEOUT <= 300
+    given = []
+    link.send('b.lua', 'pc', None, run_=lambda a, t: given.append(t) or (0, ''), online_=lambda d: True)
+    assert given == [link.SEND_TIMEOUT], 'every send has its time limit'
+
+
+def test_the_command_is_killed_at_its_time(tmp_path):
+    # a real program that would run 60 s, given 1: back in seconds, and nothing left running
+    import sys
+    import time
+    import link
+    t = time.time()
+    assert link.run([sys.executable, '-c', 'import time; time.sleep(60)'], 1) is None
+    assert time.time() - t < 15
+    # and it was stopped, not left behind: this one would leave a mark after 3 s
+    mark = tmp_path / 'mark'
+    code = 'import time, pathlib; time.sleep(3); pathlib.Path(%r).write_text("x")' % str(mark)
+    assert link.run([sys.executable, '-c', code], 1) is None
+    time.sleep(4)
+    assert not mark.exists(), 'still running after its time'
+    r = link.run([sys.executable, '-c', 'print("hi")'], 30)
+    assert r[0] == 0 and r[1].strip() == 'hi'
 
 
 # -- after an update --------------------------------------------------------------------------------------------------

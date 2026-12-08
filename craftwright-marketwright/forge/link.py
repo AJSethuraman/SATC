@@ -19,18 +19,72 @@ def tailscale():
     return shutil.which('tailscale') or 'tailscale'
 
 
-def send(path, device, log=None):
-    """True when Tailscale took the file. The file keeps its name at the other end."""
+SEND_TIMEOUT = 180   # seconds a send may take: a 5 MB brain goes in seconds between PCs that are on
+
+
+def run(args, timeout):
+    """(exit code, output) of a Tailscale command, or None when it didn't finish in `timeout` seconds. Its output goes
+    to a file, not a pipe, and on a timeout the command and everything it started are killed, so nothing it leaves
+    behind can keep the caller waiting. 7 Dec 2026: the Forge sent a brain to a PC that was off, and its whole loop
+    (updates, requests, other PCs' brains) stood still for over 25 minutes until it was restarted by hand."""
+    import tempfile
+    with tempfile.TemporaryFile() as out:
+        try:
+            p = subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 creationflags=NO_WINDOW)
+        except OSError:
+            return None
+        try:
+            code = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            kill(p)
+            return None
+        out.seek(0)
+        return code, out.read().decode('utf-8', 'replace')
+
+
+def kill(p):
+    if os.name == 'nt':
+        try:
+            subprocess.call(['taskkill', '/F', '/T', '/PID', str(p.pid)], stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, creationflags=NO_WINDOW, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     try:
-        r = subprocess.run([tailscale(), 'file', 'cp', path, device + ':'], capture_output=True, text=True,
-                           timeout=600, creationflags=NO_WINDOW)
-    except (OSError, subprocess.TimeoutExpired) as e:
+        p.kill()
+        p.wait(timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def online(device, st=None):
+    """False when Tailscale says `device` is off (or isn't on this tailnet); True when it's on; None when Tailscale
+    can't be asked (then a send is tried anyway)."""
+    st = status() if st is None else st
+    if not st:
+        return None
+    if me(st) == device.lower():
+        return True
+    p = peer(st, device)
+    return bool(p and p.get('Online'))
+
+
+def send(path, device, log=None, run_=None, online_=None):
+    """True when Tailscale took the file. The file keeps its name at the other end. Never sent to a PC that's off: it
+    gets its brain when its own saved file comes in. Never longer than SEND_TIMEOUT."""
+    if (online_ or online)(device) is False:
         if log:
-            log('send %s to %s: %s' % (os.path.basename(path), device, e))
+            log('send %s to %s: it is off, not sent' % (os.path.basename(path), device))
         return False
-    if r.returncode != 0 and log:
-        log('send %s to %s: exit %d %s' % (os.path.basename(path), device, r.returncode, (r.stderr or '').strip()))
-    return r.returncode == 0
+    r = (run_ or run)([tailscale(), 'file', 'cp', path, device + ':'], SEND_TIMEOUT)
+    if r is None:
+        if log:
+            log('send %s to %s: no answer in %d s, stopped' % (os.path.basename(path), device, SEND_TIMEOUT))
+        return False
+    code, out = r
+    if code != 0 and log:
+        log('send %s to %s: exit %d %s' % (os.path.basename(path), device, code, out.strip()))
+    return code == 0
 
 
 def downloads():
@@ -53,13 +107,11 @@ def logger(path):
 def status(run=None):
     """`tailscale status --json` as a dict, or None when Tailscale isn't installed or isn't running."""
     import json
-    run = run or subprocess.run
-    try:
-        r = run([tailscale(), 'status', '--json'], capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
-    except (OSError, subprocess.TimeoutExpired):
+    r = (run or globals()['run'])([tailscale(), 'status', '--json'], 30)
+    if r is None:
         return None
     try:
-        return json.loads(r.stdout or '')
+        return json.loads(r[1] or '')
     except ValueError:
         return None
 
