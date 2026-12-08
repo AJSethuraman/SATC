@@ -407,8 +407,15 @@ local function StepTip(self)
     else Line("Learn first: " .. CW.RecipeName(l.spell) .. ", from a trainer", T.warn) end
   end
   UI.Breakdown(st)
-  Line("Right-click to skip this recipe", T.faint)
+  Line("Click for what it makes on the market, beside its materials. Right-click to skip this recipe", T.faint)
   GameTooltip:Show()
+end
+
+-- The window a row is in: the frame under UIParent it hangs from, for a page to open beside.
+local function WindowOf(fr)
+  local w = fr
+  while w and w.GetParent and w:GetParent() and w:GetParent() ~= UIParent do w = w:GetParent() end
+  return w or fr
 end
 
 -- A route row: in the main window's route (parent routeF), or the planner's. onSkip: what a right-click does.
@@ -436,6 +443,9 @@ local function MakeRouteRow(i, parent, store, onSkip)
     if button == "RightButton" and self.st then
       GameTooltip:Hide()
       if self.st.job then CW.StopJob() else (onSkip or CW.Skip)(self.st.spell) end
+    elseif self.st then
+      GameTooltip:Hide()
+      UI.ShowRecipePage(self.st.spell, WindowOf(self))
     end
   end)
   ;(store or routeRows)[i] = r
@@ -1729,7 +1739,8 @@ local function MakePlanRow(i)
   r:SetScript("OnEnter", StepTip)
   r:SetScript("OnLeave", function() GameTooltip:Hide() end)
   r:SetScript("OnClick", function(self, button)
-    if button == "RightButton" and self.st then GameTooltip:Hide() CW.PreviewSkip(self.st.spell) end
+    if button == "RightButton" and self.st then GameTooltip:Hide() CW.PreviewSkip(self.st.spell)
+    elseif self.st then GameTooltip:Hide() UI.ShowRecipePage(self.st.spell, pf) end
   end)
   planRows[i] = r
   return r
@@ -3422,6 +3433,23 @@ function UI.ShowChart(row, mode)
     line1 = "Profit each " .. CW.Money(row.shown or row.profit) .. "  ·  "
       .. (row.perDay and ("about " .. Num(row.perDay) .. " sell a day, your share about " .. Num(row.slice or 0)) or "how many sell isn't known yet"),
   }, mode)
+end
+
+-- A recipe's market page, from a leveling route or planner row: the item it makes, with its materials beside it and
+-- what they cost. The owner, 8 Dec 2026: "it is useful to immediately see inputs/outputs of items and their volumes".
+function UI.ShowRecipePage(spell, anchor)
+  local r = spell and CW.K.Known.Recipe(spell)
+  if not r then return end
+  local C = Charts()
+  if not C then CW.Msg("Charts come with Marketwright 0.5: update it.") return end
+  local mats, ids = {}, {}
+  for j = 1, #(r.reagents or {}), 2 do
+    mats[#mats + 1] = { id = r.reagents[j], n = r.reagents[j + 1] }
+    ids[#ids + 1] = r.reagents[j]
+  end
+  local item = tonumber(r.item)
+  if not item or item <= 0 then CW.Msg(CW.RecipeName(spell) .. " makes nothing to list, so it has no market page", "warn") return end
+  C.Show(item, { anchor = anchor, ids = ids, cost = UI.CostFn({ mats = mats, makes = r.makes }) })
 end
 
 function UI.ShowMySales()
