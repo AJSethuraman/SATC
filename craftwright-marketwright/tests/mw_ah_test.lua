@@ -17,7 +17,10 @@ A.IsThrottledMessageSystemReady = function() return READY end
 A.MakeItemKey = function(id) return { itemID = id, itemLevel = 0, itemSuffix = 0 } end
 A.SendSearchQuery = function(key) CALLS[#CALLS + 1] = "search " .. key.itemID end
 A.GetNumCommoditySearchResults = function(id) return #(COMMODITY[id] and COMMODITY[id].rows or {}) end
-A.GetCommoditySearchResultInfo = function(id, i) local r = COMMODITY[id].rows[i] return { unitPrice = r[1], quantity = r[2], auctionID = 100 + i } end
+A.GetCommoditySearchResultInfo = function(id, i)
+  local r = COMMODITY[id].rows[i]
+  return { unitPrice = r[1], quantity = r[2], auctionID = 100 + i, owners = r[3], totalNumberOfOwners = r[4] }
+end
 A.HasFullCommoditySearchResults = function(id) return COMMODITY[id] and COMMODITY[id].full end
 A.RequestMoreCommoditySearchResults = function(id)
   CALLS[#CALLS + 1] = "more " .. id
@@ -58,6 +61,17 @@ MW.AH.Search(2589)
 FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
 check(#got == 1 and got[1].kind == "commodity" and got[1].full and #got[1].ls == 2, "commodity answer delivered")
 local low, listed = MW.Item(2589)
+-- who sells at each price: the names joined, and the game's own count of them where it gives one
+COMMODITY[2590] = { rows = { { 30, 100, { "Ann", "Bob" }, 5 }, { 28, 40, { "Cid" } }, { 31, 7, {} } }, full = true }
+MW.AH.Search(2590)
+FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 2590)
+do
+  local ls = got[#got].ls
+  check(ls[1].owners == "Ann/Bob" and ls[1].sellers == 5, "a price's sellers: the names, and the game's count of 5")
+  check(ls[2].owners == "Cid" and ls[2].sellers == nil, "no count from the game: none kept")
+  check(ls[3].owners == nil and ls[3].sellers == nil, "no names: none")
+end
+got[#got] = nil
 check(low == 28 and listed == 140, "its prices noted (got " .. tostring(low) .. ", " .. tostring(listed) .. ")")
 
 -- a busy commodity: first batch, then asks for more, then the whole of it

@@ -141,6 +141,7 @@ local function ResellTip(self, row)
     local c = T[l[3] or "text"] or T.text
     GameTooltip:AddDoubleLine(l[1], l[2], T.dim[1], T.dim[2], T.dim[3], c[1], c[2], c[3])
   end
+  if not row.done then GameTooltip:AddLine("Shift-click: ignore for a day", T.faint[1], T.faint[2], T.faint[3]) end
   GameTooltip:Show()
 end
 
@@ -185,6 +186,12 @@ local function MakeRow(i)
   r:SetScript("OnClick", function(self, button)
     GameTooltip:Hide()
     if not (self.row and self.row.id) then return end
+    -- Shift-click a resell: the item's ignored for a day (Resell.lua's R.Ignore)
+    if self.row.kind == "resell" and not self.row.done and IsShiftKeyDown and IsShiftKeyDown() then
+      MW.Resell.Ignore(self.row.id)
+      U.Render()
+      return
+    end
     if button == "RightButton" then
       if MW.Charts and MW.Charts.Show then MW.Charts.Show(self.row.id, { anchor = pf }, "days") end
       return

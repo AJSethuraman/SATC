@@ -58,7 +58,10 @@ function AH.Ready()
     and C_AuctionHouse.IsThrottledMessageSystemReady() or false
 end
 
--- Who's selling, for the record kept for the Forge (MW.Record): the names joined by "/" ("player" is you).
+-- Who's selling, for the record kept for the Forge (MW.Record): the names joined by "/" ("player" is you). The game
+-- names 4 a price at most, and not always with the first answer: of the Forge's 54,339 search listings to 8 Dec 2026,
+-- 9 in 10 of the cheapest came named and 1 in 4 of the fourth cheapest, and 384 of 2,268 searches that found the same
+-- listings twice had more names the second time.
 local function Owners(r)
   if type(r.owners) ~= "table" or #r.owners == 0 then return nil end
   return table.concat(r.owners, "/")
@@ -70,7 +73,7 @@ local function Commodity(itemID)
     local r = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)
     if r and (r.unitPrice or 0) > 0 then
       out[#out + 1] = { price = r.unitPrice, qty = r.quantity or 1, auctionID = r.auctionID, own = r.containsOwnerItem,
-                        owners = Owners(r), left = r.timeLeftSeconds }
+                        owners = Owners(r), sellers = tonumber(r.totalNumberOfOwners), left = r.timeLeftSeconds }
     end
   end
   return out

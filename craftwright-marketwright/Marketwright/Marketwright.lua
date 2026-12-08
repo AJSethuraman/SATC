@@ -2527,7 +2527,7 @@ function MW.StatusLines()
   end
   out[#out + 1] = "/mw (this window)  ·  /mw status  ·  /mw price <item> (or right-click it at the AH, Ctrl+right-click anywhere)  ·  /mw sales  ·  /mw market  ·  /mw scan  ·  /mw chat <tab>  ·  /mw auto (scan when the AH opens: " .. (DB.autoScan and "on" or "off") .. ")  ·  /mw tip (tooltip: "
     .. (DB.tooltip and "on" or "off") .. ")  ·  /mw hp (Hammerprice's tooltip too: " .. (DB.keepHammerprice and "yes" or "no")
-    .. ")  ·  /mw flips (on, off)  ·  /mw resell (on, off)  ·  /mw watch <item>  ·  /mw feedback <text>  ·  /mw errors  ·  /mw log  ·  /mw on, off  ·  /mw minimap"
+    .. ")  ·  /mw flips (on, off)  ·  /mw resell (on, off, ignored)  ·  /mw watch <item>  ·  /mw feedback <text>  ·  /mw errors  ·  /mw log  ·  /mw on, off  ·  /mw minimap"
   return out
 end
 

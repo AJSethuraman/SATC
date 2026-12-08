@@ -745,8 +745,9 @@ function F.PumpFlipWatch()
   if w.cur or GetTime() < w.next then return end
   local hot = F.FlipHotNext()
   local rowNext = not hot and F.FlipRowNext()
-  -- a resell the sweep found: after vendor flips, before the watch list
-  local resell = not (hot or rowNext) and MW.Resell and MW.Resell.HotNext()
+  -- a resell the sweep or a full scan found, else one on the panel due its look (Resell.lua's R.DueNext): after
+  -- vendor flips, before the watch list
+  local resell = not (hot or rowNext) and MW.Resell and (MW.Resell.HotNext() or MW.Resell.DueNext())
   if not hot and not rowNext and not resell and #w.list == 0 then return end
   -- a press, or another add-on's, goes first; the full scan before anything in the background
   if F.Busy() or F.Held(true) then return end

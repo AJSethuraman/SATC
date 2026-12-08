@@ -95,4 +95,36 @@ check(p and p.n == 20, "listings with no price or quantity are skipped")
 -- a wall just over what was paid: the cut leaves a loss, and buying through leaves nobody to relist under: none
 check(R.Plan({ L(2500, 1), L(2600, 1) }, 3600, { step = 1 }) == nil, "a wall 4% over the buy: none")
 
+-- how many sellers (R.Sellers): the names a search gives a price, each seller once, yours left out
+local function N(price, qty, owners, sellers, own) return { price = price, qty = qty, owners = owners, sellers = sellers, own = own } end
+local n, all = R.Sellers({ N(2000, 5, "Ann"), N(2100, 5, "Ann/Bob"), N(2200, 5, "Cid") }, 0, 2100)
+check(n == 2 and all == true, "Ann at two prices is one seller; the price over the top isn't counted (got " .. tostring(n) .. ")")
+n, all = R.Sellers({ N(2000, 5, "Ann"), N(2100, 5, "Ann/Bob"), N(2200, 5, "Cid") }, 2100, 2200)
+check(n == 3 and all == true, "both ends of the range are in it (got " .. tostring(n) .. ")")
+n, all = R.Sellers({ N(2000, 5, "Ann"), N(2100, 5) }, 0, 3000)
+check(n == 1 and all == false, "a price with no names: not all of them")
+n, all = R.Sellers({ N(2000, 5), N(2100, 5, "") }, 0, 3000)
+check(n == 0 and all == false, "no names at all: none named")
+check(R.Sellers({ N(2000, 5, "Ann") }, 2500, 3000) == nil and R.Sellers({}, 0, 3000) == nil and R.Sellers(nil, 0, 1) == nil,
+  "nothing listed in the range: nil")
+n, all = R.Sellers({ N(2000, 5, "Ann/Bob/Cid/Dee") }, 0, 3000)
+check(n == 4 and all == false, "4 names and no count from the game: there may be more")
+n, all = R.Sellers({ N(2000, 5, "Ann/Bob/Cid") }, 0, 3000)
+check(n == 3 and all == true, "3 names: all of them")
+n, all = R.Sellers({ N(2000, 5, "Ann/Bob/Cid/Dee", 4) }, 0, 3000)
+check(n == 4 and all == true, "4 names and the game says 4: all of them")
+n, all = R.Sellers({ N(2000, 5, "Ann/Bob/Cid/Dee", 7) }, 0, 3000)
+check(n == 4 and all == false, "4 names of 7: not all")
+n, all = R.Sellers({ N(2000, 5, "Ann", 1), N(2000, 9, "player", 1, true), N(2000, 0, "Zed"), N(2100, 3, "Bob", 2) }, 0, 3000)
+check(n == 2 and all == false, "your own and an empty listing left out; Bob's price has 2 sellers and one name (got " .. tostring(n) .. ")")
+check(R.SellersText(1, true) == "1 seller" and R.SellersText(3, true) == "3 sellers" and R.SellersText(2, false) == "2 or more sellers"
+  and R.SellersText(1, false) == "1 or more sellers" and R.SellersText(0, false) == nil and R.SellersText(nil) == nil, "the count in words")
+-- on the plan: who's behind what's bought, and behind the price relisted under
+p = R.Plan({ N(2000, 12, "Ann"), N(2001, 8, "Bob"), N(4500, 10, "Cid"), N(4500, 20, "Cid"), N(5000, 200, "Dee/Eve") }, 5000, { step = 1 })
+check(p and p.sellers == 2 and p.sellersAll and p.wall == 4500 and p.wallQty == 30 and p.wallSellers == 1 and p.wallAll,
+  "20 bought from 2 sellers; the 45s it's relisted under is 30 from 1 (got " .. tostring(p and p.wallQty) .. ")")
+p = R.Plan({ L(2000, 20), L(4500, 30), L(5000, 200) }, 5000, { step = 1 })
+check(p and p.sellers == 0 and p.sellersAll == false and p.wallSellers == 0 and p.wallAll == false and p.wallQty == 30,
+  "a full scan's listings name nobody: none known")
+
 print(fails == 0 and "unit_resell_plan OK" or ("unit_resell_plan: " .. fails .. " failed"))

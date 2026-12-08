@@ -21,11 +21,18 @@
 --      against yesterday are in its tooltip, in yellow when they're thin.
 --   3. Buy on the panel gets the game's price for it, and a click pays: never bought dearer than the search found, or
 --      for more than relisting makes.
+--   4. one on the panel is searched again every R.RECHECK while it's there, so what it shows is what's listed now, and
+--      how many sellers are behind what's bought and behind the price it's relisted under (R.Sellers). Shift-click
+--      one to ignore the item for a day (R.Ignore): off the panel, not searched, and looked at again when the day's up.
+-- The owner, 8 Dec 2026: "the number of sellers would be helpful in the resell", "if a potential flip is ID'd by the
+-- scan it should add those to the sweep or something to keep it updated which can provide the # of sellers so it can
+-- provide if the wall is just a seller or two", and "maybe we can have an "ignore for a day" thing and it will recheck
+-- a day later to see if it is relevant".
 -- Vendor flips come first: a resell is what the Buy button does when no vendor flip is waiting.
 local MW = Marketwright
 local I = MW.I
 local F = MW.Flips
-local R = { S = { hot = {}, rank = {}, tried = {}, said = {}, rows = {}, low = {} } }
+local R = { S = { hot = {}, rank = {}, keep = {}, tried = {}, said = {}, rows = {}, low = {} } }
 MW.Resell = R
 local S = R.S
 
@@ -46,6 +53,11 @@ R.WARN_SHARE = 50       -- %: a buy spending more of your gold than this says so
 R.TRY_EVERY = 120       -- seconds before an item the sweep sent is searched for resell again
 R.SAY_EVERY = 30 * 60   -- seconds between an item's chat lines
 R.KEEP = 10 * 60        -- seconds a resell stays on the panel after its search
+R.RECHECK = 120         -- seconds between searches of a resell on the panel, to keep it as it is now
+R.SCAN_KEEP = 5 * 60    -- seconds a full scan's find waits to be searched (a sweep's: F.HOT_KEEP, 30)
+R.IGNORE = 24 * 3600    -- seconds an ignored item stays off
+R.FEW = 2               -- the price relisted under held by this many sellers or fewer: in yellow
+R.NAMES = 4             -- the most sellers the game names at one price
 
 -- Off until turned on; the least a resell must make, the most one buy spends.
 F.DEFAULTS.resell = false
@@ -180,6 +192,36 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- The plan
 
+-- Who's behind the listings priced lo to hi each (both in), yours left out: how many sellers are named, and whether
+-- that's all of them. Not all when a price came without names (they come a moment after the listings, if at all),
+-- with fewer names than the game says sell there, or with R.NAMES of them and no count from the game (it names no
+-- more). nil with nothing listed there. Only ever a count: no name leaves here.
+function R.Sellers(ls, lo, hi)
+  local seen, n, all, rows = {}, 0, true, 0
+  for _, l in ipairs(ls or {}) do
+    local p, q = tonumber(l.price), tonumber(l.qty)
+    if not l.own and p and q and q > 0 and p >= lo and p <= hi then
+      rows = rows + 1
+      local k = 0
+      for name in tostring(l.owners or ""):gmatch("[^/]+") do
+        k = k + 1
+        if not seen[name] then seen[name] = true n = n + 1 end
+      end
+      local total = tonumber(l.sellers)
+      if k == 0 or (total and total > k) or (not total and k >= R.NAMES) then all = false end
+    end
+  end
+  if rows == 0 then return nil end
+  return n, all
+end
+
+-- A count of sellers in words: "1 seller", "3 sellers", "2 or more sellers" when some weren't named, nil when none were.
+function R.SellersText(n, all)
+  if not n or n <= 0 then return nil end
+  if not all then return n .. " or more sellers" end
+  return n == 1 and "1 seller" or (n .. " sellers")
+end
+
 -- What's listed { price each, qty, own }, in bands of ref (R.BANDS): { { hi, qty } }, each band the units at or under
 -- hi and over the band before. Your own listings aren't counted, nor anything over the last band.
 function R.Bands(ls, ref)
@@ -208,8 +250,9 @@ end
 -- 50s usual buys the 50 to 35s and relists at 40s 99c for +7g 37s, which a floor at 85% of ref threw out until 8 Dec
 -- 2026. Your own listings are neither bought nor undercut.
 -- Returns { n, cost, top (the dearest price paid), relist, net (each, after the cut), worth, profit, wall (the next
--- seller's price), ahead (cheap ones the budget left, cheaper than yours), ladder { price, qty },
--- ref, bands = { { hi, qty } a band of R.BANDS: listed at or under hi and over the band before } }, or nil and why
+-- seller's price), wallQty (how many are listed at it), ahead (cheap ones the budget left, cheaper than yours),
+-- ladder { price, qty }, ref, bands = { { hi, qty } a band of R.BANDS: listed at or under hi and over the band before },
+-- sellers, sellersAll (R.Sellers of what's bought), wallSellers, wallAll (of the price relisted under) }, or nil and why
 -- ("usual", "none", or "small" with the plan).
 function R.Plan(ls, ref, o)
   o = o or {}
@@ -244,13 +287,15 @@ function R.Plan(ls, ref, o)
       local copy = {}
       for i, x in ipairs(ladder) do copy[i] = { price = x.price, qty = x.qty } end
       best = { n = n, cost = cost, top = lv.price, relist = relist, net = net, worth = n * net, profit = profit,
-               wall = wall, ahead = lv.qty - take, ladder = copy }
+               wall = wall, wallQty = nextLv.qty, ahead = lv.qty - take, ladder = copy }
     end
     if take < lv.qty then break end
   end
   if not best then return nil, "none" end
   best.ref = ref
   best.bands = R.Bands(levels, ref)
+  best.sellers, best.sellersAll = R.Sellers(ls, 0, best.top)
+  best.wallSellers, best.wallAll = R.Sellers(ls, best.wall, best.wall)
   if best.profit < (o.min or 0) then return nil, "small", best end
   return best
 end
@@ -318,13 +363,22 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- Finding them
 
--- To be searched: the item, unless it's waiting already, was searched under R.TRY_EVERY ago, or is ready to buy.
--- rank: which of those sent together goes first (the most it'd make).
-local function Want(id, now, rank)
+-- An item ignored for a day (R.Ignore): when that ends (the clock's time), or nil when it isn't or the day's up.
+function R.Ignored(id)
+  local d = F.DB()
+  local t = d and d.resellOff and d.resellOff[id]
+  if not t or I.Now() >= t then return nil end
+  return t
+end
+
+-- To be searched: the item, unless it's ignored, waiting already, was searched under R.TRY_EVERY ago, or is ready to
+-- buy. rank: which of those sent together goes first (the most it'd make). keep: seconds it waits (F.HOT_KEEP).
+local function Want(id, now, rank, keep)
+  if R.Ignored(id) then return end
   if S.hot[id] or now - (S.tried[id] or -1e9) < R.TRY_EVERY then return end
   local row = R.Row(id)
   if row and F.FlipIsReady(row) then return end
-  S.hot[id], S.rank[id] = now, rank or 0
+  S.hot[id], S.rank[id], S.keep[id] = now, rank or 0, keep
 end
 
 -- The auction house's list (a sweep, or you browsing): a stackable listed cheaper than the last lowest seen of it, by
@@ -367,7 +421,7 @@ function R.ScanRows(rows, yield)
         end
       end
       if low then S.low[id] = low end
-      local ref = R.RefFor(id, ls)
+      local ref = not R.Ignored(id) and R.RefFor(id, ls)
       local p = ref and R.Plan(ls, ref, R.Opts(id))
       if p then found[#found + 1] = { id = id, profit = p.profit } end
     end
@@ -378,27 +432,54 @@ function R.ScanRows(rows, yield)
   return out
 end
 
--- A full scan read: what its listings make a resell of, searched to see they're still there.
+-- A full scan read: what its listings make a resell of, searched to see they're still there. Each waits R.SCAN_KEEP
+-- for its turn: at a sweep's 30 seconds, a scan that found more than the searches of half a minute lost the rest.
 function R.Scanned(ids)
   if not (AHOpen() and R.On()) then return end
   local now = GetTime()
-  for i, id in ipairs(ids or {}) do Want(id, now, #ids - i + 1) end
+  for i, id in ipairs(ids or {}) do Want(id, now, #ids - i + 1, R.SCAN_KEEP) end
 end
 
--- The find waiting longest, the most profitable of those sent together (none older than F.HOT_KEEP), or nil.
+-- The find waiting longest, the most profitable of those sent together (none older than its keep: R.SCAN_KEEP from a
+-- full scan, F.HOT_KEEP from a sweep), or nil.
 function R.HotNext()
   if not R.On() then return nil end
   local best, at
   for id, t in pairs(S.hot) do
-    if GetTime() - t > F.HOT_KEEP then S.hot[id], S.rank[id] = nil, nil
+    if GetTime() - t > (S.keep[id] or F.HOT_KEEP) then S.hot[id], S.rank[id], S.keep[id] = nil, nil, nil
     elseif not at or t < at or (t == at and (S.rank[id] or 0) > (S.rank[best] or 0)) then best, at = id, t end
+  end
+  return best
+end
+
+-- A resell on the panel not looked at for R.RECHECK (by a search of ours or yours): the one waiting longest, to be
+-- searched again, or nil. So the panel shows what's listed now, not what was there when it was found, and the names
+-- of its sellers come in (the game gives more of them a second time). Not one bought, gone or ignored: those are the
+-- next full scan's to find again. An ignored item whose day is up goes to be searched, to see if it's still one.
+-- Behind every find: the flips loop takes one of these only with nothing else waiting, and nothing waits for them.
+function R.DueNext()
+  if not (R.On() and AHOpen()) then return nil end
+  local now = GetTime()
+  local d = F.DB()
+  for id, t in pairs(d and d.resellOff or {}) do
+    if I.Now() >= t then
+      d.resellOff[id] = nil
+      Want(id, now, 0, R.SCAN_KEEP)
+    end
+  end
+  local best, at
+  for _, r in ipairs(S.rows) do
+    if r.plan and not (r.done or r.gone) then
+      local t = math.max(S.tried[r.id] or -1e9, r.seen or -1e9)
+      if now - t >= R.RECHECK and (not at or t < at) then best, at = r.id, t end
+    end
   end
   return best
 end
 
 -- Searched for resell now: off the waiting list, and not again for R.TRY_EVERY.
 function R.Searching(id)
-  S.hot[id], S.rank[id] = nil, nil
+  S.hot[id], S.rank[id], S.keep[id] = nil, nil, nil
   S.tried[id] = GetTime()
 end
 
@@ -411,7 +492,7 @@ end
 -- buying.
 local function Apply(row, ls, ref)
   local plan, why = R.Plan(ls, ref, R.Opts(row.id))
-  row.at = I.Now()
+  row.at, row.seen = I.Now(), GetTime()
   if not plan then
     row.gone, row.live, row.plan, row.why = true, nil, nil, why
     row.n, row.cost, row.profit = 0, 0, 0
@@ -431,6 +512,7 @@ end
 -- with the flip sound and a chat line. Only stackables: a stack bought at once is what's planned.
 function R.Found(id, ls, kind)
   if not (R.On() and AHOpen()) or kind ~= "commodity" then return end
+  if R.Ignored(id) then return end
   local low
   for _, l in ipairs(ls or {}) do
     if not l.own and (l.price or 0) > 0 and (not low or l.price < low) then low = l.price end
@@ -459,6 +541,7 @@ end
 
 -- A press's check of a resell came back. go: get the game's price straight away (it's paid by a click).
 function R.Live(row, kind, ls, go, quiet)
+  if R.Ignored(row.id) then return end   -- ignored while its check was out
   local ref = row.plan and row.plan.ref or R.RefFor(row.id, ls)
   if kind ~= "commodity" or not Apply(row, ls, ref) then
     row.gone, row.live = true, nil
@@ -556,7 +639,14 @@ function R.TipLines(row)
     end
     -- the buy, and whether it's worth it
     add("Buy " .. p.n, Money(p.cost))
+    add("From", R.SellersText(p.sellers, p.sellersAll) or "sellers not known")
     add("Relist at", Money(p.relist), p.relist > usual and "warn" or nil)
+    -- the price it's relisted under: how many are there, and whose. One seller or two aren't a market's price: they
+    -- can list under you again, or be gone by the time yours sell
+    if p.wallQty then
+      add("Next up at " .. Money(p.wall), p.wallQty .. ", " .. (R.SellersText(p.wallSellers, p.wallAll) or "sellers not known"),
+        p.wallAll and (p.wallSellers or 0) > 0 and p.wallSellers <= R.FEW and "warn" or nil)
+    end
     add("Profit", "+" .. Money(p.profit), "good")
     if p.cost > 0 then add("Return", math.floor(p.profit * 100 / p.cost + 0.5) .. "%") end
     if (p.ahead or 0) > 0 then add("Cheaper than yours", tostring(p.ahead), "warn") end
@@ -580,9 +670,52 @@ function R.Bought(row, n, paid)
   while #b > 200 do table.remove(b, 1) end
 end
 
+-- Ignore an item for a day (Shift-click its row): off the panel, not searched, nothing said of it, and whatever was
+-- under way for it stopped. When the day's up it's searched again (R.DueNext). Kept through a /reload.
+function R.Ignore(id)
+  local d = F.DB()
+  if not (d and id) then return false end
+  d.resellOff = d.resellOff or {}
+  d.resellOff[id] = I.Now() + R.IGNORE
+  S.hot[id], S.rank[id], S.keep[id] = nil, nil, nil
+  local q = F.S.quote
+  if q and q.flip and q.flip.resell and q.flip.row and q.flip.row.id == id then F.CancelPurchase() end
+  local w = F.S.flipWant
+  if w and w.row and w.row.kind == "resell" and w.row.id == id then F.S.flipWant = nil end
+  for i = #S.rows, 1, -1 do
+    local r = S.rows[i]
+    if r.id == id then
+      if F.S.flipReady == r then F.S.flipReady = nil end
+      table.remove(S.rows, i)
+    end
+  end
+  F.Say("resell: " .. F.ItemName(id) .. " ignored for a day. /mw resell ignored")
+  F.Changed()
+  return true
+end
+
+-- What's ignored now, the soonest back first: { { id, left (seconds) } }.
+function R.IgnoredList()
+  local d = F.DB()
+  local out = {}
+  for id in pairs(d and d.resellOff or {}) do
+    local t = R.Ignored(id)
+    if t then out[#out + 1] = { id = id, left = t - I.Now() } end
+  end
+  table.sort(out, function(a, b) if a.left ~= b.left then return a.left < b.left end return a.id < b.id end)
+  return out
+end
+
+-- None ignored any more: each is looked at again at the next full scan, sweep or search of it.
+function R.IgnoreClear()
+  local d = F.DB()
+  if d then d.resellOff = nil end
+  F.Changed()
+end
+
 -- Off with the auction house closed.
 function R.Clear()
-  S.hot, S.rank, S.rows = {}, {}, {}
+  S.hot, S.rank, S.keep, S.rows = {}, {}, {}, {}
 end
 
 -- /mw resell on, /mw resell off. Off: what's under way for a resell stops.
@@ -611,9 +744,20 @@ function R.Slash(msg)
   local arg = strtrim(((msg or ""):gsub("^resell", "")))
   if not F.DB() then return end
   if arg == "on" or arg == "off" then R.SetOn(arg == "on") end
+  if arg == "ignored clear" then R.IgnoreClear() end
+  if arg == "ignored" or arg == "ignored clear" then
+    local parts = {}
+    for _, x in ipairs(R.IgnoredList()) do
+      local h = math.ceil(x.left / 3600)
+      parts[#parts + 1] = F.ItemName(x.id) .. " (" .. ("%d"):format(h) .. " h left)"
+    end
+    F.Say("resell: " .. (#parts == 0 and "none ignored. Shift-click a resell to ignore it for a day."
+      or ("ignoring " .. table.concat(parts, ", ") .. ". /mw resell ignored clear brings them back.")))
+    return
+  end
   F.Say("resell: " .. (R.On() and ("on, " .. R.Words()) or "off") .. ". Stackables listed cheap under the rest, "
     .. "checked at every full scan and when the sweep sees one listed cheaper, bought to list again under the next "
-    .. "seller. /mw resell on, off")
+    .. "seller. Shift-click one to ignore it for a day. /mw resell on, off, ignored")
 end
 
 if MW.OnLook then

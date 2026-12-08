@@ -115,7 +115,8 @@ local tipText = {} for _, x in ipairs(tips) do tipText[#tipText + 1] = x[1] .. "
 local plain = true
 for _, x in ipairs(tips) do if x[3] == "warn" and x[1] ~= "40s to 45s" then plain = false end end
 check(plain, "nothing in yellow but the seller's band: the history is all good")
-check(#tips == 15, "nothing more: no Last 2 days, no Listed vs yesterday, no Cheaper than yours (got " .. table.concat(tipText, ", ") .. ")")
+check(tipHas("From", "sellers not known") and tipHas("Next up at 45s", "30, sellers not known"), "the sellers, not known until the game names them")
+check(#tips == 17, "nothing more: no Last 2 days, no Listed vs yesterday, no Cheaper than yours (got " .. table.concat(tipText, ", ") .. ")")
 
 -- right-click the row: the item's page on its last 3 days (price and how many are listed), nothing bought
 local rowBtn
