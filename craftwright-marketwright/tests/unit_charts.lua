@@ -263,6 +263,46 @@ CW.UI.ShowChart(rows[1], "week")
 local mid = nil
 for _, l in ipairs(PG.three.days) do if l:IsShown() then mid = l end end
 check(mid and mid.style == "dash" and mid.n > 5 and mid.bits[1].rgba[4] <= 0.3, "a day's start on the 3 hours: dashed, dim (got " .. tostring(mid and mid.bits[1].rgba[4]) .. ")")
+-- how each hour was watched (MW.ForgeCover, 8 Dec 2026): only close scans count; a block with nothing but a long gap
+-- between scans says "?", where it said 0 (Mechanical Repair Kit: "these times that show literally 0 sales are
+-- probably just wrong"); one nobody scanned says nothing
+local realFC = MW.ForgeCover
+local c2 = {}
+for h = 1, 49 do c2[h] = counts[h] end
+c2[12] = 999          -- a long gap's spread: not counted
+local marks = {}
+for h = 1, 49 do marks[h] = 0 end
+marks[2] = 2          -- block 1: one hour of three close
+for h = 11, 13 do marks[h] = 1 end   -- block 4: a long gap only
+for h = 47, 49 do marks[h] = 2 end   -- block 16, now: close
+MW.ForgeHours = function(id) if id == 2853 then return T0, c2, 55 end end
+MW.ForgeCover = function() return T0, marks end
+local fc = MC.ForgeSeries(2853, now)
+check(fc.blocks[16].sold == 700 and not fc.blocks[16].guess, "close hours: counted (got " .. tostring(fc.blocks[16].sold) .. ")")
+check(fc.blocks[4].sold == nil and fc.blocks[4].guess, "a long gap only: no count, a guess (got " .. tostring(fc.blocks[4].sold) .. ")")
+check(fc.blocks[2].sold == nil and not fc.blocks[2].guess, "nobody scanning: blank, not a guess")
+check(fc.blocks[1].sold == 300 and fc.blocks[1].part, "one hour of three close: counted, pale")
+CW.UI.ShowChart(rows[1], "week")
+check(PG.three.vals[4].text == "?" and not PG.three.bars[4]:IsShown(), "on the page: \"?\" over a long gap (got " .. tostring(PG.three.vals[4].text) .. ")")
+check(PG.three.vals[2].text == "" and PG.three.vals[16].text == "700", "nothing where nobody scanned (got " .. tostring(PG.three.vals[2].text) .. ")")
+-- a day with only long gaps: "?"
+for h = 1, 49 do marks[h] = (h >= 47) and 2 or 1 end
+local fg = MC.ForgeSeries(2853, now)
+local gd
+for i, dd in ipairs(fg.days) do if dd.guess then gd = i end end
+CW.UI.ShowChart(rows[1], "week")
+check(gd and PG.days.vals[gd].text == "?", "a day with only long gaps: \"?\" (got " .. tostring(gd and PG.days.vals[gd].text) .. ")")
+MW.ForgeCover = realFC
+-- read from the brain: a digit for each of its 168 hours, or nothing at all
+local realBrain = MW.Brain
+MW.Brain = { at = 1, covers = { [MW.MarketKey()] = ("%d"):format(T0) .. ":" .. string.rep("1", 167) .. "2" } }
+local rc0, rmarks = MW.ForgeCover()
+check(rc0 == T0 and rmarks and #rmarks == 168 and rmarks[168] == 2 and rmarks[1] == 1, "the brain's covers, read")
+MW.Brain = { at = 2, covers = { [MW.MarketKey()] = ("%d"):format(T0) .. ":" .. string.rep("1", 167) } }
+check(MW.ForgeCover() == nil, "an hour short: not used")
+MW.Brain = { at = 3, covers = { [MW.MarketKey()] = ("%d"):format(T0) .. ":" .. string.rep("1", 167) .. "3" } }
+check(MW.ForgeCover() == nil, "a mark it doesn't know: not used")
+MW.Brain = realBrain
 MW.ForgeHours = realFH
 CW.UI.ShowChart(rows[1], "week")
 -- a page taller than the screen is drawn smaller, to fit; one that fits, full size

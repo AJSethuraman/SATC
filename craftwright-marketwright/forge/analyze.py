@@ -167,7 +167,9 @@ def search_stats(rows):
 SHORT_GAP = 20 * 60   # scans come every 15 minutes; a little late shouldn't break the chain
 LONG_MAX = 2 * DAY    # further apart than this: not counted at all
 WINDOW = 14 * DAY     # the last two weeks, as Marketwright's own count
-SHARE_MIN = 10        # units of searched sales and takedowns before an item's own share is used
+SHARE_MIN = 10        # units of searched sales and takedowns an item's own share is drawn toward all items' by
+SEARCH_GAP = SHORT_GAP   # two searches of an item further apart than this aren't compared (search_split)
+RATE_CLOSE = 6 * 3600    # hours of scans SHORT_GAP or less apart before sales a day come from those alone
 GLOBAL_MIN = 50       # ... and across all items before any share is
 WEIGH_MIN = 50        # units sold in close looks before the hours of the day are weighed
 HOURS = 168           # sales each hour for the item page's charts: the last 7 days, ending with the newest look's hour
@@ -180,22 +182,70 @@ USUAL_DAYS_MAX = 99   # the day count as Marketwright caps it
 BAND_LEAST = {0: 0, 1: 30 * 60, 2: 2 * 3600, 3: 12 * 3600}
 
 
+def search_split(rows, bought=None):
+    """One item's searches [(t, kind, listings)]: (units sold, units taken down), from searches next to each other and
+    SEARCH_GAP or less apart. Further apart, a dearer listing gone while a cheaper one stayed is as likely sold once
+    the cheaper ones ran out, or reposted, as taken down: a pair across a night's gap set Mechanical Repair Kit's
+    share to nine in ten taken down, and its sales to 45 a day from 419 (8 Dec 2026). bought(a, b): your own buys
+    between two searches, taken off what they saw sold."""
+    s = d = 0
+    prev = prev_t = None
+    for t, kind, text in sorted(rows):
+        ls = parse_listings(text)
+        if prev is not None and t - prev_t <= SEARCH_GAP:
+            a, b = search_units(kind, prev, ls)
+            s, d = s + max(0, a - (bought(prev_t, t) if bought else 0)), d + b
+        prev, prev_t = ls, t
+    return s, d
+
+
+def item_share(s, d, share_all):
+    """An item's share of what left that was taken down, from its searches' s sold and d taken down: its own, drawn
+    toward the share across all items by SHARE_MIN units' worth of it, so a handful of units can't swing it from one
+    end to the other. With no share across all items yet: its own once it has SHARE_MIN units, else None."""
+    if share_all is None:
+        return d / (s + d) if s + d >= SHARE_MIN else None
+    if s + d <= 0:
+        return None
+    return (d + SHARE_MIN * share_all) / (s + d + SHARE_MIN)
+
+
 def search_units(kind, before, after):
-    """Two searches of one item: (units sold, units taken down), by price (see _by_price)."""
-    a, _, left = _by_price(before)
-    b, _, _ = _by_price(after)
+    """Two searches of one item: (units sold, units taken down), by price (see _by_price).
+
+    Gone at or under the cheapest price still there: sold; gone dearer than one still there: taken down. Two
+    exceptions, both from sellers who list short and relist (the owner, 8 Dec 2026: "based was listing things for 2
+    hours so they wouldn't be stuck on the AH when it dropped in price, which is basically a de-list re-list", "i'm
+    sure others do similar stuff"):
+      * one running out (EXPIRY) is neither: a 2-hour listing left to lapse was counted sold when it was the cheapest.
+      * units posted since, cheaper, by a seller who had one of the gone cheap ones: that seller relisting lower, so
+        that many count as taken down, not sold. Matched by name, as a row's units are by price: someone else
+        undercutting while the cheap ones sell is still sales (6 Dec 2026, item 4337: 21 posted under 7.50s by
+        another seller while 45 at 7.50s went). A name the game hadn't loaded matches nothing: counted as before."""
+    a, na, left = _by_price(before)
+    b, nb, _ = _by_price(after)
     stayed = [p for p in a if b.get(p, 0) > 0]
     cheapest = min(stayed) if stayed else None
     top = _cut_above(after)
     sold = down = 0
-    for p, q in a.items():
+    cheap_gone = []
+    for p, q in sorted(a.items()):
         gone = q - b.get(p, 0)
-        if gone <= 0 or (top is not None and p > top):
+        if gone <= 0 or (top is not None and p > top) or _expiring(kind, left.get(p)):
             continue
         if cheapest is None or p <= cheapest:
-            sold += gone
-        elif not _expiring(kind, left.get(p)):
+            cheap_gone.append((p, gone))
+        else:
             down += gone
+    if cheap_gone:
+        gone = sum(g for _, g in cheap_gone)
+        # posted since, under the dearest of them, by one of their sellers: those relisted lower
+        dearest = max(p for p, _ in cheap_gone)
+        sellers = set().union(*(na[p] for p, _ in cheap_gone))
+        fresh = sum(n - a.get(pb, 0) for pb, n in b.items()
+                    if pb < dearest and n > a.get(pb, 0) and nb[pb] & sellers)
+        relisted = min(gone, fresh)
+        sold, down = sold + gone - relisted, down + relisted
     return sold, down
 
 
@@ -283,6 +333,23 @@ def _hourly(a, b, s, h0, out):
         t = nxt
 
 
+def coverage(pairs, h0, hours=HOURS):
+    """How each of `hours` hours from h0 was watched, by the pairs of scans that count: 2 when a pair SHORT_GAP or less
+    apart covers any of it (sales read as they went), 1 when only a longer gap does (sales mostly unseen), 0 when no
+    pair does (nobody scanning). The item page draws a number, "?" and nothing for them, where it drew 0 for all
+    three (8 Dec 2026: "these times that show literally 0 sales are probably just wrong")."""
+    out = [0] * hours
+    for a, b in pairs:
+        mark = 2 if b - a <= SHORT_GAP else 1
+        t = a
+        while t < b:
+            k = (t - h0) // 3600
+            if 0 <= k < hours and out[k] < mark:
+                out[k] = mark
+            t = (t // 3600 + 1) * 3600
+    return out
+
+
 def _p_scans(db, mk, since):
     """Our full scans listing by listing, newest last: [(t, text, very_long)]."""
     import pack
@@ -351,7 +418,7 @@ def own_buys(db, mk):
     return out
 
 
-def market_items(store, mk, now=None):
+def market_items(store, mk, now=None, info=None):
     db = store.db
     buys = own_buys(db, mk)
 
@@ -411,20 +478,16 @@ def market_items(store, mk, now=None):
     for t, i, kind, text in db.execute('SELECT t, id, kind, listings FROM searches WHERE market = ? AND t >= ?',
                                        (mk, since)):
         per[i].append((t, kind, text))
+    per_sd = {}
     for i, rows in per.items():
-        rows.sort()
-        s = d = 0
-        prev = prev_t = None
-        for t, kind, text in rows:
-            ls = parse_listings(text)
-            if prev is not None:
-                a, b = search_units(kind, prev, ls)
-                s, d = s + max(0, a - bought(i, prev_t, t)), d + b
-            prev, prev_t = ls, t
+        s, d = search_split(rows, lambda a, b, i=i: bought(i, a, b))
+        per_sd[i] = (s, d)
         sold_all, down_all = sold_all + s, down_all + d
-        if s + d >= SHARE_MIN:
-            share_item[i] = d / (s + d)
     share_all = down_all / (sold_all + down_all) if sold_all + down_all >= GLOBAL_MIN else None
+    for i, (s, d) in per_sd.items():
+        sh = item_share(s, d, share_all)
+        if sh is not None:
+            share_item[i] = sh
 
     def down_share(i):
         return share_item.get(i, share_all)
@@ -459,7 +522,7 @@ def market_items(store, mk, now=None):
     h0 = (looks[-1] // 3600 - (HOURS - 1)) * 3600 if looks else 0   # the first of the last 168 hours
     for i in set(total) | {i for u in own.values() for i in u}:
         at = total.get(i, {})
-        measured = estimated = 0.0
+        measured = estimated = close_est = 0.0
         hourly = [0.0] * HOURS
         for a, b in usable:
             if (a, b) in own:
@@ -473,13 +536,17 @@ def market_items(store, mk, now=None):
                 measured += s
             else:
                 estimated += s
+                if b - a <= SHORT_GAP:
+                    close_est += s      # a guildmate's scans close together: totals only
             if b - a <= SHORT_GAP:
                 hour_sold[_hour(a)] += s
             if b > h0:
                 _hourly(a, b, s, h0, hourly)
         e = out.setdefault(i, {'lows': []})
-        e['measured'], e['estimated'] = measured, estimated
+        e['measured'], e['estimated'], e['close_est'] = measured, estimated, close_est
         e['hourly'] = (h0, hourly)
+    if info is not None:
+        info['cover'] = (h0, coverage(usable, h0))
 
     # --- how busy each hour of the day is, from the pairs close together
     hour_cov = defaultdict(float)
@@ -500,17 +567,24 @@ def market_items(store, mk, now=None):
                 for h, r in rates.items():
                     w[h] = max(0.2, r / mean)
 
+    # Sales a day: from the scans close together alone, once there are RATE_CLOSE of them. A long gap counts as
+    # watched but sees few of its sales (a listing of ours counts only if its time left proves it couldn't have run
+    # out; a guildmate's only as a drop in the total, which a restock hides), so it pulled every item's rate down:
+    # 48 of the 55 hours behind Mechanical Repair Kit's 45 a day were long gaps (8 Dec 2026). `hrs` is the hours the
+    # figure is from.
     c_close = sum(b - a for a, b in usable if b - a <= SHORT_GAP)
     c_all = sum(b - a for a, b in usable)
-    weighed = sum(_spread(a, b, w) for a, b in usable)
+    close_only = c_close >= RATE_CLOSE
+    weighed = sum(_spread(a, b, w) for a, b in usable if not close_only or b - a <= SHORT_GAP)
     for i, e in out.items():
         e['days'] = days[i]
         if weighed > 0 and 'measured' in e:
-            sold = e['measured'] + e['estimated']
+            est = e['close_est'] if close_only else e['estimated']
+            sold = e['measured'] + est
             e['sold'] = round(sold * DAY / weighed, 1)
-            e['hrs'] = round(c_all / 3600, 1)
+            e['hrs'] = round((c_close if close_only else c_all) / 3600, 1)
             e['hrs_close'] = round(c_close / 3600, 1)
-            e['est'] = round(e['estimated'] / sold, 2) if sold else 0
+            e['est'] = round(est / sold, 2) if sold else 0
             if e['sold'] >= HOURS_MIN:
                 e['h'] = e['hourly']
     for i in days:
@@ -531,7 +605,7 @@ def usual(day_typicals, today=None):
     return int(round(a)), min(len(days), USUAL_DAYS_MAX)
 
 
-def items(store, market=None, now=None):
+def items(store, market=None, now=None, info=None):
     db = store.db
     where, args = ('WHERE market = ?', (market,)) if market else ('', ())
     markets = sorted({r[0] for r in db.execute(
@@ -540,7 +614,7 @@ def items(store, market=None, now=None):
     out = {}
     days = defaultdict(set)
     for mk in markets:
-        for i, e in market_items(store, mk, now).items():
+        for i, e in market_items(store, mk, now, info).items():
             o = out.setdefault(i, {})
             o.update({k: v for k, v in e.items() if k not in ('days',)})
             days[i] |= e['days']

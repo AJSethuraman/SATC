@@ -1146,13 +1146,21 @@ local pg                -- the page's own frame: hidden as one with the table's 
 -- A day or block it never watched: sold nil, so the page leaves it blank, not "0" (6 Dec 2026: Monday to Friday read
 -- 0 when the Forge had watched 21 hours); one it watched part of: part, drawn pale. Watching is taken as the last
 -- `hrs` hours of the counts, so a gap in it makes the start look later than it was: a day left blank, never a 0 made up.
+--
+-- With the Forge's record of how each hour was watched (MW.ForgeCover), that's used instead: only hours with scans
+-- close together count; a day or block with nothing but long gaps between scans is `guess` (the page says "?": the
+-- Forge sees few of a long gap's sales, and drew them as 0), one nobody scanned is blank, and one partly read is part.
+-- The owner, 8 Dec 2026: "these times that show literally 0 sales are probably just wrong".
 function C.ForgeSeries(id, now)
   local t0, counts, hrs = nil, nil, nil
   if MW.ForgeHours then t0, counts, hrs = MW.ForgeHours(id) end
   if not (t0 and type(counts) == "table" and #counts > 0) then return nil end
+  local ct0, marks = nil, nil
+  if MW.ForgeCover then ct0, marks = MW.ForgeCover() end
   local from = t0
   hrs = tonumber(hrs)
-  if hrs and hrs < #counts then from = t0 + (#counts - math.floor(hrs + 0.5)) * 3600 end
+  if marks then from = -math.huge
+  elseif hrs and hrs < #counts then from = t0 + (#counts - math.floor(hrs + 0.5)) * 3600 end
   now = now or I.Now()
   local today = I.DayOf(now)
   local days = {}
@@ -1163,23 +1171,31 @@ function C.ForgeSeries(id, now)
   for k = C.BLOCKS3, 1, -1 do blocks[#blocks + 1] = { t = starts[k], sold = 0 } end
   for i, n in ipairs(counts) do
     local t = t0 + (i - 1) * 3600
-    if t <= now and t >= from then
+    local mark = 2
+    if marks then mark = marks[(t - ct0) / 3600 + 1] or 0 end
+    if t <= now and t >= from and mark > 0 then
       n = tonumber(n) or 0
       local di = I.DayOf(t) - (today - C.WEEK + 1) + 1
-      if days[di] then days[di].sold, days[di].seen = days[di].sold + n, (days[di].seen or 0) + 1 end
+      local k
       if t >= blocks[1].t then
-        local k = #blocks
+        k = #blocks
         while k > 1 and t < blocks[k].t do k = k - 1 end
-        blocks[k].sold, blocks[k].seen = blocks[k].sold + n, (blocks[k].seen or 0) + 1
+      end
+      if mark == 2 then
+        if days[di] then days[di].sold, days[di].seen = days[di].sold + n, (days[di].seen or 0) + 1 end
+        if k then blocks[k].sold, blocks[k].seen = blocks[k].sold + n, (blocks[k].seen or 0) + 1 end
+      else
+        if days[di] then days[di].gap = true end
+        if k then blocks[k].gap = true end
       end
     end
   end
   -- whole days hold 23 to 25 hours (the clocks changing); today and the block now are still filling, pale anyway
   for _, d in ipairs(days) do
-    if not d.seen then d.sold = nil elseif d.seen < 23 then d.part = true end
+    if not d.seen then d.sold, d.guess = nil, d.gap elseif d.seen < 23 then d.part = true end
   end
   for _, b in ipairs(blocks) do
-    if not b.seen then b.sold = nil elseif b.seen < 3 then b.part = true end
+    if not b.seen then b.sold, b.guess = nil, b.gap elseif b.seen < 3 then b.part = true end
   end
   return { days = days, blocks = blocks, from = from }
 end
@@ -1545,17 +1561,19 @@ function C.ShowPage(id, opts, mode, p, y)
   local fs = C.ForgeSeries(id)
   local week = p.week
   local daySold, dayLabels, dayFaint, days = {}, {}, {}, {}
-  local any = false
+  local any, guessed = false, false
   for i, d in ipairs(week.days) do
-    local v, part
+    local v, part, guess
     if fs then
       v, part = fs.days[i] and fs.days[i].sold, fs.days[i] and fs.days[i].part   -- nil: not watched, left blank
+      guess = fs.days[i] and fs.days[i].guess                                  -- only long gaps: "?"
     else
       v = d.sold
       if v and v <= 0 then v = nil end
     end
     daySold[i] = v and v > 0 and v or nil
-    dayLabels[i] = v and Short(v) or ""
+    dayLabels[i] = v and Short(v) or (guess and "?" or "")
+    if guess then guessed = true end
     dayFaint[i] = v and (i == #week.days or part) and true or nil
     days[i] = { day = d.day }
     if daySold[i] then any = true end
@@ -1580,7 +1598,8 @@ function C.ShowPage(id, opts, mode, p, y)
     pg.days:Hide()
     local e = pg.daysEmpty
     e:ClearAllPoints() e:SetPoint("TOPLEFT", P, y) e:Show()
-    e.Set("No sales counted yet.", fs and "The Forge hasn't seen it sell this week." or "This PC counts them after an hour of scans; the Forge's come with its next answer.")
+    e.Set("No sales counted yet.", guessed and "The Forge hasn't watched it closely enough this week to count them."
+      or fs and "The Forge hasn't seen it sell this week." or "This PC counts them after an hour of scans; the Forge's come with its next answer.")
     y = y - DAYS_H - 10
   end
   local blocks
@@ -1592,7 +1611,8 @@ function C.ShowPage(id, opts, mode, p, y)
   local bSold, bLabels, bFaint, best = {}, {}, {}, nil
   for k, b in ipairs(blocks) do
     local v = b.sold
-    bLabels[k] = v and (fs or v > 0) and Short(v) or ""   -- the Forge watched it and none sold: 0; not watched: blank
+    -- the Forge watched it closely and none sold: 0; only long gaps between scans: "?"; not watched: blank
+    bLabels[k] = v and (fs or v > 0) and Short(v) or (b.guess and "?" or "")
     if v and v <= 0 then v = nil end
     bSold[k] = v
     bFaint[k] = v and (k == #blocks or b.part or (not fs and (b.cover or 0) < (b.hours or 3) / 2)) or nil
@@ -1615,7 +1635,10 @@ function C.ShowPage(id, opts, mode, p, y)
     pg.three:Hide()
     local e = pg.threeEmpty
     e:ClearAllPoints() e:SetPoint("TOPLEFT", P, y) e:Show()
-    e.Set("None counted in the last 2 days yet.", "Each bar is 3 hours; they fill in as sales are counted.")
+    local guessB = false
+    for k = 1, #blocks do if blocks[k].guess then guessB = true end end
+    e.Set("None counted in the last 2 days yet.", guessB and "The Forge hasn't watched it closely enough to count them."
+      or "Each bar is 3 hours; they fill in as sales are counted.")
     y = y - THREE_H - 10
   end
   -- how fast it sells, and yours

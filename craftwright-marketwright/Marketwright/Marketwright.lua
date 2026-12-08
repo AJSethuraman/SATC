@@ -528,6 +528,31 @@ do
   end
 end
 
+-- How this auction house's last MW.FORGE_HOURS hours were watched, the same hours as MW.ForgeHours: t0 and an array of
+-- marks, oldest first: 2 scans close together (sales read as they went), 1 only a long gap between scans (sales
+-- mostly unseen), 0 nobody scanning. nil without the Forge's own brain (a guildmate's copy, or a Forge from before
+-- 8 Dec 2026) or when it doesn't read right. The brain's field: covers = { [market] = "t0:2210..." } (docs/forge-link.md).
+do
+  local cache = {}
+  function MW.ForgeCover()
+    local br = MW.Brain
+    local c = br and type(br.covers) == "table" and br.covers[MarketKey()]
+    if type(c) ~= "string" then return nil end
+    if cache.text ~= c then
+      local t0, digits = c:match("^(%d+):([012]+)$")
+      t0 = tonumber(t0)
+      local marks
+      if t0 and t0 % 3600 == 0 and #digits == MW.FORGE_HOURS then
+        marks = {}
+        for k = 1, #digits do marks[k] = tonumber(digits:sub(k, k)) end
+      end
+      cache.text, cache.t0, cache.marks = c, marks and t0, marks
+    end
+    if not cache.marks then return nil end
+    return cache.t0, cache.marks
+  end
+end
+
 -- One item's day by day, as the Forge saw it in full scans: an array of { day, typical, listed } (day: a UTC day number,
 -- epoch seconds / 86400; typical and listed the middle of that day's scans, nil where it had none), oldest first, and
 -- how many are listed now (the newest full scan that had it). nil when the Forge sent none: the brain's field is

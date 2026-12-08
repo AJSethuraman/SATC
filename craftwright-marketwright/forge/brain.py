@@ -41,6 +41,12 @@ def hours_text(t0, counts):
     return '%d:%s' % (t0, ','.join(_num(c) for c in counts))
 
 
+def cover_text(t0, marks):
+    """How each hour was watched, as the game reads it (MW.ForgeCover): "t0:2210...", a digit an hour, oldest first:
+    2 scans close together, 1 only a long gap between scans, 0 none (analyze.coverage)."""
+    return '%d:%s' % (t0, ''.join(str(int(m)) for m in marks))
+
+
 DAYS_TEXT = 8   # days of `d` in the brain: today and the week before
 
 
@@ -89,8 +95,12 @@ def text(store, account, now=None, market=None, pc=None):
     # markets kept apart: the game reads its own (Marketwright.MarketKey(), as each batch's header has it)
     lines = ['MarketwrightBrain = {', '  ' + ', '.join(head) + ',', '  markets = {']
     vendor = export.vendor(store)
+    covers = {}
     for mk in markets:
-        stats = analyze.items(store, mk)
+        info = {}
+        stats = analyze.items(store, mk, info=info)
+        if info.get('cover'):
+            covers[mk] = cover_text(*info['cover'])
         if not stats:
             continue
         # supply: how many are listed now, and each day's price and listed (the market window's figures)
@@ -116,7 +126,12 @@ def text(store, account, now=None, market=None, pc=None):
             e = stats[i]
             lines.append('      [%d] = { %s },' % (i, ', '.join('%s = %s' % (k, _field(k, e[k])) for k in sorted(e))))
         lines.append('    },')
-    lines += ['  },', '}', '']
+    lines.append('  },')
+    # each market's hours, how they were watched: the item page's charts leave unwatched hours blank and mark long
+    # gaps "?", rather than reading both as none sold (8 Dec 2026)
+    lines.append('  covers = { %s },' % ', '.join('[%s] = %s' % (_lua_value(mk), _lua_value(c))
+                                                  for mk, c in sorted(covers.items())))
+    lines += ['}', '']
     return '\n'.join(lines)
 
 
