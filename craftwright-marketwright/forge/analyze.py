@@ -30,6 +30,7 @@ Searches (one item, listing by listing, with the sellers' names): what changed b
   * Where no listing stayed at all, everything gone counts as sold.
 """
 from collections import defaultdict
+from fractions import Fraction
 import statistics
 
 EXPIRY = 600          # seconds left on a commodity listing: running out, not taken down
@@ -291,8 +292,8 @@ def _unmatched(before, after):
 
 
 def _bought_down(gone, new, gap):
-    """Units sold of one item at one price. gone: [(count, band)] of listings no longer there whole; new: [(count,
-    band)] of listings there after that weren't before. A commodity auction partly bought stays listed at its price
+    """Units sold of one item at one price each. gone: [(count, band)] of listings no longer there whole; new: [(count,
+    band)] of listings there after that weren't before. A commodity auction partly bought stays listed at its price each
     with fewer units and no more time left, so a new one smaller than one gone, and no longer-lived, is what's left of
     it: only the difference was sold, and none of it ran out. Gold Power Core, 8 Dec 2026: a 508 became a 507 and a
     59 a 57, and all 567 were counted sold for 3. A gone listing not matched counts whole, as before, unless it could
@@ -318,8 +319,8 @@ def listing_gap(a, b, gap, banded=False):
     (sold or taken down). Of a group of the same count and price, the ones gone are taken to be the shortest-lived:
     never more counted than could be. banded: a listing in the later scan with more time left than one in the
     earlier is a new one, not that one still there (_match); without it, one sold and one of the same count and
-    price posted since cancel out. A smaller listing at the same price is what's left of one partly bought
-    (_bought_down)."""
+    price posted since cancel out. A smaller listing at the same price each is what's left of one partly bought
+    (_bought_down): each, since a scan's buyout is the whole auction's (508 at 25s 70c: 1,305,560)."""
     out = {}
     for i, groups in a.items():
         later = b.get(i, {})
@@ -332,8 +333,9 @@ def listing_gap(a, b, gap, banded=False):
                 n = len(bands) - len(after)
                 g = sorted(bands)[:n] if n > 0 else []
                 f = sorted(after)[:-n] if n < 0 else []
-            gone[key[1]] += [(key[0], band) for band in g]
-            new[key[1]] += [(key[0], band) for band in f]
+            each = Fraction(key[1], key[0]) if key[0] else key[1]   # a scan's buyout is the whole auction's
+            gone[each] += [(key[0], band) for band in g]
+            new[each] += [(key[0], band) for band in f]
         units = sum(_bought_down(g, new[p], gap) for p, g in gone.items() if g)
         if units:
             out[i] = units
@@ -393,7 +395,7 @@ def _p_scans(db, mk, since):
     return out
 
 
-GAP_RULES = 2   # the version of listing_gap's rules: a pair worked out under another is worked out again. 2: partial buys (8 Dec 2026)
+GAP_RULES = 3   # the version of listing_gap's rules: a pair worked out under another is worked out again. 2: partial buys; 3: by price each (8 Dec 2026)
 
 
 def _listing_gaps(store, mk, pairs, p_times, banded=False):
