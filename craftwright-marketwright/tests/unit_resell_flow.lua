@@ -51,11 +51,10 @@ local function browse(list)
   sweeping = nil
 end
 
--- the sweep: the herb's lowest is 20s (40% of usual); the slow herb too but it sells 2 a day; the ore's usual price is
--- from 3 days only
+-- the sweep: the herb's lowest is 20s (40% of usual); the slow herb's 46s (92%), too near what it's been to look at
 AHCALLS = {}
-browse({ { 201, 2000, 250 }, { 202, 2000, 250 }, { 203, 2000, 250 }, { 204, 2000, 3 } })
-check(R.S.hot[201] and not R.S.hot[202] and not R.S.hot[203], "only the herb goes to be searched")
+browse({ { 201, 2000, 250 }, { 202, 4600, 250 }, { 204, 2000, 3 } })
+check(R.S.hot[201] and not R.S.hot[202], "only the herb goes to be searched")
 check(not R.S.hot[204], "not one to a bag slot: only stacks are resold")
 Advance(2)
 check(AHCALLS[1] and AHCALLS[1][1] == "search" and AHCALLS[1][2] == 201, "searched next, with flips off (got "
@@ -95,7 +94,8 @@ check(not cut, "nothing cut short")
 -- the tooltip: a label and a figure a line
 local tips = R.TipLines(row)
 local function tipHas(l, r) for _, x in ipairs(tips) do if x[1] == l and x[2] == r then return true end end return false end
-check(tipHas("Usual", "50s") and tipHas("Sells a day", "40") and tipHas("Watched", "18 h"), "usual, sales a day, hours watched")
+check(tipHas("Usual", "50s") and tipHas("History", "14 days") and tipHas("Sells a day", "40") and tipHas("Watched", "18 h"),
+  "usual, days of history, sales a day, hours watched")
 check(tipHas("35s and under", "20") and tipHas("35s to 40s", "0") and tipHas("40s to 45s", "30") and tipHas("45s to 50s", "200")
   and tipHas("50s to 55s", "0") and tipHas("55s to 60s", "0"), "what's listed, in bands of the usual price every 10%")
 local tones = {}
@@ -105,7 +105,10 @@ check(tones["35s and under"] == "good" and tones["40s to 45s"] == "warn" and ton
 check(tipHas("Buy 20", "4g") and tipHas("Relist at", "44s 99c") and tipHas("Profit", "+4g 54s"), "the buy, the relist, the profit")
 check(tipHas("Return", "114%") and tipHas("Days to sell", "0.5"), "the return on the gold, and days to sell")
 local tipText = {} for _, x in ipairs(tips) do tipText[#tipText + 1] = x[1] .. "=" .. x[2] end
-check(#tips == 14, "nothing more: no Last 2 days, no Cheaper than yours (got " .. table.concat(tipText, ", ") .. ")")
+local plain = true
+for _, x in ipairs(tips) do if x[3] == "warn" and x[1] ~= "40s to 45s" then plain = false end end
+check(plain, "nothing in yellow but the seller's band: the history is all good")
+check(#tips == 15, "nothing more: no Last 2 days, no Listed vs yesterday, no Cheaper than yours (got " .. table.concat(tipText, ", ") .. ")")
 
 -- seen again: no second chat line, no second sound for the same count
 SOUNDS, SAID = {}, {}
@@ -217,14 +220,55 @@ check(R.Row(201) and FL.FlipIsReady(R.Row(201)) and FL.S.flipReady == vendor, "t
 FL.S.flipReady = nil
 R.Clear()
 
--- supply up on yesterday by more than 10%: a markdown, not a resell
-DAYS[201] = { { 100, 5000, 200 }, { 101, 3000, 240 } }
-R.S.tried[201] = nil
-browse({ { 201, 2000, 250 } })
-check(not R.S.hot[201], "oversupplied: not searched")
-DAYS[201] = { { 100, 5000, 200 }, { 101, 5000, 210 } }
-browse({ { 201, 2000, 250 } })
-check(R.S.hot[201], "supply about the same: searched")
+-- history only informs: a slow seller with 3 days of history and supply up on yesterday is searched and shown, the
+-- thin parts in yellow. The owner, 8 Dec 2026: "history is important but should not make decisions for us".
+USUAL[203], SOLD[203] = { 5000, 3 }, { 2, 4 }
+DAYS[203] = { { 100, 5000, 200 }, { 101, 5000, 240 } }
+browse({ { 203, 2000, 250 } })
+check(R.S.hot[203], "slow, new, and more listed: still searched")
+R.S.hot[203] = nil
+MW.AH.Deliver("commodity", 203, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
+Advance(0.5)
+local slow = R.Row(203)
+local st = slow and R.TipLines(slow) or {}
+local stone = {}
+for _, x in ipairs(st) do stone[x[1]] = { x[2], x[3] } end
+check(slow and slow.n == 20 and FL.FlipIsReady(slow), "on the panel to buy (got " .. tostring(slow and slow.n) .. ")")
+check(stone["History"] and stone["History"][1] == "3 days" and stone["History"][2] == "warn", "3 days of history, in yellow")
+check(stone["Sells a day"] and stone["Sells a day"][1] == "2" and stone["Sells a day"][2] == "warn", "2 a day, in yellow")
+check(stone["Watched"] and stone["Watched"][1] == "4 h" and stone["Watched"][2] == "warn", "4 hours watched, in yellow")
+check(stone["Listed vs yesterday"] and stone["Listed vs yesterday"][1] == "+20%" and stone["Listed vs yesterday"][2] == "warn",
+  "20% more listed than yesterday, in yellow")
+-- up 10% or less, or down: shown plain
+DAYS[203] = { { 100, 5000, 200 }, { 101, 5000, 220 } }
+check(R.Supply(203) == 10 and not R.SupplyUp(10) and R.SupplyUp(11), "up 10% is plain, 11% yellow")
+DAYS[203] = { { 100, 5000, 200 }, { 101, 5000, 150 } }
+check(R.Supply(203) == -25, "down a quarter: -25")
+-- sales the Forge doesn't know: said so, in yellow
+SOLD[203] = nil
+R.Clear()
+MW.AH.Deliver("commodity", 203, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
+Advance(0.5)
+st = R.Row(203) and R.TipLines(R.Row(203)) or {}
+local unknown
+for _, x in ipairs(st) do if x[1] == "Sells a day" then unknown = x[2] == "not known" and x[3] == "warn" end end
+check(R.Row(203) and unknown, "sales not known: on the panel, and said so in yellow")
+-- relisted over the usual price: in yellow
+R.Clear()
+MW.AH.Deliver("commodity", 203, { { price = 2000, qty = 20 }, { price = 5800, qty = 30 } }, true)
+Advance(0.5)
+st = R.Row(203) and R.TipLines(R.Row(203)) or {}
+local over
+for _, x in ipairs(st) do if x[1] == "Relist at" then over = x[2] == "57s 99c" and x[3] == "warn" end end
+check(over, "relisted at 57s 99c, over the usual 50s: in yellow")
+USUAL[203], SOLD[203], DAYS[203] = { 5000, 3 }, { 40, 18 }, nil
+R.Clear()
+-- with no usual price, what the Forge's last two days say is used
+USUAL[205] = nil
+DAYS[205] = { { 100, 3000, 100 }, { 101, 2800, 100 } }
+check(R.Reference(205) == 2800 and select(2, R.Reference(205)) == nil, "no usual: the Forge's last two days, 28s")
+check(R.Reference(206) == nil, "nothing known: nothing to look against")
+DAYS[205] = nil
 -- the reference is held to the Forge's last two days when they're lower
 DAYS[201] = { { 99, 3000, 200 }, { 100, 4600, 200 }, { 101, 4800, 200 } }
 check(R.Reference(201) == 4600, "the lowest of usual and the last two days, not before (got " .. tostring(R.Reference(201)) .. ")")

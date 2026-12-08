@@ -30,7 +30,7 @@ p = R.Plan({ L(2000, 20), L(3000, 30), L(5000, 200) }, 5000, { step = 1 })
 check(p and p.n == 50 and p.relist == 4999, "buys through 30s to relist under 50s (got " .. tostring(p and p.n) .. ")")
 
 -- a wall well under the usual price: still relisted under it, when that makes money
-p = R.Plan({ L(2000, 20), L(4000, 100) }, 5000, { step = 1 })
+p = R.Plan({ L(2000, 20), L(4000, 100), L(4500, 500) }, 5000, { step = 1 })
 check(p and p.relist == 3999 and p.profit == 20 * 3799 - 40000, "a wall at 40s of a 50s usual: relisted at 39s 99c (got " .. tostring(p and p.relist) .. ")")
 
 -- the owner's ladder, 10 at each price, usually 50s: buys 20s to 35s, relists under the 41s
@@ -42,9 +42,12 @@ check(bands(p) == "3500:50 4000:0 4500:30 5000:10 5500:0 6000:0", "the owner's l
 local none, why = R.Plan({ L(2000, 1), L(2100, 1), L(2200, 1), L(2300, 1), L(3500, 1), L(4100, 1), L(4200, 1), L(4500, 1), L(5000, 1) }, 5000, { step = 1, min = 10000 })
 check(none == nil and why == "small", "one at each price: makes under 1g (got " .. tostring(why) .. ")")
 
--- nobody under the usual price: relisted at it
+-- nobody else up to 120% of usual: relisted at the usual price, the parked ones not a price
+p = R.Plan({ L(2000, 20), L(6500, 200) }, 5000, { step = 1 })
+check(p and p.relist == 5000 and p.wall == nil and p.profit == 20 * 4750 - 40000 and bands(p) == "3500:20 4000:0 4500:0 5000:0 5500:0 6000:0", "no wall: relisted at the usual price")
+-- the next seller over usual but within 120%: relisted under them, over usual
 p = R.Plan({ L(2000, 20), L(6000, 200) }, 5000, { step = 1 })
-check(p and p.relist == 5000 and p.wall == nil and p.profit == 20 * 4750 - 40000 and bands(p) == "3500:20 4000:0 4500:0 5000:0 5500:0 6000:200", "no wall: relisted at the usual price")
+check(p and p.relist == 5999 and p.wall == 6000, "the next at 60s: relisted at 59s 99c (got " .. tostring(p and p.relist) .. ")")
 
 -- whole silver only: the step rounds the relist down
 p = R.Plan({ L(2000, 20), L(4550, 30) }, 5000, { step = 100 })
@@ -64,11 +67,21 @@ check(none == nil and why == "none", "a budget under one: none")
 local small, why2, plan = R.Plan({ L(2000, 20), L(4500, 30) }, 5000, { step = 1, min = 50000 })
 check(small == nil and why2 == "small" and plan and plan.profit == 45480, "under 5g: small, with the plan")
 
--- dearer than 70% of usual: never bought, however near the relist
-none, why = R.Plan({ L(3600, 20), L(6000, 100) }, 5000, { step = 1 })
-check(none == nil and why == "none", "36s of a 50s usual is not cheap: no plan")
-p = R.Plan({ L(3500, 20), L(6000, 100) }, 5000, { step = 1 })
-check(p and p.n == 20, "35s, exactly 70%, is")
+-- no share of usual says what's cheap: 40s of a 50s usual, with the rest at 48s, is bought
+p = R.Plan({ L(4000, 20), L(4800, 100) }, 5000, { step = 1 })
+check(p and p.n == 20 and p.relist == 4799, "40s under a 48s wall: bought (got " .. tostring(p and p.n) .. ")")
+-- each unit makes 10% on what it cost: a seller that wouldn't isn't bought up to relist a step higher, though the
+-- whole would make more (+5g 64s 70c against +4g 73s 80c)
+p = R.Plan({ L(2000, 20), L(4600, 10), L(5000, 100) }, 5000, { step = 1 })
+check(p and p.n == 20 and p.relist == 4599, "the 46s ones make under 10% at 49s 99c: not bought (got " .. tostring(p and p.n) .. ")")
+-- the edge: relisted at 24s 99c it nets 23s 74c, 10% over 21s 58c is 23s 73c 80, over 21s 59c 23s 74c 90
+p = R.Plan({ L(2158, 10), L(2500, 1000) }, 2500, { step = 1 })
+check(p and p.n == 10 and p.relist == 2499, "10% on what it cost: bought (got " .. tostring(p and p.n) .. ")")
+none, why = R.Plan({ L(2159, 10), L(2500, 1000) }, 2500, { step = 1 })
+check(none == nil and why == "none", "a copper over: under 10%, none")
+-- a seller that does make 10%, with nobody behind them to 120%: bought up, relisted at the usual price
+p = R.Plan({ L(2000, 20), L(4000, 100) }, 5000, { step = 1 })
+check(p and p.n == 120 and p.relist == 5000 and p.profit == 120 * 4750 - 440000, "the 40s ones bought too, relisted at 50s (got " .. tostring(p and p.n) .. ")")
 
 -- no usual price, nothing listed, junk listings
 check(R.Plan({ L(2000, 20) }, nil) == nil and select(2, R.Plan({ L(2000, 20) }, 0)) == "usual", "no usual price: none")
@@ -76,7 +89,8 @@ check(R.Plan({}, 5000) == nil and R.Plan(nil, 5000) == nil, "nothing listed: non
 p = R.Plan({ L(0, 5), L(2000, 0), L(2000, 20), { price = 2000 }, L(4500, 30) }, 5000, { step = 1 })
 check(p and p.n == 20, "listings with no price or quantity are skipped")
 
--- a wall just over what was paid: the cut leaves a loss, so none
-check(R.Plan({ L(2500, 1), L(2600, 1) }, 3600, { step = 1 }) == nil, "a wall at 72% of usual, 4% over the buy: none")
+-- a wall just over what was paid: the cut leaves a loss, so both are bought and relisted at the usual price
+p = R.Plan({ L(2500, 1), L(2600, 1) }, 3600, { step = 1 })
+check(p and p.n == 2 and p.relist == 3600, "a wall 4% over the buy: bought through, relisted at usual (got " .. tostring(p and p.n) .. ")")
 
 print(fails == 0 and "unit_resell_plan OK" or ("unit_resell_plan: " .. fails .. " failed"))

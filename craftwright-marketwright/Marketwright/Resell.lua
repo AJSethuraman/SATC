@@ -3,12 +3,19 @@
 -- appears like a flip opportunity", and on what to show: "daily sales and such works, current volume at or below x price
 -- and at or above x price, so we can see splits quickly. time to sell is less critical if it's selling quickly".
 --
+-- The listings decide; history only informs. The owner, 8 Dec 2026: "history is important but should not make
+-- decisions for us, we want notifications of good deals not good deals that pass a hundred hurtles". Until then a
+-- resell needed its lowest at 70% of usual, 5 days of usual price, 3 sales a day and supply not up on yesterday, and
+-- with the Forge's 3 days at most, next to nothing got through.
+--
 -- How it goes, at the auction house with resell on (off until you turn it on):
---   1. a sweep of the house's list sees an item's lowest at or under R.UNDER of its usual price, selling R.SELLS a day
---      or more by the Forge, its supply not up on yesterday (a real markdown is not a flip). It's searched next.
---   2. the search's listings are worked out (R.Plan): which of the cheap ones to buy, the price to relist at (under the
---      next seller's, never over the usual), and what that makes after the auction house's cut. Worth your least (1g
---      unless set) or more, it goes on the flips panel under Resell, with the flip sound and a chat line (once an item in R.SAY_EVERY).
+--   1. a sweep of the house's list sees an item's lowest at or under R.LOOK of what it's been. That only picks what to
+--      search (a sweep sees each item's lowest, not what's behind it). It's searched next.
+--   2. the search's listings are worked out (R.Plan): the cheap ones under the rest, the price to relist at (under the
+--      next seller's), and what that makes after the auction house's cut. Each unit bought makes R.EACH on what it cost
+--      or more, and the whole of it your least (1g unless set): it goes on the flips panel under Resell, with the flip
+--      sound and a chat line (once an item in R.SAY_EVERY). Sales a day, days of history, hours watched and supply
+--      against yesterday are in its tooltip, in yellow when they're thin.
 --   3. Buy on the panel gets the game's price for it, and a click pays: never bought dearer than the search found, or
 --      for more than relisting makes.
 -- Vendor flips come first: a resell is what the Buy button does when no vendor flip is waiting.
@@ -20,10 +27,13 @@ MW.Resell = R
 local S = R.S
 
 R.CUT = 0.05            -- the auction house's cut of a sale
-R.UNDER = 0.7           -- a sweep's lowest at or under this share of the usual price is searched
-R.SELLS = 3             -- a day, at least, by the Forge
-R.HRS = 6               -- hours of the Forge watching behind that
-R.USUAL_DAYS = 5        -- days behind the usual price, at least
+R.LOOK = 0.85           -- a sweep's lowest at or under this share of what it's been is searched: where to look only
+R.EACH = 0.10           -- each unit bought makes this share of what it cost, relisted, after the cut
+-- In yellow in the tooltip, never a reason to skip one:
+R.SELLS = 3             -- sales a day under this
+R.HRS = 6               -- hours of the Forge watching under this
+R.USUAL_DAYS = 5        -- days behind the usual price under this
+-- supply up on yesterday by more than the Index's move (10%)
 -- What's listed, counted in bands of the usual price: at or under 70% (what's bought), then every 10% to 120%;
 -- dearer than that isn't counted. Every 10%: the owner chose it over four wider bands, 8 Dec 2026, so the seller you
 -- relist under gets a line of its own. The owner, 8 Dec 2026: "ranges should be defined by some math or something for
@@ -52,14 +62,16 @@ local function Money(c) return F.Money(c) end
 ---------------------------------------------------------------------------------------------------------------------
 -- The figures
 
--- What an item usually sells for, held low: the lowest of its usual price (from R.USUAL_DAYS days or more) and the
--- Forge's middle price of its last two days; and the usual price by itself. nil when the usual price isn't known well
--- enough.
+-- What an item has been selling for, held low: the lowest of its usual price (from any days) and the Forge's middle
+-- price of its last two days; the usual price by itself (nil without one); and how many days that usual is from.
+-- nil when neither is known.
 function R.Reference(id)
   local H = MW.History
-  if not (H and H.Get) then return nil end
-  local usual, _, _, days = H.Get(id)
-  if not (usual and usual > 0 and (days or 0) >= R.USUAL_DAYS) then return nil end
+  local usual, days
+  if H and H.Get then
+    local u, _, _, d = H.Get(id)
+    if u and u > 0 then usual, days = u, d or 0 end
+  end
   local ref = usual
   local ds = MW.ForgeDays and MW.ForgeDays(id)
   if ds and ds[1] then
@@ -67,34 +79,37 @@ function R.Reference(id)
     for i = #ds, 1, -1 do
       local d = ds[i]
       if d[1] < last - 1 then break end
-      if d[2] and d[2] > 0 and d[2] < ref then ref = d[2] end
+      if d[2] and d[2] > 0 and (not ref or d[2] < ref) then ref = d[2] end
     end
   end
-  return ref, usual
+  if not ref then return nil end
+  return ref, usual, days
 end
 
--- More listed on the Forge's last day than the day before by over the Index's supply move (10%): the price is down
--- because supply is up, a markdown that stays, not a flip.
-function R.Oversupplied(id)
+-- How many more are listed on the Forge's last day than the day before, in % (down: under 0); nil when it can't
+-- tell.
+function R.Supply(id)
   local ds = MW.ForgeDays and MW.ForgeDays(id)
-  if not (ds and #ds >= 2) then return false end
+  if not (ds and #ds >= 2) then return nil end
   local t, y = ds[#ds], ds[#ds - 1]
-  if t[1] ~= y[1] + 1 or not (t[3] and y[3] and y[3] > 0) then return false end
-  local move = MW.Index and MW.Index.SUPPLY_MOVE or 10
-  return t[3] > y[3] * (1 + move / 100)
+  if t[1] ~= y[1] + 1 or not (t[3] and y[3] and y[3] > 0) then return nil end
+  return math.floor((t[3] - y[3]) * 100 / y[3] + 0.5)
 end
 
--- Whether a sweep's lowest is worth a search: the price it's held to (R.Reference), sales a day, the hours the Forge
--- watched, and the usual price; nil and why not.
+-- Supply up on yesterday by more than the Index's move (10%): maybe a markdown that stays, shown in yellow.
+function R.SupplyUp(move)
+  return move ~= nil and move > (MW.Index and MW.Index.SUPPLY_MOVE or 10)
+end
+
+-- Whether a sweep's lowest is worth a search: at or under R.LOOK of what it's been. The price it's held to
+-- (R.Reference) and what's known of it { usual, days, sold, hrs, supply }, none of which stops it; nil and why not.
 function R.Gate(id, low)
-  local ref, usual = R.Reference(id)
+  local ref, usual, days = R.Reference(id)
   if not ref then return nil, "usual" end
-  if not (low and low > 0 and low <= ref * R.UNDER) then return nil, "price" end
-  if not MW.ForgeSold then return nil, "sales" end
-  local sold, hrs = MW.ForgeSold(id)   -- both answers: "a and f()" keeps only the first
-  if not (sold and (hrs or 0) >= R.HRS and sold >= R.SELLS) then return nil, "sales" end
-  if R.Oversupplied(id) then return nil, "supply" end
-  return ref, sold, hrs, usual
+  if not (low and low > 0 and low <= ref * R.LOOK) then return nil, "price" end
+  local sold, hrs
+  if MW.ForgeSold then sold, hrs = MW.ForgeSold(id) end   -- both answers: "a and f()" keeps only the first
+  return ref, { usual = usual, days = days, sold = sold, hrs = hrs, supply = R.Supply(id) }
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -116,16 +131,16 @@ function R.Bands(ls, ref)
   return bands
 end
 
--- What to buy from a search's listings { price each, qty, own }, against the usual price ref. o: { step (the smallest
+-- What to buy from a search's listings { price each, qty, own }, against what it's been, ref. o: { step (the smallest
 -- price move, 1 or 100), budget (the most to spend), min (the least it must make), cut }.
--- Only what's listed at or under R.UNDER of ref is bought, cheapest first; what's dearer is the wall to sell under.
--- The relist price is the next seller's less a step, or ref when nobody's under it, however near what was paid: the
--- least it must make is what turns a thin one away. There was a floor at 85% of ref, and it threw out the owner's
--- ladder 20s, 21s, 22s, 23s, 35s, 41s... of a 50s usual, 50 bought and relisted at 40s 99c for +7g 37s; dropped 8 Dec
--- 2026. Of the ways to buy, the one that makes most. Your own listings are neither bought nor
--- undercut.
+-- The listings decide: bought cheapest first, relisted a step under the next seller (or at ref when nobody's left up
+-- to R.BANDS' top, 120% of ref: dearer than that is parked, not a price), and every unit bought makes R.EACH on what
+-- it cost or more after the cut, so it never buys up a seller just to relist a step over them. Of the ways to buy,
+-- the one that makes most. No share of ref says what's cheap: the owner's ladder 20s, 21s, 22s, 23s, 35s, 41s... of a
+-- 50s usual buys the 50 to 35s and relists at 40s 99c for +7g 37s, which a floor at 85% of ref threw out until 8 Dec
+-- 2026. Your own listings are neither bought nor undercut.
 -- Returns { n, cost, top (the dearest price paid), relist, net (each, after the cut), worth, profit, wall (the next
--- seller's price, nil if none under ref), ahead (cheap ones the budget left, cheaper than yours), ladder { price, qty },
+-- seller's price, nil if none to 120% of ref), ahead (cheap ones the budget left, cheaper than yours), ladder { price, qty },
 -- ref, bands = { { hi, qty } a band of R.BANDS: listed at or under hi and over the band before } }, or nil and why
 -- ("usual", "none", or "small" with the plan).
 function R.Plan(ls, ref, o)
@@ -144,19 +159,20 @@ function R.Plan(ls, ref, o)
   table.sort(levels, function(a, b) return a.price < b.price end)
   local budget = o.budget or math.huge
   local best, n, cost, ladder = nil, 0, 0, {}
+  local top = ref * R.BANDS[#R.BANDS]
   for k, lv in ipairs(levels) do
-    if lv.price > ref * R.UNDER then break end   -- not cheap: the wall, not a buy
+    if lv.price > top then break end   -- nothing dearer makes R.EACH, relisted at top or under: stop looking
     local take = lv.qty
     if cost + take * lv.price > budget then take = math.floor((budget - cost) / lv.price) end
     if take <= 0 then break end
     n, cost = n + take, cost + take * lv.price
     ladder[#ladder + 1] = { price = lv.price, qty = take }
     local nextLv = levels[k + 1]
-    local wall = nextLv and nextLv.price <= ref and nextLv.price or nil
+    local wall = nextLv and nextLv.price <= top and nextLv.price or nil
     local relist = math.floor((wall and (wall - step) or ref) / step) * step
     local net = math.floor(relist * (1 - cut))
     local profit = n * net - cost
-    if profit > 0 and (not best or profit > best.profit) then
+    if profit > 0 and lv.price * (1 + R.EACH) <= net and (not best or profit > best.profit) then
       local copy = {}
       for i, x in ipairs(ladder) do copy[i] = { price = x.price, qty = x.qty } end
       best = { n = n, cost = cost, top = lv.price, relist = relist, net = net, worth = n * net, profit = profit,
@@ -298,7 +314,7 @@ function R.Found(id, ls, kind)
     if not l.own and (l.price or 0) > 0 and (not low or l.price < low) then low = l.price end
   end
   local row = R.Row(id)
-  local ref, sold, hrs, usual = R.Gate(id, low)
+  local ref, known = R.Gate(id, low)
   if not ref then
     if row and not row.done then Apply(row, ls, row.plan and row.plan.ref or R.Reference(id)) F.Changed() end
     return
@@ -308,7 +324,7 @@ function R.Found(id, ls, kind)
     row = { kind = "resell", id = id }
     table.insert(S.rows, 1, row)
   end
-  row.sold, row.hrs, row.usual, row.done = sold, hrs, usual, nil
+  row.known, row.done = known, nil
   if not Apply(row, ls, ref) then F.Changed() return end
   if not was then R.Alert(row) end
   -- vendor flips first: a resell is the one a press buys only when no vendor flip is
@@ -392,12 +408,18 @@ function R.TipLines(row)
   local out = {}
   local function add(l, r, tone) out[#out + 1] = { l, r, tone } end
   if p then
-    -- what it usually sells for, and how sure that is
-    local usual = row.usual or p.ref
+    -- what it's been selling for, and how sure that is: in yellow when thin, never a reason it isn't shown
+    local k = row.known or {}
+    local usual = k.usual or p.ref
     add("Usual", Money(usual))
     if p.ref < usual then add("Last 2 days", Money(p.ref), "warn") end
-    if row.sold then add("Sells a day", tostring(math.floor(row.sold + 0.5))) end
-    if row.hrs then add("Watched", math.floor(row.hrs + 0.5) .. " h") end
+    if k.days then add("History", k.days .. (k.days == 1 and " day" or " days"), k.days < R.USUAL_DAYS and "warn" or nil) end
+    if k.sold then add("Sells a day", tostring(math.floor(k.sold + 0.5)), k.sold < R.SELLS and "warn" or nil)
+    else add("Sells a day", "not known", "warn") end
+    if k.hrs then add("Watched", math.floor(k.hrs + 0.5) .. " h", k.hrs < R.HRS and "warn" or nil) end
+    if k.supply then
+      add("Listed vs yesterday", (k.supply > 0 and "+" or "") .. k.supply .. "%", R.SupplyUp(k.supply) and "warn" or nil)
+    end
     -- what's listed, in bands of that price
     for i, b in ipairs(p.bands or {}) do
       local lo = p.bands[i - 1]
@@ -408,12 +430,12 @@ function R.TipLines(row)
     end
     -- the buy, and whether it's worth it
     add("Buy " .. p.n, Money(p.cost))
-    add("Relist at", Money(p.relist))
+    add("Relist at", Money(p.relist), p.relist > usual and "warn" or nil)
     add("Profit", "+" .. Money(p.profit), "good")
     if p.cost > 0 then add("Return", math.floor(p.profit * 100 / p.cost + 0.5) .. "%") end
     if (p.ahead or 0) > 0 then add("Cheaper than yours", tostring(p.ahead), "warn") end
-    if row.sold and row.sold > 0 then
-      local days = (p.n + (p.ahead or 0)) / row.sold
+    if k.sold and k.sold > 0 then
+      local days = (p.n + (p.ahead or 0)) / k.sold
       add("Days to sell", days < 10 and ("%.1f"):format(days) or tostring(math.floor(days + 0.5)))
     end
   end
@@ -463,8 +485,8 @@ function R.Slash(msg)
   local arg = strtrim(((msg or ""):gsub("^resell", "")))
   if not F.DB() then return end
   if arg == "on" or arg == "off" then R.SetOn(arg == "on") end
-  F.Say("resell: " .. (R.On() and ("on, " .. R.Words()) or "off") .. ". Stackables far under their usual price, "
-    .. "bought to list again nearer it. /mw resell on, off")
+  F.Say("resell: " .. (R.On() and ("on, " .. R.Words()) or "off") .. ". Stackables listed cheap under the rest, "
+    .. "bought to list again under the next seller. /mw resell on, off")
 end
 
 if MW.OnLook then
