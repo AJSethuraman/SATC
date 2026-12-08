@@ -87,7 +87,11 @@ end
 -- Queue something to send, unless it's on its way already. If part of it went out before someone asked (they
 -- missed that part: they've just logged in), it goes again once it's done, from the start, rather than starting over
 -- now for everyone else.
-local function Queue(kind, key, make, scanAt, urgent)
+-- urgent: true goes ahead of everything but what's urgent already (small, and wanted now: a hello, "I collect");
+-- "soon" goes behind those and ahead of the rest (the Forge's figures: a few hundred messages, and a guildmate who logs
+-- off before the sales counts ahead of them are out never gets them. 8 Dec 2026: a hello had queued about 55 sets of
+-- counts, some 40 minutes of sending, and the figures went to the back). done(): called once the last of it is sent.
+local function Queue(kind, key, make, scanAt, urgent, done)
   if not On() or (MW.On and not MW.On()) then return end   -- Marketwright turned off: nothing of ours goes out
   local g = Queued(key)
   if g then
@@ -104,14 +108,14 @@ local function Queue(kind, key, make, scanAt, urgent)
   local body = kind .. data
   outId = outId % 9999 + 1
   local total = math.ceil(#body / PIECE)
-  groups[outId] = { kind = kind, key = key, scanAt = scanAt, sent = 0, urgent = urgent }
+  groups[outId] = { kind = kind, key = key, scanAt = scanAt, sent = 0, urgent = urgent, done = done }
   -- something small and wanted now goes ahead of a set of prices on its way (pieces can mix: each has its id)
   local at = #queue + 1
   if urgent then
     at = 1
     while queue[at] do
       local g = groups[tonumber(queue[at]:match("^(%d+):"))]
-      if not (g and g.urgent) then break end
+      if not (g and (g.urgent == true or (urgent == "soon" and g.urgent))) then break end
       at = at + 1
     end
   end
@@ -165,7 +169,12 @@ local function Pump()
       g.sent = tonumber(i)
       if i == total then
         groups[tonumber(id)] = nil
-        if g.again then Queue(g.kind, g.key, g.again, g.scanAt, g.urgent) end
+        if g.again then
+          Queue(g.kind, g.key, g.again, g.scanAt, g.urgent, g.done)
+        elseif g.done then
+          local ok, err = pcall(g.done)
+          if not ok then I.Log("sync: %s", tostring(err)) end
+        end
       end
     end
   end
@@ -241,12 +250,14 @@ end
 --   Sync.Register(kind, fn)    fn(sender, text) for each message of that kind (one letter; S P D H h are taken)
 --   Sync.Send(kind, key, make) sends make()'s text to the guild, ahead of any prices on their way; one per key at once
 --   Sync.SendLater(kind, key, make)   the same, after them
+--   Sync.SendSoon(kind, key, make, done)   the same, ahead of them and behind what Sync.Send sent; done() once it's out
 --   Sync.OnHello(fn)           fn(sender) when a guildmate says hello on logging in: they may lack what you have
 local custom, helloFns = {}, {}
 function Sync.Register(kind, fn) custom[kind] = fn end
 function Sync.Send(kind, key, make) Queue(kind, kind .. "@" .. key, make, nil, true) end
 -- the same, behind whatever is waiting already (a held scan for the Forge's collector: big, and in no hurry)
 function Sync.SendLater(kind, key, make) Queue(kind, kind .. "@" .. key, make) end
+function Sync.SendSoon(kind, key, make, done) Queue(kind, kind .. "@" .. key, make, nil, "soon", done) end
 function Sync.OnHello(fn) helloFns[#helloFns + 1] = fn end
 function Sync.On() return On() and true or false end
 

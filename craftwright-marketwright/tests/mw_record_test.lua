@@ -40,6 +40,7 @@ local register = MW.Sync.Register
 MW.Sync.Register = function(kind, fn) HANDLER[kind] = fn return register(kind, fn) end
 MW.Sync.Send = function(kind, key, make) SENT[#SENT + 1] = { kind = kind, key = key, text = make(), urgent = true } end
 MW.Sync.SendLater = function(kind, key, make) SENT[#SENT + 1] = { kind = kind, key = key, text = make() } end
+MW.Sync.SendSoon = function(kind, key, make, done) SENT[#SENT + 1] = { kind = kind, key = key, text = make(), soon = true, done = done } end
 MW.Sync.On = function() return true end
 FireEvent("ADDON_LOADED", "Marketwright")
 MarketwrightDB.autoScan = false
@@ -298,7 +299,15 @@ R.Reset()
 SENT = {}
 HANDLER.f("Mate", key .. "\t0")
 local F = sent("F")
-check(#F == 1 and not F[1].urgent, "a guildmate with none: the figures go, behind anything else waiting")
+check(#F == 1 and F[1].soon and not F[1].urgent, "a guildmate with none: the figures go, ahead of the prices and counts waiting")
+local function logged(text)
+  for _, l in ipairs(MW.LogLines()) do if tostring(type(l) == "table" and (l.text or l[2] or l[1]) or l):find(text, 1, true) then return true end end
+  return false
+end
+check(logged("the Forge's figures sent to the guild (Mate asked)") and not logged("the Forge's figures are out to the guild"),
+  "the log says they're on their way, and not yet that they're out")
+F[1].done()
+check(logged("the Forge's figures are out to the guild, all of them"), "and says so once the last of them is sent")
 check(F[1] and F[1].text == key .. "\t" .. T .. "\n2589,412.4,32,0.2\n3000,10,5\n3001,7,5,0,1234,9\n3002,8,5,0.5,100,20",
   "the market, the time, and each item watched 2 hours (got " .. tostring(F[1] and F[1].text) .. ")")
 HANDLER.f("Mate", key .. "\t" .. T)

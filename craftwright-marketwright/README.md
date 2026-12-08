@@ -45,7 +45,8 @@ Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\Ad
     the Forge says it has (`MarketwrightBrain.acked`, for that outbox's `id`). Everyone else holds their last 10
     scans (`MarketwrightDB.held`) and sends them to a collector over guild sync, oldest first, dropping each once
     the collector says it has it. Three new sync kinds through `Sync.Register`: `K` "I collect", `X` a held scan,
-    `x` "got it"; older copies ignore them. `Sync.SendLater` queues behind what's waiting. The item tooltip shows
+    `x` "got it"; older copies ignore them. `Sync.SendLater` queues behind what's waiting, `Sync.SendSoon` ahead of that and
+    behind what `Sync.Send` sent. The item tooltip shows
     the Forge's count when it has one ("Forge: about 412 a day, 9 days", re-posted, taken down).
     Marketwright 1.1.1: feedback, `/mw feedback <text>`. A guildmate's note, with their add-on versions, is held
     (`MarketwrightDB.notes`, at most 20) and sent to a collector when one is heard, as `B` "t, by, versions, text";
@@ -80,7 +81,8 @@ Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\Ad
     hundreds a minute while nothing leaves), and counts searches by price, not by the seller names on a row,
     which change between searches. `forge/backtest.py` sets its figures beside the searches and your own sales.
     The collector shares the Forge's figures with the guild: a guildmate says what it has (`f`, on hearing
-    `K`), the collector sends its own when newer (`F`, items watched 2 hours or more), kept in
+    `K`), the collector sends its own when newer (`F`, items watched 2 hours or more, ahead of the prices and sales
+    counts waiting: `/mw log` says when they're queued and when the last of them is out), kept in
     `MarketwrightDB.forge` and set aside after 3 days (`MW.FORGE_STALE`). A timing log for lag: after each
     sweep `/mw log` has "sweep work: pages, rows a page, ms in all, worst page", by who did the work
     (`MW.SweepWork`, the labels given to `MW.OnLook` and `MW.OnBrowseAll`).

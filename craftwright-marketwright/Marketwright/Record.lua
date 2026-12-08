@@ -446,8 +446,12 @@ local function GotForgeAsk(sender, text)
   if not mine or mine <= tonumber(at) then return end
   local t = Record.ForgeText()
   if not t then return end
-  -- one on its way per brain: everyone in the guild hears it, so a second asker needs nothing more
-  S.SendLater(K_FORGE, key .. "@" .. math.floor(mine), function() return t end)
+  -- one on its way per brain: everyone in the guild hears it, so a second asker needs nothing more. Ahead of the
+  -- prices and sales counts waiting to go (Sync.SendSoon): behind 40 minutes of those, 8 Dec 2026, a guildmate who
+  -- logged off first never got them. The second line in /mw log is the one that says they went.
+  (S.SendSoon or S.SendLater)(K_FORGE, key .. "@" .. math.floor(mine), function() return t end, function()
+    I.Log("record: the Forge's figures are out to the guild, all of them")
+  end)
   I.Log("record: the Forge's figures sent to the guild (%s asked)", Short(sender))
 end
 
