@@ -71,7 +71,21 @@ def scans_text(pts):
     return ','.join(out)
 
 
+def listed_text(ns):
+    """How many each of an item's scans had listed, beside `s` (MW.ForgeScans): "n1,n2,,n4", one for each of `s`'s
+    scans in the same order, left empty when it's the same as the scan before or not known."""
+    out, prev = [], None
+    for n in ns:
+        n = None if n is None else int(n)
+        out.append('' if n is None or n == prev else str(n))
+        if n is not None:
+            prev = n
+    return ','.join(out)
+
+
 def _field(k, v):
+    if k == 'sn':
+        return _lua_value(listed_text(v))
     if k == 's':
         return _lua_value(scans_text(v))
     if k == 'h':
@@ -115,6 +129,9 @@ def text(store, account, now=None, market=None, pc=None):
         for i, pts in export.scans(store, mk).items():
             if i in stats and pts:
                 stats[i]['s'] = pts
+        for i, pts in export.scan_listed(store, mk).items():
+            if i in stats and pts and any(n is not None for _t, n in pts):
+                stats[i]['sn'] = [n for _t, n in pts]
         # what a vendor pays, as the latest scan read it, since when, and before: vendor flips buy on no higher price
         for i, (sell, since, before) in vendor.items():
             if i in stats:

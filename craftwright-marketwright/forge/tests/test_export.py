@@ -54,7 +54,7 @@ def test_each_scans_price_of_the_last_two_days(tmp_path):
          + fx.our_scan(3, t0 + 100, [(2589, 5, 305, 4)] * 2)           # yesterday
          + fx.our_scan(5, t0 + DAY + 600, [(2589, 5, 350, 4)] * 2)     # today, three scans
          + fx.our_scan(7, t0 + DAY + 1800, [(2589, 5, 350, 4)] * 2)
-         + fx.our_scan(9, t0 + DAY + 4200, [(2589, 5, 220, 4)] * 2)
+         + fx.our_scan(9, t0 + DAY + 4200, [(2589, 5, 220, 4)] * 3)   # and more listed: 15
          + [fx.all_sold(11, t0 - 100, item=99)])
     st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
     mk = export.busiest(st)
@@ -64,6 +64,9 @@ def test_each_scans_price_of_the_last_two_days(tmp_path):
     assert got['items']['2589']['scans'] == [list(p) for p in pts]
     line = next(l for l in brain.text(st, 'ACC', now=t0 + DAY + 5000).splitlines() if l.strip().startswith('[2589]'))
     assert ('s = "%d:61,1448:70,1468:,1508:44"' % (t0 + 100)) in line
+    # how many each of those scans had up, beside them: the supply every few hours
+    assert export.scan_listed(st, mk)[2589] == [(t, n) for (t, _p), n in zip(pts, [10, 10, 10, 15])]
+    assert 'sn = "10,,,15"' in line
 
 
 def test_scans_text():
@@ -71,6 +74,14 @@ def test_scans_text():
     assert brain.scans_text([]) == ''
     # minutes after the first scan, and a price left out when it's the same as the scan before
     assert brain.scans_text([(6000, 50), (6600, 50), (7200, 55), (7290, 50)]) == '6000:50,10:,20:55,21:50'
+
+
+def test_listed_text():
+    import brain
+    assert brain.listed_text([]) == ''
+    # one for each scan, left empty when it's the same as the scan before or not known
+    assert brain.listed_text([350, 350, 220, None, 220, 400]) == '350,,220,,,400'
+    assert brain.listed_text([None, 10]) == ',10'
 
 
 def test_a_day_of_reloads_cant_swell_the_brain(tmp_path):

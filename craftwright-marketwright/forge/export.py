@@ -6,6 +6,7 @@ its usual price, and how many are listed, now and each day. The job `market` (re
     text(store, now=None)   -> the same, as JSON squeezed with zlib and written in base64 on one line
     supply(store, market)   -> { id: (listed, listed_t, daily) }: what market() adds, and the brain carries (brain.py)
     scans(store, market)    -> { id: [(t, typical), ...] }: each full scan's price of it, the last SCAN_DAYS days
+    scan_listed(store, market) -> { id: [(t, listed), ...] }: how many each of those scans had up, the same scans
 
 `listed` is from the newest full scan that had the item; sweeps are left out of it, since a sweep's count wobbles by
 hundreds a minute (analyze.py, Runecloth, 6 Dec 2026). A day's typical and listed are the middle of that day's scans.
@@ -69,7 +70,20 @@ def scans(store, market=None, now_day=None):
     { id: [(t, typical), ...] }, oldest first, the newest SCAN_CAP. A day's middle hides its path: on 7 Dec 2026 Vulture
     Gizzard's middle was 3g 50s and its last scan 2g 19s, and nothing said which was the odd one (the owner: "if the
     price truly seemed to be 3.5g at one point, spikes, smoothing, etc is the kind of data is potentially useful")."""
-    sql = 'SELECT si.t, si.id, si.typical FROM scan_items si'
+    return {i: [(t, typ) for t, typ, _n in pts] for i, pts in _scan_rows(store, market, now_day).items()}
+
+
+def scan_listed(store, market=None, now_day=None):
+    """How many of each item every scan scans() keeps had listed: { id: [(t, listed), ...] }, the same scans in the same
+    order (listed None where the scan didn't say). The supply beside the price, every few hours (the owner, 8 Dec 2026:
+    "it wouldn't be a bad idea to just show graphs like we would every few hours where we can with the supply side
+    too"); a day's middle (supply) hides a pile posted and bought in an afternoon."""
+    return {i: [(t, n) for t, _typ, n in pts] for i, pts in _scan_rows(store, market, now_day).items()}
+
+
+def _scan_rows(store, market=None, now_day=None):
+    """{ id: [(t, typical, listed), ...] }, the scans that scans() and scan_listed() are of."""
+    sql = 'SELECT si.t, si.id, si.typical, si.listed FROM scan_items si'
     args = ()
     if market:
         sql += " JOIN scans s ON s.by = si.by AND s.t = si.t AND s.kind = 's' WHERE s.market = ?"
@@ -80,10 +94,10 @@ def scans(store, market=None, now_day=None):
     last = now_day if now_day is not None else max(r[0] for r in rows) // DAY
     since = (last - SCAN_DAYS + 1) * DAY
     out = defaultdict(dict)
-    for t, i, typical in rows:
+    for t, i, typical, listed in rows:
         if since <= t < (last + 1) * DAY:
-            out[i][t] = typical      # two copies of one scan (a guildmate's passed on twice) count once
-    return {i: sorted(pts.items())[-SCAN_CAP:] for i, pts in out.items()}
+            out[i][t] = (typical, listed)      # two copies of one scan (a guildmate's passed on twice) count once
+    return {i: [(t, typ, n) for t, (typ, n) in sorted(pts.items())[-SCAN_CAP:]] for i, pts in out.items()}
 
 
 def busiest(store):
