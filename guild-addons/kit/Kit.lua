@@ -787,6 +787,10 @@ function Kit.ThemesShown() return picker and picker:IsShown() or false end
 -- angle and whether it's hidden go there, as minimapAngle and minimapHide), onLeft, onRight, tip(GameTooltip) }.
 -- The house way: left click opens the main window, right click turns the add-on on or off, shift-click previews
 -- (the add-on checks IsShiftKeyDown in onLeft), drag moves it.
+-- o.icon (and o.iconSize, 20 if not given) puts a picture on the disc in place of the letter: the game's own round
+-- minimap art (Interface\Minimap\Tracking\...), already a circle on a clear ground, so it needs no mask. A square
+-- spell icon would show its corners past the ring. If the game won't take the texture, the letter shows instead,
+-- so the button is never an empty disc. b.icon is the picture when it shows; b.letter is there either way.
 
 function Kit.MinimapButton(o)
   if not (Minimap and CreateFrame) then return nil end
@@ -809,11 +813,26 @@ function Kit.MinimapButton(o)
   b.ring:SetSize(53, 53)
   b.ring:SetPoint("TOPLEFT")
   b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
-  -- the add-on's letter in the middle of the disc, in the theme's accent; it sinks a pixel while pressed
+  -- the add-on's icon, or its letter in the theme's accent, in the middle of the disc; it sinks a pixel while pressed
   b.letter = Kit.Text(b, "GameFontNormal", 18, "CENTER", T.accent)
-  local function Seat(dx, dy) b.letter:ClearAllPoints() b.letter:SetPoint("CENTER", b.bg, "CENTER", dx, dy) end
-  Seat(0, 0)
   Kit.Fit(b.letter, o.letter)
+  if o.icon then
+    local tex = b:CreateTexture(nil, "ARTWORK")
+    tex:SetSize(o.iconSize or 20, o.iconSize or 20)
+    local set, took = pcall(tex.SetTexture, tex, o.icon)
+    if set and took ~= false then
+      b.icon = tex
+      b.letter:Hide()
+    else
+      tex:Hide()
+    end
+  end
+  local function Seat(dx, dy)
+    local face = b.icon or b.letter
+    face:ClearAllPoints()
+    face:SetPoint("CENTER", b.bg, "CENTER", dx, dy)
+  end
+  Seat(0, 0)
   b:SetScript("OnMouseDown", function() Seat(1, -1) end)
   b:SetScript("OnMouseUp", function() Seat(0, 0) end)
   local function Place()
