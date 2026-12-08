@@ -19,6 +19,20 @@ function Minimap:GetCenter() return 1800, 900 end
 function Minimap:GetEffectiveScale() return 1 end
 function GetCursorPosition() return 1800, 1000 end
 function GetMinimapShape() return "ROUND" end
+-- the minimap button's textures say what file they were given (the stubs' SetTexture keeps nothing)
+local MakeFrame = CreateFrame
+function CreateFrame(kind, name, ...)
+  local f = MakeFrame(kind, name, ...)
+  if name == "MarketwrightMinimapButton" then
+    local make = f.CreateTexture
+    f.CreateTexture = function(self, ...)
+      local t = make(self, ...)
+      t.SetTexture = function(tex, file) tex.file = file end
+      return t
+    end
+  end
+  return f
+end
 
 for _, f in ipairs({ "Marketwright.lua", "Restore.lua", "Kit.lua", "AH.lua", "Inventory.lua", "Sync.lua", "Recipes.lua", "Crafters.lua", "History.lua", "Charts.lua", "Flips.lua", "FlipsPanel.lua", "Settings.lua" }) do
   assert(loadfile(MW_ROOT .. "/" .. f))("Marketwright", {})
@@ -180,6 +194,10 @@ check(MW.On(), "/mw on")
 -- the minimap button
 local mb = _G.MarketwrightMinimapButton
 check(mb and mb:IsShown(), "a minimap button")
+-- a stack of gold coins, the game's own round minimap art for the auctioneer, in place of the letter (8 Dec 2026)
+check(mb.icon and mb.icon.file == "Interface\\Minimap\\Tracking\\Auctioneer", "the minimap button shows the coins (got "
+  .. tostring(mb.icon and mb.icon.file) .. ")")
+check(mb.icon and mb.icon:IsShown() and not mb.letter:IsShown(), "the coins, not the letter")
 SlashCmdList.MARKETWRIGHT("minimap")
 check(db.minimapHide and not mb:IsShown(), "/mw minimap hides it")
 SlashCmdList.MARKETWRIGHT("minimap")

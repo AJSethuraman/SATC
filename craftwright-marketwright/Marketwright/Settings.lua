@@ -340,7 +340,8 @@ function Set.Shown() return win and win:IsShown() or false end
 function Set.Minimap()
   if not mini then
     mini = Kit.MinimapButton({
-      name = "MarketwrightMinimapButton", letter = "M", angle = 210,
+      -- a stack of gold coins, the game's own round minimap art for the auctioneer (file 136452 in this client)
+      name = "MarketwrightMinimapButton", letter = "M", icon = "Interface\\Minimap\\Tracking\\Auctioneer", angle = 210,
       store = function() return DB() end,
       onLeft = function() Set.Toggle() end,
       onRight = function() MW.SetOn(not MW.On()) Set.Sync() end,
