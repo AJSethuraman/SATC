@@ -235,6 +235,26 @@ end
 -- Whether the vendor price was read from the game this session, not only remembered: nothing is bought without it.
 function F.SellFresh(id) return F.Refused(id) or fresh[id] == true end
 
+-- Whether a vendor price is in doubt, and why, so it's never suggested as a flip or bought on: nil when it isn't.
+--   "market": the item usually sells for well under it (the Forge's usual, F.DOUBT_UNDER). If a vendor really paid
+--     that, players would buy every one listed under it, so the price is wrong. Bottled Screams on 7 Dec 2026: 1,433
+--     listed at 99s 85c and up, usually 1g 21s, against a remembered 2g 50s. It was suggested anyway, and the owner:
+--     "the problem is the sale sure but it's also the fact that it was ever suggested".
+--   "vendor": a vendor visit sold it with others and the gold came up short, so which one paid less isn't known. Cleared
+--     once a sale with it in pays in full, or after F.DOUBT_DAYS (the market check still stands then).
+F.DOUBT_UNDER = 0.85
+F.DOUBT_DAYS = 7
+function F.Doubt(id, sell)
+  local d = DB()
+  local since = d and d.vendorDoubt and d.vendorDoubt[id]
+  if since and (since == true or GetServerTime() - since < F.DOUBT_DAYS * 86400) then return "vendor" end
+  local items = MW.ForgeItems and MW.ForgeItems()
+  local e = items and items[id]
+  local usual, sold = type(e) == "table" and tonumber(e.usual), type(e) == "table" and tonumber(e.sold)
+  if sell and sell > 0 and usual and usual > 0 and (sold or 0) >= 1 and usual < sell * F.DOUBT_UNDER then return "market" end
+  return nil
+end
+
 -- Vendor prices the game hasn't given this session: asked for a few at a time (all at once, the game drops most), and
 -- kept as they come in. done() runs once some have come in and the asking has gone quiet.
 function F.WantSellPrice(id, done)
@@ -393,6 +413,13 @@ function F.FindFlips(done)
           out.unknown = out.unknown + 1
           out.asked = out.asked + 1
           F.WantSellPrice(id, F.FlipPricesIn)
+        elseif F.Doubt(id, sell) then
+          out.doubted = (out.doubted or 0) + 1
+          S.doubtSaid = S.doubtSaid or {}
+          if not S.doubtSaid[id] then
+            S.doubtSaid[id] = true
+            Log("flips: %s left out, its vendor price %s is in doubt (%s)", F.ItemName(id), Money(sell), F.Doubt(id, sell))
+          end
         elseif F.FlipFloor(stack == 1) then
           cand[id] = { sell = sell, low = low, at = at, single = stack == 1 }
         end
@@ -919,6 +946,7 @@ function F.FlipLive(row, kind, ls, go, quiet)
   -- the price from the game this session, or nothing is under it: a remembered one cost the owner gold, 7 Dec 2026
   local sell = F.SellFresh(row.id) and F.SellPrice(row.id) or 0
   if sell == 0 and not F.Refused(row.id) then F.WantSellPrice(row.id, F.FlipPricesIn) end
+  if sell > 0 and F.Doubt(row.id, sell) then sell = 0 end   -- never bought on a vendor price in doubt
   row.sell = sell
   local live = { at = GetTime(), kind = kind, n = 0, cost = 0, auctions = {}, ladder = {} }
   local floor, small = F.FlipFloor(true) or math.huge, 0   -- gear: each auction a click
@@ -1435,67 +1463,144 @@ function F.PumpSelling()
   F.Changed()
 end
 
--- Sold at a vendor, by any means (the Sell button, a right-click, another add-on): a held flip's count in your bags
--- went down while the vendor's open and your money went up by about what the vendor pays. Counted then.
+-- Sold at a vendor, by any means (the Sell button, a right-click, another add-on): what left your bags while the
+-- vendor's open, and the gold that came in, judged together once both have been still a moment (F.WATCH_SETTLE).
+-- Everything in your bags is counted, not only the flips: on 5 Dec 2026 17 Bottled Screams went in a burst of about 150
+-- stacks, the junk's gold covered for them, and a vendor paying a fifth of what was said was never noticed.
+F.WATCH_SETTLE = 1.5
 local watch
+local function BagCounts(held)
+  local n = {}
+  if C_Container and C_Container.GetContainerNumSlots then
+    for bag = 0, NUM_BAG_SLOTS or 4 do
+      for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+        local info = C_Container.GetContainerItemInfo(bag, slot)
+        if info and info.itemID then n[info.itemID] = (n[info.itemID] or 0) + (info.stackCount or 1) end
+      end
+    end
+  end
+  for id in pairs(held) do n[id] = F.Count(id) end
+  return n
+end
+-- What a vendor is said to pay for one: the flips' figure for what could be a flip, else the game's own.
+local function Said(id, held)
+  local d = DB()
+  if held[id] or (d and d.sellPrices and d.sellPrices[id]) then return F.SellPrice(id) end
+  return C_Item and C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(id)) or nil
+end
 function F.FlipWatchStart()
   local _, held = F.FlipBook()
-  watch = { money = GetMoney(), n = {} }
-  for id in pairs(held) do watch.n[id] = F.Count(id) end
+  watch = { money = GetMoney(), n = BagCounts(held) }
+end
+-- A repair at the vendor takes gold for nothing that left the bags: whatever's being judged then isn't judged.
+if hooksecurefunc then
+  pcall(hooksecurefunc, "RepairAllItems", function() if watch and watch.batch then watch.batch.mixed = true end end)
 end
 function F.FlipWatch()
   if not (watch and S.merchant) then return end
   local _, held = F.FlipBook()
-  local gone, expect = {}, 0
-  for id, before in pairs(watch.n) do
-    local now = F.Count(id)
-    if now < before and held[id] then
-      local sell = F.SellPrice(id) or 0
-      gone[id] = { n = before - now, sell = sell }
-      expect = expect + (before - now) * sell
-    end
-    watch.n[id] = now
-  end
+  local now = BagCounts(held)
   local money = GetMoney()
-  local gained = money - watch.money
-  if not next(gone) then
-    if gained >= 0 then watch.money = money end
-    return
-  end
+  local b = watch.batch or { gone = {}, gained = 0 }
+  local moved = money ~= watch.money
+  b.gained = b.gained + money - watch.money
   watch.money = money
-  -- one item sold and the money came up short: the vendor's price is believed, for that item, and the sale counted at it
-  local only, k = nil, 0
-  for id in pairs(gone) do only, k = id, k + 1 end
-  local d = DB()
-  if k == 1 and d and gained > 0 and expect > 0 and gained < expect * 0.9 then
-    local g = gone[only]
-    local each = math.floor(gained / g.n)
-    d.vendorPaid = d.vendorPaid or {}
-    d.vendorPaid[only] = each
-    local say = F.ItemName(only) .. ": the vendor paid " .. Money(each) .. " each, not " .. Money(g.sell) .. ". Flips use " .. Money(each) .. " now."
-    Log("vendor paid %s for %s, not %s", Money(each), F.ItemName(only), Money(g.sell))
-    F.Msg(say, "bad")
-    F.Say(say)
-    S.flips = nil
-    g.sell, expect = each, each * g.n
+  for id, before in pairs(watch.n) do
+    local n = now[id] or 0
+    if n < before then b.gone[id] = (b.gone[id] or 0) + before - n moved = true
+    elseif n > before then b.mixed, moved = true, true end   -- bought or bought back: the gold isn't only sales
   end
+  for id in pairs(now) do if not watch.n[id] then b.mixed, moved = true, true end end
+  watch.n = now
+  if moved then b.at = GetTime() watch.batch = b end
+end
+
+-- A sale, judged once it's still: one item that came up short is believed at what it paid; several that came up short
+-- are none of them flips until one sells in full; held flips are booked at the gold that came in.
+local function Judge(b)
+  local d = DB()
+  if not (d and next(b.gone)) then return end
+  local _, held = F.FlipBook()
+  local expect, flips, kinds, only, unknown = 0, {}, 0, nil, false
+  for id, n in pairs(b.gone) do
+    local sell = Said(id, held)
+    if not sell then unknown = true sell = 0 end
+    flips[id] = { n = n, sell = sell }
+    expect = expect + n * sell
+    kinds, only = kinds + 1, id
+  end
+  local gained = b.gained
+  local judged = not (b.mixed or unknown) and expect > 0 and gained > 0
+  if judged and gained < expect * 0.9 then
+    if kinds == 1 and (held[only] or (d.sellPrices and d.sellPrices[only])) then
+      local g = flips[only]
+      local each = math.floor(gained / g.n)
+      d.vendorPaid = d.vendorPaid or {}
+      d.vendorPaid[only] = each
+      local say = F.ItemName(only) .. ": the vendor paid " .. Money(each) .. " each, not " .. Money(g.sell) .. ". Flips use " .. Money(each) .. " now."
+      Log("vendor paid %s for %s, not %s", Money(each), F.ItemName(only), Money(g.sell))
+      F.Msg(say, "bad")
+      F.Say(say)
+      S.flips = nil
+    elseif kinds > 1 then
+      -- which paid less isn't known: what could be a flip waits until it sells in full
+      local names = {}
+      d.vendorDoubt = d.vendorDoubt or {}
+      for id in pairs(flips) do
+        if held[id] or (d.sellPrices and d.sellPrices[id]) then
+          d.vendorDoubt[id] = GetServerTime()
+          names[#names + 1] = F.ItemName(id)
+        end
+      end
+      table.sort(names)
+      Log("vendor short: paid %s for what was said to pay %s, %d kinds", Money(gained), Money(expect), kinds)
+      if #names > 0 then
+        local list = #names > 4 and (table.concat(names, ", ", 1, 4) .. " and " .. (#names - 4) .. " more") or table.concat(names, ", ")
+        local say = "A vendor paid " .. Money(gained) .. " for what was said to pay " .. Money(expect) .. ". Not flips until they sell in full: " .. list .. "."
+        F.Msg(say, "bad")
+        F.Say(say)
+        S.flips = nil
+      end
+    end
+  elseif judged and gained >= expect * 0.98 and d.vendorDoubt then
+    for id in pairs(flips) do
+      if d.vendorDoubt[id] then
+        d.vendorDoubt[id] = nil
+        Log("vendor paid in full for %s: no longer in doubt", F.ItemName(id))
+        S.flips = nil
+      end
+    end
+  end
+  -- held flips sold: booked at the gold that came in, shared by what each was said to pay, never more than said. Gold
+  -- under half of it: not sold to the vendor (mailed, banked, destroyed), so not booked.
   if expect > 0 and gained >= expect * 0.5 then
+    local share = math.min(1, gained / expect)
     local made, units, got = 0, 0, 0
-    for id, g in pairs(gone) do
-      local m, bn, bgot = F.FlipNoteSold(id, g.n, g.n * g.sell)
-      if m then made, units, got = made + m, units + bn, got + bgot end   -- what was flips: the rest isn't the book's
+    for id, g in pairs(flips) do
+      if held[id] then
+        local m, bn, bgot = F.FlipNoteSold(id, g.n, math.floor(g.n * g.sell * share + 0.5))
+        if m then made, units, got = made + m, units + bn, got + bgot end   -- what was flips: the rest isn't the book's
+      end
     end
     S.flipSold = S.flipSold or { units = 0, got = 0, made = 0 }
     S.flipSold.units, S.flipSold.got, S.flipSold.made = S.flipSold.units + units, S.flipSold.got + got, S.flipSold.made + made
   elseif expect == 0 then
-    for id in pairs(gone) do F.Msg(F.ItemName(id) .. ": a vendor pays nothing for it.", "bad") end
+    for id in pairs(flips) do if held[id] then F.Msg(F.ItemName(id) .. ": a vendor pays nothing for it.", "bad") end end
   end
   F.Changed()
+end
+-- force: the vendor's closing, judge what's there now.
+function F.FlipWatchSettle(force)
+  local b = watch and watch.batch
+  if not b or not (force or GetTime() - b.at >= F.WATCH_SETTLE) then return end
+  watch.batch = nil
+  Judge(b)
 end
 
 -- A vendor closed: what was sold there, said once.
 function F.FlipWatchEnd()
   F.FlipWatch()
+  F.FlipWatchSettle(true)
   watch = nil
   local sd = S.flipSold
   S.flipSold = nil
@@ -1854,6 +1959,7 @@ C_Timer.NewTicker(0.2, function()
   local ok, err = pcall(function()
     F.PumpSellPrices()
     F.PumpSelling()
+    F.FlipWatchSettle()
     if not AHOpen() then return end
     local now = GetTime()
     local q = S.quote

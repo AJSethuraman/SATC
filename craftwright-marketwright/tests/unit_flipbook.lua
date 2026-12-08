@@ -81,7 +81,7 @@ FL.FlipNoteBuy(102, 1, 2000)
 AddItem(102, 1)
 FireEvent("MERCHANT_SHOW") Advance(0.1)
 for bag = 0, 4 do for sl = 1, BAGSIZE do local e = BAGS[bag][sl] if e and e.itemID == 102 then C_Container.UseContainerItem(bag, sl) end end end
-Advance(0.5)
+Advance(2)   -- judged once the bags and gold are still (F.WATCH_SETTLE)
 check(life.sold == 42 and math.abs(FL.FlipMade(life) - 5700) < 0.01, "a sale by hand counted: +30s more (made " .. FL.FlipMade(life) .. ")")
 FireEvent("MERCHANT_CLOSED") Advance(0.1)
 -- /cw flips says what they've made
@@ -139,7 +139,7 @@ AddItem(101, 25)   -- 5 flips, 20 your own
 local sold0, got0, made0 = life.sold, life.got, FL.FlipMade(life)
 FireEvent("MERCHANT_SHOW") Advance(0.1)
 for bag = 0, 4 do for sl = 1, BAGSIZE do local e = BAGS[bag][sl] if e and e.itemID == 101 then C_Container.UseContainerItem(bag, sl) end end end
-Advance(0.5)
+Advance(2)   -- judged once the bags and gold are still (F.WATCH_SETTLE)
 check(CountBags(101) == 0, "all 25 sold")
 check(life.sold == sold0 + 5 and life.got == got0 + 500 and math.abs(FL.FlipMade(life) - made0 - 200) < 0.01,
   "5 flips booked for 5s (their share), +2s (got " .. (life.sold - sold0) .. " for " .. (life.got - got0) .. ")")
