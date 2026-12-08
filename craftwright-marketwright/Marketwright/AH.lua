@@ -226,19 +226,44 @@ local swept = {}
 function AH.OnSwept(fn) swept[#swept + 1] = fn end
 function AH.Sweeping() if sweep then return sweep.at, sweep.pages, not sweep.more end end   -- 3rd: a page asked for, not in yet
 function AH.LastSweep() if lastSweep then return lastSweep.at, lastSweep.took, lastSweep.seen, lastSweep.pages end end
+-- Sooner when you're plainly not using the list a sweep would replace (the owner, 8 Dec 2026: "the sweep should
+-- restart when i'm obviously doing nothing, searching paused it for a whole 2 minutes"):
+AH.SWEEP_AWAY = 15       -- ... seconds instead, when the list isn't on screen: you opened an item, or another tab
+AH.SWEEP_STILL = 30      -- ... or this many, when the mouse hasn't moved for as long
+local curX, curY, movedAt
+C_Timer.NewTicker(1, function()
+  if not (MW.S.ahOpen and GetCursorPosition) then return end
+  local x, y = GetCursorPosition()
+  if x ~= curX or y ~= curY then curX, curY, movedAt = x, y, GetTime() end
+end)
+local function ListAway()
+  local f = rawget(_G, "AuctionHouseFrame")
+  local list = type(f) == "table" and f.BrowseResultsFrame
+  return type(list) == "table" and list.IsVisible ~= nil and not list:IsVisible()
+end
+-- seconds left of the wait after your own browse (`last`: GetTime()), or nil. item: when you last opened an item.
+local function Quiet(last, item)
+  local hold = AH.SWEEP_QUIET
+  if ListAway() then
+    hold, last = AH.SWEEP_AWAY, math.max(last, item or -math.huge)
+  elseif movedAt and GetTime() - movedAt >= AH.SWEEP_STILL then
+    hold = AH.SWEEP_STILL
+  end
+  local left = hold - (GetTime() - last)
+  return left > 0 and left or nil
+end
+
 -- seconds before a sweep may use the list again after you browsed yourself, or nil
 function AH.BrowseQuiet()
   if not userBrowse then return nil end
-  local left = AH.SWEEP_QUIET - (GetTime() - userBrowse)
-  return left > 0 and left or nil
+  return Quiet(userBrowse, userSearch)
 end
 
 -- the same after you browsed or searched yourself: what background searches wait for (MW.Demand)
 function AH.UserQuiet()
   local last = math.max(userBrowse or -math.huge, userSearch or -math.huge)
   if last == -math.huge then return nil end
-  local left = AH.SWEEP_QUIET - (GetTime() - last)
-  return left > 0 and left or nil
+  return Quiet(last, userSearch)
 end
 
 -- a stack being bought (see the top): whoever asks the game for its price
@@ -266,7 +291,7 @@ end
 function AH.Sweep()
   if not (MW.S.ahOpen and C_AuctionHouse and C_AuctionHouse.SendBrowseQuery) then return false, "closed" end
   if sweep then return false, "busy" end
-  if userBrowse and GetTime() - userBrowse < AH.SWEEP_QUIET then return false, "browsing" end
+  if AH.BrowseQuiet() then return false, "browsing" end
   if not AH.Ready() then return false, "busy" end
   if MW.ScanFirst and MW.ScanFirst() then return false, "scan" end
   if MW.SweepWork then MW.SweepWork() end   -- the count starts with the sweep, not with your own browsing before it
