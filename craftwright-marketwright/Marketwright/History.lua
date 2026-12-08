@@ -1,6 +1,7 @@
 -- Prices over time: for every item seen, its last lowest price and its usual price (an average of its typical price
 -- day by day, over about two weeks). From Marketwright's own scans and searches, guildmates' scans, and the saved
--- history of other auction addons on this computer: Hammerprice's, Auctionator's and Auctioneer's. It prices what
+-- history of other auction addons on this computer: Auctionator's and Auctioneer's. Never Hammerprice's (the owner,
+-- 7 Dec 2026: "Yes, remove it"), and what came from it before is cleared (H.ClearHammerprice). It prices what
 -- isn't listed right now, and goes to guildmates too (what they can't get from a scan: items not listed now).
 --
 --   Marketwright.History.Get(id)   usual price, last lowest, when last seen (nil if only an addon's average said so),
@@ -94,24 +95,20 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- Other addons' saved history
 
--- Hammerprice: each item's last lowest and when, and its market value.
-local function FromHammerprice(yield)
-  local hp = rawget(_G, "Hammerprice")
-  local ok, db = pcall(function() return hp:MarketDB() end)
-  if not (ok and type(db) == "table" and type(db.items) == "table") then return 0 end
-  local n, seen = 0, 0
-  for key, rec in pairs(db.items) do
-    local id = tonumber(key)
-    -- what it noted at a neutral auction house it files under your faction: left out
-    if id and type(rec) == "table" and (rec.b or rec.v) and not MW.NeutralVisit(rec.t) then
-      -- its market value has no day count of its own: one day's weight, so it fills gaps, not what scans know
-      if Merge(id, rec.b, rec.t, rec.v, 1, "hammerprice") then n = n + 1 end
+-- What came from Hammerprice before it was dropped: every item it first priced, gone. Where it only changed a price
+-- this copy already had, that's past telling apart, and the next scan of the item writes over it.
+function H.ClearHammerprice()
+  local d = I.DB()
+  local n = 0
+  for _, m in pairs(d and type(d.markets) == "table" and d.markets or {}) do
+    for id, r in pairs(type(m) == "table" and type(m.hist) == "table" and m.hist or {}) do
+      if type(r) == "table" and r.src == "hammerprice" then m.hist[id] = nil n = n + 1 end
     end
-    seen = seen + 1
-    if yield and seen % 200 == 0 then yield() end
   end
+  if n > 0 then I.Log("history: %d prices from Hammerprice cleared", n) end
   return n
 end
+
 
 -- Auctionator: each item's lowest price, day by day.
 local function FromAuctionator(yield)
@@ -174,14 +171,12 @@ function H.Import(done)
   H.importing = true
   local got = {}
   I.Run("history import", function(yield)
-    got.hammerprice = FromHammerprice(yield)
     got.auctionator = FromAuctionator(yield)
     got.auctioneer = FromAuctioneer(yield)
   end, function(ok)
     H.importing = false
-    local total = (got.hammerprice or 0) + (got.auctionator or 0) + (got.auctioneer or 0)
-    I.Log("history: from Hammerprice %d, Auctionator %d, Auctioneer %d items", got.hammerprice or 0,
-      got.auctionator or 0, got.auctioneer or 0)
+    local total = (got.auctionator or 0) + (got.auctioneer or 0)
+    I.Log("history: from Auctionator %d, Auctioneer %d items", got.auctionator or 0, got.auctioneer or 0)
     local d = I.DB()
     if d then d.historyAt = I.Now() end
     if total > 0 then
@@ -325,6 +320,7 @@ ev:SetScript("OnEvent", function()
     local d = I.DB()
     if not d then return end
     H.Prune()
+    H.ClearHammerprice()
     if not d.historyAt or I.Now() - d.historyAt > 86400 then H.Import() end
   end)
 end)

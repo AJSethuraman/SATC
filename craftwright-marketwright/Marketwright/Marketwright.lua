@@ -1766,97 +1766,15 @@ end
 MW.ReadScan = ReadScan
 
 ---------------------------------------------------------------------------------------------------------------------
--- Scans Hammerprice saved before Marketwright: read once for their sales (they have no sellers, so a cancel and
--- relist can look like a sale), and the newest for prices when it's newer than any of ours.
-
-function MW.ImportHammerprice()
-  local hp = rawget(_G, "Hammerprice")
-  local exp = (hp and hp.export) or rawget(_G, "HammerpriceExport")
-  if S.importing or S.neutral or not (DB and type(exp) == "table" and type(exp.scans) == "table") then return end
-  local m = Market()
-  local fac = UnitFactionGroup and UnitFactionGroup("player")
-  local hpKey
-  if hp and hp.Market and hp.Market.Current then
-    local ok, key = pcall(hp.Market.Current)
-    if ok then hpKey = key end
-  end
-  local scans = {}
-  for _, sc in ipairs(exp.scans) do
-    -- Hammerprice files a neutral house's scan under your faction: not one taken during a visit to one
-    if sc.kind == "full" and sc.time and sc.data and sc.faction == fac and (sc.market == hpKey or (not hpKey and sc.realm == GetRealmName()))
-      and not MW.NeutralVisit(sc.time) then
-      scans[#scans + 1] = sc
-    end
-  end
-  table.sort(scans, function(a, b) return a.time < b.time end)
-  DB.imported = DB.imported or {}
-  local todo = {}
-  for i = 2, #scans do
-    local a, b = scans[i - 1], scans[i]
-    local gap = b.time - a.time
-    local id = tostring(a.id) .. ">" .. tostring(b.id)
-    if not DB.imported[id] and gap >= MIN_GAP and gap <= MAX_GAP and Now() - b.time < KEEP_DAYS * DAY then
-      todo[#todo + 1] = { a = a, b = b, id = id }
-    end
-  end
-  local newest = scans[#scans]
-  local snapshot = newest and (not m.scanAt or newest.time > m.scanAt) and newest or nil
-  if #todo == 0 and not snapshot then return end
-  S.importing = true
-  Log("importing %d pair(s) of Hammerprice scans%s", #todo, snapshot and ", and its newest for prices" or "")
-  Run("import", function(yield)
-    local cache = {}
-    local function rows(sc)
-      if cache[sc.id] == nil then
-        local csv = Unpack(sc.encoding, sc.data)
-        cache[sc.id] = csv and (ParseRows(csv, yield)) or false
-      end
-      return cache[sc.id] or nil
-    end
-    for _, t in ipairs(todo) do
-      local a, b = rows(t.a), rows(t.b)
-      if a and b then
-        local sold = Sold(a, b, t.b.time - t.a.time, 4, false, yield)
-        AddSales(m, t.a.time, t.b.time, sold, "Hammerprice", "hp:" .. t.id, MW.Me())
-        DB.imported[t.id] = true
-      end
-      cache[t.a.id] = nil
-    end
-    if snapshot then
-      local r = rows(snapshot)
-      if r then
-        local auctions = 0
-        for _, list in pairs(r) do auctions = auctions + math.floor(#list / 4) end
-        m.items, m.itemCount = Snapshot(r, yield)
-        MW.NoteDaily(m.items, snapshot.time)
-        m.scanAt, m.auctions = snapshot.time, auctions
-        if MW.History then MW.History.NoteSnapshot(m.items, m.scanAt) end
-        -- the next scan of ours counts sales from it (no sellers in it, so matched without them)
-        m.prev = { t = snapshot.time, enc = snapshot.encoding, data = snapshot.data, veryLong = 4, auctions = auctions }
-      end
-    end
-  end, function(ok)
-    S.importing = false
-    if not ok then return end
-    Prune(m)
-    itemsCache = nil
-    Changed()
-  end)
-end
+-- Hammerprice's saved scans aren't read: no price or sale comes from it. The owner, 7 Dec 2026, asked whether the
+-- add-ons had broken from Hammerprice, and on hearing its scans and 14-day value still filled gaps: "Yes, remove it".
+-- Market figures come from the Forge and from scans and searches of Marketwright's own.
 
 ---------------------------------------------------------------------------------------------------------------------
 -- Item tooltips: lowest, typical, how many sell a day. In place of Hammerprice's (its own setting is left as it was:
 -- it's switched off only while Marketwright runs, and back before the game saves).
 
 local LABEL, VALUE, MUTED = { 0.42, 0.78, 1 }, { 0.92, 0.92, 0.92 }, { 0.6, 0.6, 0.62 }
-
--- Hammerprice's 14-day market value, for an item not listed at the latest scan.
-local function HammerpriceTypical(id)
-  local hp = rawget(_G, "Hammerprice")
-  if not (hp and hp.Sources and hp.Sources.Get) then return nil end
-  local ok, v = pcall(hp.Sources.Get, tostring(id), "market")
-  return ok and type(v) == "number" and v > 0 and v or nil
-end
 
 -- Rows another add-on adds under Marketwright's (Craftwright: what it costs to craft). fn(id) -> { { left, right,
 -- tone } }, tone "good", "warn" or "dim". They show even for an item no scan has seen.
@@ -1895,7 +1813,7 @@ local function TooltipLines(tt, id)
   if not low then
     local usual, t, _
     if MW.History then usual, _, t = MW.History.Get(id) end
-    if usual then typical, seenAt = usual, t else typical = HammerpriceTypical(id) end
+    if usual then typical, seenAt = usual, t end
     history = true
   end
   if not low and not typical and not perDay then return OnlyExtra() end
@@ -2093,7 +2011,6 @@ On("PLAYER_LOGIN", function()
   end
   QuietHammerprice()
   C_Timer.After(2, QuietHammerprice)
-  C_Timer.After(20, function() pcall(MW.ImportHammerprice) end)
 end)
 
 -- before the game saves: Hammerprice's tooltip setting as you left it

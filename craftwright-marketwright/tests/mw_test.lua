@@ -107,28 +107,23 @@ local _, h2 = MW.SoldPerDay(2589)
 print("   hours after the 3rd scan: " .. tostring(h2))
 FireEvent("AUCTION_HOUSE_CLOSED")
 
--- 6. Hammerprice's saved scans from before: read once for sales, no sellers
+-- 6. Hammerprice's saved scans are never read: no price or sale comes from it (the owner, 7 Dec 2026: "Yes, remove it")
 Jump(1800)
-MarketwrightDB.markets = nil
+local pdBefore, pd9999 = MW.SoldPerDay(2589), MW.SoldPerDay(9999)
+local lowBefore, qBefore = MW.Item(2589)
 Hammerprice = { export = { scans = {
   { id = "h1", kind = "full", time = SERVER - 2.5 * 3600, faction = "Horde", realm = "Forever", encoding = "csv",
     data = "key,count,buyout,minBid,timeLeft\n2589,20,400,0,4\n2589,20,420,0,4\n9999,1,50000,0,4" },
-  { id = "h2", kind = "full", time = SERVER - 3600, faction = "Horde", realm = "Forever", encoding = "csv",
-    data = "key,count,buyout,minBid,timeLeft\n2589,20,420,0,3" },
-} } }
-MW.ImportHammerprice() Advance(1)
-local pd = MW.SoldPerDay(2589)
-check(pd and math.abs(pd - 20 / 1.5 * 24) < 0.01, "Hammerprice's scans: 20 linen in an hour and a half (got " .. tostring(pd) .. ")")
-check(math.abs((MW.SoldPerDay(9999) or 0) - 16) < 0.01, "and 1 breastplate: 16 a day")
-local lh, qh, _, ath = MW.Item(2589)
-check(qh == 20 and ath == SERVER - 3600, "prices from its newest scan until one of ours")
-MW.ImportHammerprice() Advance(1)
-check(math.abs((MW.SoldPerDay(2589) or 0) - 320) < 0.01, "imported once")
--- our next scan counts from Hammerprice's newest (no sellers in it, matched without them)
+  { id = "h2", kind = "full", time = SERVER - 60, faction = "Horde", realm = "Forever", encoding = "csv",
+    data = "key,count,buyout,minBid,timeLeft\n2589,20,99,0,3" },
+} }, Sources = { Get = function() return 777 end } }
+check(MW.ImportHammerprice == nil, "no import of Hammerprice's scans")
+FireEvent("PLAYER_LOGIN") Advance(30)
+check(MW.SoldPerDay(2589) == pdBefore and MW.SoldPerDay(9999) == pd9999, "no sales from its scans")
+local lowAfter, qAfter = MW.Item(2589)
+check(lowAfter == lowBefore and qAfter == qBefore, "and no prices from its newest (got " .. tostring(lowAfter) .. ")")
 REPL = { { 2589, 20, 420, 4, "Bob" } }
 FireEvent("AUCTION_HOUSE_SHOW") Advance(5)
-local pd2, h3 = MW.SoldPerDay(2589)
-check(h3 and math.abs(h3 - 2.5) < 0.01, "our scan counts from it: 2 and a half hours in all (got " .. tostring(h3) .. ")")
 FireEvent("AUCTION_HOUSE_CLOSED")
 
 -- 7. tooltip line and /mw
@@ -138,6 +133,14 @@ local fakeTip = { AddDoubleLine = function(self, l, r) tip[#tip + 1] = l .. " | 
                   GetItem = function() return "Linen Cloth", "|cffffffff|Hitem:2589::::::::20:::::|h[Linen Cloth]|h|r" end }
 local hook = GameTooltip.scripts and GameTooltip.scripts.OnTooltipSetItem
 check(hook ~= nil, "hooked item tooltips")
+-- an item no scan has seen: no price from Hammerprice's 14-day value (its stand-in says 7s 77c for everything)
+do
+  local hp = {}
+  local t2 = { AddDoubleLine = function(self, l, r) hp[#hp + 1] = l .. " | " .. r end, AddLine = function(self, l) hp[#hp + 1] = l end,
+               GetItem = function() return "Unseen", "|Hitem:8888::|h[Unseen]|h" end }
+  if hook then hook(t2) end
+  check(not table.concat(hp, "/"):find("7s 77c"), "no price from Hammerprice in the tooltip (got " .. table.concat(hp, " / ") .. ")")
+end
 if hook then hook(fakeTip) end
 for _, l in ipairs(tip) do print("   tooltip: " .. l) end
 check(tip[2] and tip[2]:find("^Marketwright | scanned"), "tooltip heading (got " .. tostring(tip[2]) .. ")")

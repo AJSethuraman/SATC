@@ -391,25 +391,8 @@ Test("tooltip_sets_global_underscore", function()
 end)
 
 ---------------------------------------------------------------------------------------------------------------------
--- 13. Hammerprice's newest scan, read for prices: an auction with no buyout prices the item at 0c.
---
--- Marketwright's own scan skips auctions with no buyout (bid only: buyout 0). The import of Hammerprice's saved
--- scan (ParseRows, then Snapshot) doesn't, so one bid-only auction makes the item's lowest and typical price 0:
--- the tooltip reads "Price 0c (40 listed)" over linen that's 21c each. Whether Hammerprice's export keeps bid-only
--- rows I couldn't check (the export isn't in the data I was given); its rows do carry a minBid column.
---
--- Expected: linen with one bid-only lot and one lot at 420c for 20 is 21c each, 20 listed with a buyout.
-Test("import_prices_bid_only_auction_at_0c", function()
-  local MW = Fresh()
-  Hammerprice = { export = { scans = {
-    { id = "h1", kind = "full", time = SERVER - 3600, faction = "Horde", realm = "Forever", encoding = "csv",
-      data = "key,count,buyout,minBid,timeLeft\n2589,20,0,150,4\n2589,20,420,0,4" },
-  } } }
-  MW.ImportHammerprice()
-  Advance(2)
-  local low, listed = MW.Item(2589)
-  return low == 21 and listed == 20
-end)
+-- 13. (Retired 7 Dec 2026.) Hammerprice's newest scan priced an item at 0c when it had a bid-only auction. Its scans
+-- aren't read at all now (the owner: "Yes, remove it"), so the case can't arise; mw_test.lua checks they aren't read.
 
 ---------------------------------------------------------------------------------------------------------------------
 -- 14. A guild bank tab somebody emptied keeps its old contents.

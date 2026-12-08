@@ -106,26 +106,32 @@ AucAdvanced = { API = { GetMarketValue = function(link)
   local id = tonumber(link:match("item:(%d+)"))
   asked[id] = true
   if id == 2996 then return 260, 30 end
-  if id == 4306 then return 99999, 50 end
+  if id == 4338 then return 99999, 50 end
   return nil
 end } }
 local done
 H.Import(function(ok, got) done = got end)
 for _ = 1, 400 do Advance(0.05) if done then break end end
 check(done, "import finished")
-print(("  imported: Hammerprice %d, Auctionator %d, Auctioneer %d"):format(done.hammerprice, done.auctionator, done.auctioneer))
-usual, low, t = H.Get(4306)
-check(usual == 950 and low == 900, "Hammerprice: silk at 9s, usually 9s 50c (got " .. tostring(usual) .. ")")
+print(("  imported: Auctionator %d, Auctioneer %d"):format(done.auctionator, done.auctioneer))
+check(done.hammerprice == nil and H.Get(4306) == nil, "nothing from Hammerprice: its silk isn't priced (got " .. tostring(H.Get(4306)) .. ")")
 usual = H.Get(2589)
-check(math.abs(usual - math.floor(want + 0.5)) <= 1, "Hammerprice's older linen doesn't replace our scans' (got " .. tostring(usual) .. ")")
+check(math.abs(usual - math.floor(want + 0.5)) <= 1, "our scans' linen (got " .. tostring(usual) .. ")")
 usual, low, t, days = H.Get(4338)
 check(usual == 307 and low == 300 and days == 3 and t == DAY0 + (today - 1) * 86400 + 43200,
   "Auctionator: 3 days, last 3s, usually about 3s 7c (got " .. tostring(usual) .. " " .. tostring(days) .. ")")
 check(H.Get(2985) == nil, "gear keys with an item level left out")
 usual, low, t = H.Get(2996)
 check(usual == 260 and low == nil and t == nil, "Auctioneer: bolt of linen, a price with no date")
-check(H.Get(4306) == 950, "Auctioneer doesn't replace what's known")
-check(asked[2996] and not asked[4306], "only asked about what nothing priced")
+check(H.Get(4338) == 307, "Auctioneer doesn't replace what's known")
+check(asked[2996] and not asked[4338], "only asked about what nothing priced")
+-- prices Hammerprice brought in before: cleared, and ours kept
+local hist = MW.I.Market().hist
+hist[4306] = { l = 900, t = SERVER - 7200, a = 950, d = 1, src = "hammerprice" }
+check(H.ClearHammerprice() == 1 and H.Get(4306) == nil and H.Get(4338) == 307, "Hammerprice's old prices cleared, the rest kept")
+hist[4306] = { l = 900, t = SERVER - 7200, a = 950, d = 1, src = "hammerprice" }
+FireEvent("PLAYER_LOGIN") Advance(31)
+check(H.Get(4306) == nil, "and at every login, without being asked")
 -- the same again changes nothing
 local before = H.Get(4338)
 done = nil

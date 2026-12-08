@@ -127,12 +127,10 @@ finding("a_good_pair_first_heard_through_an_older_copy_is_lost", function()
 end)
 
 ---------------------------------------------------------------------------------------------------------------------
--- 3. The one-time reset drops every sale counted before 0.6, with the reason that the scans they came from aren't
---    kept. That isn't so for the pairs read from Hammerprice's saved scans: Hammerprice still has them. But the
---    reset leaves DB.imported as it was, so those pairs are never read again and their hours stay empty.
---    Right: after the reset, Hammerprice's scans still on hand are counted again the new way (here: 91 of a lot of
---    6,000 shot bought between two of its scans, 1.5 hours apart -> 91 sold; scans counted at most 2 hours apart).
-finding("reset_drops_hammerprice_sales_for_good", function()
+-- 3. Changed 7 Dec 2026: Hammerprice's saved scans aren't read at all now (the owner: "Yes, remove it"), so after the
+--    reset of sales counted before 0.6, nothing comes back from them. This finding asked for the opposite (its 91
+--    sold, counted again the new way); it now holds the line that none of them is counted.
+finding("reset_brings_nothing_back_from_hammerprice", function()
   dofile(TEST_ROOT .. "/stubs.lua")
   local t1, t2 = SERVER - 5.5 * H, SERVER - 4 * H
   local hp = { export = { scans = {
@@ -150,7 +148,7 @@ finding("reset_drops_hammerprice_sales_for_good", function()
   Advance(40)   -- the import runs 20 seconds after login
   local n = Counted(MW, 8068)
   local _, hours = MW.SoldPerDay(8068)
-  return n == 91, "after the reset: " .. n .. " sold over " .. tostring(hours) .. " hours; want 91 over 1.5"
+  return n == 0, "after the reset: " .. n .. " sold over " .. tostring(hours) .. " hours from Hammerprice's scans; want none"
 end)
 
 ---------------------------------------------------------------------------------------------------------------------
