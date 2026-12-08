@@ -431,6 +431,17 @@ function MW.Searched(id)
   return m and m.searched and m.searched[tonumber(id) or id] or nil
 end
 
+-- The newest full scan this copy holds, as it had an item: lowest, how many listed, typical, when, and whose scan
+-- (yours, or a guildmate's that came by sync). Listed 0 and no prices when that scan didn't have the item; nil with
+-- no scan. The scan alone: MW.Item gives the newest of it and your searches.
+function MW.Scanned(id)
+  local m = Market()
+  if not (m and m.scanAt) then return nil end
+  local e = Items()[tonumber(id) or id]
+  if e then return e[1], e[2], e[3], m.scanAt, m.from end
+  return nil, 0, nil, m.scanAt, m.from
+end
+
 -- A search of one item (MW.AH): its listings { price each, qty }, cheapest first or not. Kept a week.
 function MW.NoteSearch(id, listings)
   local m = Market()

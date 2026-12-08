@@ -126,6 +126,10 @@ function X.PathText(h, searched)
   local M = MW.Money
   if searched then
     local say = "From this PC's search " .. MW.Ago(searched.t) .. "."
+    if searched.by == "scan" then
+      local from = searched.from and not MW.IsMe(searched.from) and (tostring(searched.from):gsub("%-.*$", ""))
+      say = "From " .. (from and (from .. "'s") or "this PC's") .. " scan " .. MW.Ago(searched.t) .. "."
+    end
     local s, v = tonumber(searched.scan), tonumber(searched.now)
     if s and s > 0 and v and v > 0 and searched.scanAt then
       if math.abs(s / v - 1) * 100 > X.HELD + EPS then
@@ -169,18 +173,35 @@ local function Good(c, id)
     -- On 8 Dec 2026 Purple Lotus's last scan said 67s 67c for the quarter hour after a buyout, the item page's
     -- search said 30s 39c, and the window went on with +577% (the owner: "how can these disagree so much", "use the
     -- newest"). Supply stays the Forge's: a search may hold only the cheapest listings.
+    -- And this copy's newest full scan, the same way (yours, or a guildmate's that came by sync): the Forge's figures
+    -- are as old as the last /reload. On 8 Dec 2026 The Big One was 1g 90s in a scan 6 minutes old and the window
+    -- went on with the Forge's 2g 98s from an hour before, its spread +5g 2s where it was +2g 86s (the owner:
+    -- "today's needs to be basically live"). A full scan has every listing, so supply is its count too. Yesterday
+    -- stays the middle of yesterday's scans.
     local pts = MW.ForgeScans and MW.ForgeScans(id)
     local scanAt = pts and pts[#pts] and pts[#pts][1]
-    local se = MW.Searched and MW.Searched(id)
     local searched
+    local lt = t and t[3] and listed or nil     -- today's supply, to set beside yesterday's
+    local se = MW.Searched and MW.Searched(id)
     if se and (tonumber(se.v) or 0) > 0 and se.t and (not scanAt or se.t > scanAt) then
-      now, searched = tonumber(se.v), { t = se.t, scan = now, scanAt = scanAt, now = tonumber(se.v) }
+      searched = { t = se.t, now = tonumber(se.v) }
+    end
+    if MW.Scanned then
+      local _, sq, sv, st, from = MW.Scanned(id)
+      if (tonumber(sv) or 0) > 0 and st and (not scanAt or st > scanAt) and (not searched or st > searched.t) then
+        searched = { t = st, now = tonumber(sv), by = "scan", from = from }
+        if (tonumber(sq) or 0) > 0 then listed, lt = sq, sq end
+      end
+    end
+    if searched then
+      searched.scan, searched.scanAt = now, scanAt
+      now = searched.now
     end
     if now and now > 0 then
       local sold = MW.ForgeSold(id)
       local usual = tonumber(e.usual)
       g = { id = id, now = now, was = y and y[2] or nil, sold = sold, usual = usual, listed = listed,
-            lt = t and t[3] and listed or nil, ly = y and y[3] or nil, searched = searched }
+            lt = lt, ly = y and y[3] or nil, searched = searched }
       g.p = Pct(g.now, g.was)
       g.lp = Pct(g.lt, g.ly)
       g.cover = (listed and sold and sold > 0) and listed / sold or nil
@@ -1564,6 +1585,42 @@ function X.Show(tab)
 end
 
 function X.Shown() return wf and wf:IsShown() or false end
+
+-- A newer price has come while the window is open (a full scan, yours or a guildmate's, or a search of your own):
+-- worked out again and drawn, where it is, a moment later and at most every X.REFRESH seconds. Until 8 Dec 2026 it
+-- was worked out only when opened: The Big One was searched with the window up and its row kept the price from an
+-- hour before. Not for Marketwright's own searches in the background: working the window out takes about a sixth of
+-- a second on 7,000 items, and those come every few seconds; their prices are in at the next scan or search of yours.
+X.REFRESH = 5
+local refreshAt, refreshing = nil, false
+function X.Refresh()
+  if refreshing or not X.Shown() then return end
+  refreshing = true
+  local wait = math.max(0.5, (refreshAt or -math.huge) + X.REFRESH - GetTime())
+  local function go()
+    refreshing = false
+    if not X.Shown() then return end
+    refreshAt = GetTime()
+    local ok, d, why = pcall(X.Compute)
+    if not ok then MW.Log("market error: %s", tostring(d)) return end
+    X.last, X.why = d, why
+    X.Draw()
+  end
+  if C_Timer and C_Timer.After then C_Timer.After(wait, go) else go() end
+end
+local seenScan
+if MW.OnUpdate then
+  MW.OnUpdate(function()
+    local _, _, _, at = MW.Scanned(0)
+    if at ~= seenScan then seenScan = at X.Refresh() end
+  end)
+end
+if MW.OnLook then
+  MW.OnLook(function(_, how)
+    -- yours: Marketwright's own wait while you browse or search (AH.UserQuiet), so a search then is one you made
+    if how == "search" and MW.AH and MW.AH.UserQuiet and MW.AH.UserQuiet() then X.Refresh() end
+  end, "market")
+end
 function X.Frame() return wf end
 
 -- a name the window was waiting on has come: drawn again, once for a burst of them

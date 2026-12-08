@@ -30,6 +30,8 @@ Advance(30)
 -- Bob is around
 FireEvent("CHAT_MSG_ADDON", "Marketwright1", "1:1:1:H" .. MW.MarketKey() .. "\t0\t1\n", "GUILD", "Bob-Forever")
 Advance(10)
+local nb, nq = MW.Scanned(8068)
+check(nb == nil and nq == nil, "no full scan yet: nothing to say of an item, not \"none listed\" (got " .. tostring(nq) .. ")")
 local function scan(rows)
   REPL = rows
   MarketwrightDB.lastRequest = 0
@@ -47,4 +49,9 @@ check(kinds.D and kinds.P and kinds.S, "sent prices, the count and the changed l
 local dtext
 for _, t in ipairs(sent) do if t:match("^%d+:1:1:D") then dtext = t end end
 check(dtext and dtext:find("8068|6000:18000:4|5909:17727:4", 1, true) and not dtext:find("2589|", 1, true), "only the shot changed (got " .. tostring(dtext and dtext:sub(1, 160)) .. ")")
+-- the newest full scan, as it had an item (MW.Scanned): what the market window takes today's price from
+local sb, sq, sv, st, sfrom = MW.Scanned(8068)
+check(sb == 3 and sq == 5909 and sv == 3 and st == MW.Market().scanAt, "the scan's lowest, count and typical, and when (got " .. tostring(sb) .. ", " .. tostring(sq) .. ", " .. tostring(sv) .. ")")
+sb, sq, sv, st = MW.Scanned(999999)
+check(sb == nil and sq == 0 and sv == nil and st == MW.Market().scanAt, "an item the scan didn't have: none listed, no price")
 print(fails == 0 and "MW DIFFSEND OK" or ("MW DIFFSEND FAILS " .. fails))

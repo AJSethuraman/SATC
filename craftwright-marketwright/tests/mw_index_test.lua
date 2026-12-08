@@ -501,6 +501,88 @@ check(gs.now == 21944, "yesterday's search, before today's scans: the scan")
 SEARCH = { q = 0, t = lastScan + 60 }
 gs = Card(SERVER - 550)
 check(gs.now == 21944, "a search that found none: no price from it")
+SEARCH = nil
+-- and this copy's newest full scan, the same way: the Forge's figures are as old as the last /reload (8 Dec 2026: The
+-- Big One was 1g 90s in a scan 6 minutes old and the window went on with the Forge's 2g 98s from an hour before; the
+-- owner: "today's needs to be basically live"). Its count is today's supply too: a full scan has every listing.
+local realScanned, SCAN = MW.Scanned, nil
+MW.Scanned = function(id) if id == 8396 and SCAN then return SCAN[1], SCAN[2], SCAN[3], SCAN[4], SCAN[5] end end
+SCAN = { 18000, 912, 19000, lastScan + 300 }
+gs = Card(SERVER - 540)
+check(gs.now == 19000 and gs.was == 21569 and gs.searched and gs.searched.by == "scan", "a newer full scan here: its typical price (got " .. tostring(gs.now) .. ")")
+check(gs.listed == 912 and gs.lt == 912 and math.abs(gs.cover - 912 / 316.9) < 1e-6, "and its count is today's supply (got " .. tostring(gs.listed) .. ", " .. tostring(gs.lt) .. ")")
+check(clean(sp.card.path.text) == "From this PC's scan " .. MW.Ago(lastScan + 300) .. ". The Forge's last scan, " .. MW.Ago(lastScan) .. ", said 2g 19s.",
+  "the card says it's this PC's scan (got " .. clean(sp.card.path.text) .. ")")
+SCAN = { 18000, 912, 19000, lastScan + 300, "Mate-Realm" }
+Card(SERVER - 535)
+check(clean(sp.card.path.text):find("^From Mate's scan "), "a guildmate's scan that came by sync: named (got " .. clean(sp.card.path.text) .. ")")
+SCAN = { 18000, 912, 19000, lastScan }
+gs = Card(SERVER - 530)
+check(gs.now == 21944 and not gs.searched and gs.listed == 756, "a scan no newer than the Forge's last: the Forge's (got " .. tostring(gs.now) .. ")")
+SCAN = { nil, 0, nil, lastScan + 300 }
+gs = Card(SERVER - 525)
+check(gs.now == 21944 and gs.listed == 756, "a newer scan that didn't have it: no price from it")
+-- the newest of the scan and the search
+SCAN, SEARCH = { 18000, 912, 19000, lastScan + 300 }, { b = 34000, q = 40, v = 35000, t = lastScan + 600 }
+gs = Card(SERVER - 520)
+check(gs.now == 35000 and gs.searched.by == nil and gs.listed == 756, "a search newer than the scan: the search, supply the Forge's (got " .. tostring(gs.now) .. ")")
+SEARCH = { b = 34000, q = 40, v = 35000, t = lastScan + 200 }
+gs = Card(SERVER - 515)
+check(gs.now == 19000 and gs.searched.by == "scan", "a scan newer than the search: the scan (got " .. tostring(gs.now) .. ")")
+SEARCH = nil
+-- yesterday is still the middle of yesterday's scans
+check(gs.was == 21569, "yesterday's price: not touched")
+-- the window open when a newer price comes: worked out again by itself, a moment later
+SCAN = { 18000, 912, 19000, lastScan + 300 }
+Card(SERVER - 510)
+check(X.Refresh and X.REFRESH == 5, "X.Refresh is there, 5 seconds apart at most")
+local computes, realCompute = 0, X.Compute
+X.Compute = function() computes = computes + 1 return realCompute() end
+SCAN = { 15000, 900, 16000, lastScan + 900 }
+X.Refresh()
+check(computes == 0, "not in the same breath")
+Advance(1)
+check(computes == 1 and X.last.byId[8396].now == 16000, "a moment later: worked out again with the newer scan (got " .. computes .. ", " .. tostring(X.last.byId[8396].now) .. ")")
+X.Refresh() X.Refresh()
+Advance(3)
+check(computes == 1, "again within 5 seconds: waits")
+Advance(3)
+check(computes == 2, "and then once, for both asks (got " .. computes .. ")")
+-- a full scan landing (the scan's time moves) asks for it; anything else that changes does not
+local SCANAT = lastScan + 900
+MW.Scanned = function(id) if id == 8396 and SCAN then return SCAN[1], SCAN[2], SCAN[3], SCAN[4], SCAN[5] end return nil, 0, nil, SCANAT end
+Advance(10) MW.Changed() Advance(10)
+local before = computes
+MW.Changed() Advance(10)
+check(computes == before, "something else changed: not worked out again (got " .. computes - before .. ")")
+SCANAT = SCANAT + 900
+MW.Changed() Advance(10)
+check(computes == before + 1, "a new full scan: worked out again (got " .. computes - before .. ")")
+-- a search of your own asks for it; one of Marketwright's own in the background does not
+local realQuiet = MW.AH.UserQuiet
+MW.AH.UserQuiet = function() return nil end
+MW.NoteSearch(8396, { { price = 300, qty = 5 } }) Advance(10)
+check(computes == before + 1, "a background search: not worked out again")
+MW.AH.UserQuiet = function() return 100 end
+MW.NoteSearch(8396, { { price = 300, qty = 5 } }) Advance(10)
+check(computes == before + 2, "a search of yours: worked out again (got " .. computes - before .. ")")
+-- closed: nothing
+X.Frame():Hide()
+SCANAT = SCANAT + 900
+MW.Changed() X.Refresh() Advance(10)
+check(computes == before + 2, "the window closed: not worked out")
+-- asked for while open, closed before its moment came: not worked out either
+X.Show("sectors")
+local opened = computes
+X.Refresh()
+X.Frame():Hide()
+Advance(10)
+check(computes == opened, "closed before its moment: not worked out (got " .. computes - opened .. ")")
+MW.AH.UserQuiet = realQuiet
+X.Compute = realCompute
+MarketwrightDB.markets = nil   -- the search just noted
+SCAN = nil
+MW.Scanned = realScanned
 MW.Searched = realSearched
 check(X.PathText(nil, { t = lastScan + 60 }) == "From this PC's search " .. MW.Ago(lastScan + 60) .. ".", "no scan to set beside it")
 -- an older Forge sends no scans: the card says so, nothing breaks
