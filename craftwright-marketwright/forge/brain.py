@@ -36,6 +36,12 @@ def _num(v):
     return s[:-2] if s.endswith('.0') else s
 
 
+def _num2(v):
+    """A weight to 2 decimals, trailing zeros dropped: 1.0 -> '1', 0.2 -> '0.2', 1.333 -> '1.33'."""
+    s = ('%.2f' % v).rstrip('0').rstrip('.')
+    return s or '0'
+
+
 def hours_text(t0, counts):
     """An item's sales each hour, as the game reads it (MW.ForgeHours): "t0:n1,n2,...", oldest first."""
     return '%d:%s' % (t0, ','.join(_num(c) for c in counts))
@@ -88,7 +94,7 @@ def _field(k, v):
         return _lua_value(listed_text(v))
     if k == 's':
         return _lua_value(scans_text(v))
-    if k == 'h':
+    if k in ('h', 'hw'):
         return _lua_value(hours_text(*v))
     if k == 'd':
         return _lua_value(days_text(v))
@@ -109,12 +115,14 @@ def text(store, account, now=None, market=None, pc=None):
     # markets kept apart: the game reads its own (Marketwright.MarketKey(), as each batch's header has it)
     lines = ['MarketwrightBrain = {', '  ' + ', '.join(head) + ',', '  markets = {']
     vendor = export.vendor(store)
-    covers = {}
+    covers, watched, busy = {}, {}, {}
     for mk in markets:
         info = {}
         stats = analyze.items(store, mk, info=info)
         if info.get('cover'):
             covers[mk] = cover_text(*info['cover'])
+            watched[mk] = hours_text(*info['watched'])
+            busy[mk] = ','.join(_num2(x) for x in info['busy'])
         if not stats:
             continue
         # supply: how many are listed now, and each day's price and listed (the market window's figures)
@@ -148,6 +156,11 @@ def text(store, account, now=None, market=None, pc=None):
     # gaps "?", rather than reading both as none sold (8 Dec 2026)
     lines.append('  covers = { %s },' % ', '.join('[%s] = %s' % (_lua_value(mk), _lua_value(c))
                                                   for mk, c in sorted(covers.items())))
+    # the seconds of each of those hours read as they went, and how busy each UTC hour of the day is (1 the usual):
+    # the item page works a whole day or 3 hours out from the part of it that was watched (8 Dec 2026)
+    for name, d in (('watched', watched), ('busy', busy)):
+        lines.append('  %s = { %s },' % (name, ', '.join('[%s] = %s' % (_lua_value(mk), _lua_value(c))
+                                                          for mk, c in sorted(d.items()))))
     lines += ['}', '']
     return '\n'.join(lines)
 

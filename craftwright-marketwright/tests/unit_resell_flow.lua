@@ -289,6 +289,18 @@ check(hv == "3 of 48" and ht == nil, "3 hours: plain (got " .. tostring(ht) .. "
 HOURS[10] = 5
 hv = hoursLine()
 check(hv == "3 of 48", "an unwatched hour's sales left out (got " .. tostring(hv) .. ")")
+-- an hour with only a long gap between scans is not one it watched: the Forge puts none of that gap's sales in it
+for k = 1, 60 do MARKS[k] = 1 end
+hv = hoursLine()
+check(hv == "3 of 48", "hours with only a long gap between scans: not watched (got " .. tostring(hv) .. ")")
+-- with the seconds of each hour read as they went (MW.ForgeWatched): an hour with any is watched, the item's searches too
+local realWatched = MW.ForgeWatched
+local SECS = {}
+for k = 1, 168 do SECS[k] = (k > 140 or k == 10) and 600 or 0 end   -- 28 hours, and hour 10: searched, its 5 sold seen
+MW.ForgeWatched = function(id) if id == 203 then return 36000, SECS end end
+hv = hoursLine()
+check(hv == "2 of 29", "by the seconds watched, not the marks (got " .. tostring(hv) .. ")")
+MW.ForgeWatched = realWatched
 MW.ForgeHours, MW.ForgeCover = realHours, realCover
 -- up 10% or less, or down: shown plain
 DAYS[203] = { { 100, 5000, 200 }, { 101, 5000, 220 } }

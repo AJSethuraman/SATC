@@ -292,6 +292,94 @@ local gd
 for i, dd in ipairs(fg.days) do if dd.guess then gd = i end end
 CW.UI.ShowChart(rows[1], "week")
 check(gd and PG.days.vals[gd].text == "?", "a day with only long gaps: \"?\" (got " .. tostring(gd and PG.days.vals[gd].text) .. ")")
+-- A whole day or 3 hours worked out from the part of it that was watched (MW.ForgeWatched: the seconds of each hour
+-- read as they went; MW.ForgeBusy: how busy each UTC hour of the day is). 8 Dec 2026, Mageweave Cloth's Monday at 2k
+-- beside Sunday's 19k: "how does this have 2k sales monday? that would be a giant fluctuation". Monday had been
+-- watched for 46 minutes and Sunday for 6.6 hours.
+local realFW, realFB = MW.ForgeWatched, MW.ForgeBusy
+local c3, secs, flat = {}, {}, {}
+for h = 1, 49 do c3[h], secs[h], marks[h] = 0, 0, 0 end
+for h = 1, 24 do flat[h] = 1 end
+c3[2], secs[2], secs[3] = 300, 1800, 900           -- block 1: 45 minutes of its 3 hours, a quarter
+c3[4] = 888                                        -- ... and a count in its hour nobody watched: not one to scale up
+marks[2], marks[3] = 2, 2
+for h = 11, 13 do marks[h] = 1 end                 -- block 4: a long gap only
+c3[12] = 999                                       -- ... a count with no watched seconds beside it
+c3[14], secs[14], marks[14] = 100, 2699, 2         -- block 5: a second under a quarter
+c3[47], secs[47], marks[47] = 700, 3600, 2         -- the block now
+MW.ForgeHours = function(id) if id == 2853 then return T0, c3, 55 end end
+MW.ForgeCover = function() return T0, marks end
+MW.ForgeWatched = function(id) if id == 2853 then return T0, secs end end
+MW.ForgeBusy = function() return flat end
+local at = cur3 + 2 * 3600                         -- two hours into the block now
+local fw2 = MC.ForgeSeries(2853, at)
+check(fw2.whole and fw2.blocks[1].sold == 1200 and not fw2.blocks[1].guess,
+  "300 in 45 minutes of 3 hours: 1,200 for the 3 hours (got " .. tostring(fw2.blocks[1].sold) .. ")")
+check(fw2.blocks[1].watched == 2700 and fw2.blocks[1].span == 3 * 3600, "and how much of it was watched")
+check(fw2.blocks[5].sold == nil and fw2.blocks[5].guess, "a second under a quarter watched: \"?\", not a figure (got " .. tostring(fw2.blocks[5].sold) .. ")")
+check(fw2.blocks[4].sold == nil and fw2.blocks[4].guess, "a long gap only: \"?\"")
+check(fw2.blocks[2].sold == nil and not fw2.blocks[2].guess, "nobody scanning: blank")
+check(fw2.blocks[16].sold == 1400 and fw2.blocks[16].span == 7200,
+  "the block now: 700 in one of its two hours so far, 1,400 so far (got " .. tostring(fw2.blocks[16].sold) .. ")")
+check(MC.WATCH_SHARE == 0.25 and MC.WATCH_MIN == 900, "a quarter of it, and never under 15 minutes")
+-- under 15 minutes watched: "?" even when that's over a quarter of what there is so far
+secs[47] = 899
+local few = MC.ForgeSeries(2853, cur3 + 1800)
+check(few.blocks[16].sold == nil and few.blocks[16].guess, "14 minutes 59 of the half hour so far: \"?\" (got " .. tostring(few.blocks[16].sold) .. ")")
+secs[47] = 900
+few = MC.ForgeSeries(2853, cur3 + 1800)
+check(few.blocks[16].sold == 1400, "15 minutes of it: 700 in 15 minutes, 1,400 for the half hour (got " .. tostring(few.blocks[16].sold) .. ")")
+secs[47] = 3600
+-- the hours of the day weighed: the watched half hour was in an hour twice as busy as the other two
+local busy2 = {}
+for h = 1, 24 do busy2[h] = 1 end
+busy2[math.floor((T0 + 3600) / 3600) % 24 + 1] = 2
+MW.ForgeBusy = function() return busy2 end
+local fb = MC.ForgeSeries(2853, at)
+-- the 3 hours hold 2 + 1 + 1 hours' worth of sales; the watched part 0.5 * 2 + 0.25 = 1.25 hours' worth
+check(math.abs(fb.blocks[1].sold - 300 * 4 / 1.25) < 1e-6, "a busy hour watched: less to add for the rest (got " .. tostring(fb.blocks[1].sold) .. ")")
+MW.ForgeBusy = function() return flat end
+-- a day: every hour of the Forge's watched for half of it, so yesterday (all of it inside these hours) is twice its count
+local ySold, yDay = 0, MW.DayOf(now) - 1
+for h = 1, 49 do
+  secs[h], marks[h] = 1800, 2
+  c3[h] = h
+  if MW.DayOf(T0 + (h - 1) * 3600) == yDay then ySold = ySold + h end
+end
+local fd2 = MC.ForgeSeries(2853, now)
+local yd = fd2.days[#fd2.days - 1]
+check(ySold > 0 and yd.day == yDay and math.abs(yd.sold - 2 * ySold) < 1e-6 and MC.WatchedOf(yd) == "12 of 24h",
+  "yesterday, half of every hour watched: twice what was counted (got " .. tostring(yd.sold) .. " for " .. ySold .. ", " .. tostring(MC.WatchedOf(yd)) .. ")")
+-- a day from before the Forge's hours: not watched at all, blank; the day they start in counts the hours before as not watched
+check(fd2.days[1].sold == nil and not fd2.days[1].guess and MC.WatchedOf(fd2.days[1]) == nil, "a day before its hours: blank, nothing under it")
+local d3, in3 = fd2.days[#fd2.days - 2], 0
+for h = 1, 49 do if MW.DayOf(T0 + (h - 1) * 3600) == yDay - 1 then in3 = in3 + 1 end end
+if in3 > 0 then
+  check(d3.span == 24 * 3600 and d3.watched == in3 * 1800, "the day its hours start in: the whole day's span (got " .. tostring(d3.span) .. ")")
+  check((d3.sold ~= nil) == (in3 * 1800 >= 6 * 3600) and (d3.guess == true) == (in3 * 1800 < 6 * 3600),
+    "under 6 of its 24 hours watched: \"?\" (" .. in3 .. " half hours)")
+end
+check(MC.WatchedOf({ span = 86400, watched = 46 * 60 }) == "1 of 24h" and MC.WatchedOf({ span = 86400, watched = 600 }) == "<1 of 24h"
+  and MC.WatchedOf({ span = 86400, guess = true }) == "0 of 24h" and MC.WatchedOf({ span = 86400 }) == nil, "the hours watched, said")
+-- on the page: the day's whole figure, the hours it's from under it, and today named as so far
+CW.UI.ShowChart(rows[1], "week")
+local seenOf, seenSoFar, seenOld = false, false, false
+for _, fs in ipairs(FONTSTRINGS) do
+  if fs:IsVisible() and fs.text == "12 of 24h" then seenOf = true end
+  if fs:IsVisible() and fs.text == "today so far" then seenSoFar = true end
+  if fs:IsVisible() and type(fs.text) == "string" and fs.text:find("^so far, ") then seenOld = true end
+end
+local pd = MC.ForgeSeries(2853).days
+check(PG.days.vals[#pd - 1].text == MC.Short(pd[#pd - 1].sold), "the page draws the whole day (got " .. tostring(PG.days.vals[#pd - 1].text) .. ")")
+check(seenOf and seenSoFar and not seenOld, "and says what it's from: \"12 of 24h\", \"today so far\"")
+overflow("whole days")
+-- without the seconds or the busy hours (an older Forge): the counts as they are, as before
+MW.ForgeWatched = function() return nil end
+check(not MC.ForgeSeries(2853, now).whole, "no seconds watched: the counts as they are")
+MW.ForgeWatched = function(id) if id == 2853 then return T0, secs end end
+MW.ForgeBusy = function() return nil end
+check(not MC.ForgeSeries(2853, now).whole, "no busy hours: the same")
+MW.ForgeWatched, MW.ForgeBusy = realFW, realFB
 MW.ForgeCover = realFC
 -- read from the brain: a digit for each of its 168 hours, or nothing at all
 local realBrain = MW.Brain
@@ -302,6 +390,24 @@ MW.Brain = { at = 2, covers = { [MW.MarketKey()] = ("%d"):format(T0) .. ":" .. s
 check(MW.ForgeCover() == nil, "an hour short: not used")
 MW.Brain = { at = 3, covers = { [MW.MarketKey()] = ("%d"):format(T0) .. ":" .. string.rep("1", 167) .. "3" } }
 check(MW.ForgeCover() == nil, "a mark it doesn't know: not used")
+-- the seconds watched: the market's for every item, an item's own when the Forge sent one; the busy hours
+local function nums(n, v, last) local t = {} for k = 1, n do t[k] = (k == n and last) or v end return table.concat(t, ",") end
+local MK = MW.MarketKey()
+local T0s = ("%d"):format(T0)
+MW.Brain = { at = 4, markets = { [MK] = { [2853] = { sold = 5 }, [2854] = { sold = 5, hw = T0s .. ":" .. nums(168, 60, 3600) } } },
+  watched = { [MK] = T0s .. ":" .. nums(168, 0, 900) }, busy = { [MK] = nums(24, 1, 0.2) } }
+local w0, wl = MW.ForgeWatched(2853)
+check(w0 == T0 and wl and #wl == 168 and wl[168] == 900 and wl[1] == 0, "the brain's watched seconds, read")
+w0, wl = MW.ForgeWatched(2854)
+check(w0 == T0 and wl and wl[1] == 60 and wl[168] == 3600, "an item's own seconds, when the Forge sent them")
+local bz = MW.ForgeBusy()
+check(bz and #bz == 24 and bz[1] == 1 and bz[24] == 0.2, "the busy hours, read")
+MW.Brain = { at = 5, markets = { [MK] = { [2853] = { sold = 5 }, [2854] = { sold = 5, hw = T0s .. ":" .. nums(168, 60, 3601) } } },
+  watched = { [MK] = T0s .. ":" .. nums(167, 0, 900) }, busy = { [MK] = nums(23, 1, 0.2) } }
+check(MW.ForgeWatched(2853) == nil and MW.ForgeBusy() == nil, "an hour short: not used")
+check(MW.ForgeWatched(2854) == nil, "more seconds than an hour holds: not used, and not the market's in its place")
+MW.Brain = { at = 6, markets = { [MK] = { [2853] = { sold = 5 } } } }
+check(MW.ForgeWatched(2853) == nil and MW.ForgeBusy() == nil, "a brain without them: nil")
 MW.Brain = realBrain
 MW.ForgeHours = realFH
 CW.UI.ShowChart(rows[1], "week")

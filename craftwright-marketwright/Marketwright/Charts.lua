@@ -1152,12 +1152,74 @@ local pg                -- the page's own frame: hidden as one with the table's 
 -- close together count; a day or block with nothing but long gaps between scans is `guess` (the page says "?": the
 -- Forge sees few of a long gap's sales, and drew them as 0), one nobody scanned is blank, and one partly read is part.
 -- The owner, 8 Dec 2026: "these times that show literally 0 sales are probably just wrong".
+--
+-- With the seconds of each hour it read as they went and how busy each hour of the day is (MW.ForgeWatched,
+-- MW.ForgeBusy), a day or block is the whole of it, worked out from the part that was watched: what sold in the
+-- watched seconds, over the share of the day's (or block's) usual sales those seconds hold. The owner, 8 Dec 2026, of
+-- Mageweave Cloth's Monday at 2k beside Sunday's 19k: "how does this have 2k sales monday? that would be a giant
+-- fluctuation". Monday was 46 minutes of scans close together and Sunday 6.6 hours: the bars were what sold while
+-- watching, not what sold that day. Each then has `watched` and `span` (seconds watched of the seconds it covers: a
+-- whole day or block, or as far as the Forge's hours go in the one still filling). Watched for under a quarter of
+-- it (C.WATCH_SHARE), or under C.WATCH_MIN seconds: `guess`, the page's "?", not a figure from too little.
+C.WATCH_SHARE = 0.25
+C.WATCH_MIN = 900
+local function WholeSeries(t0, counts, ct0, marks, wt0, secs, busy, now)
+  local today = I.DayOf(now)
+  local days = {}
+  for d = today - C.WEEK + 1, today do days[#days + 1] = { day = d } end
+  local starts = { BlockStart(now, C.BLOCK3) }
+  for k = 2, C.BLOCKS3 do starts[k] = BlockStart(starts[k - 1] - 1, C.BLOCK3) end
+  local blocks = {}
+  for k = C.BLOCKS3, 1, -1 do blocks[#blocks + 1] = { t = starts[k] } end
+  local function add(x, el, wh, s, n, mark)
+    x.span, x.full = (x.span or 0) + el, (x.full or 0) + el * wh
+    x.watched, x.w = (x.watched or 0) + s, (x.w or 0) + s * wh
+    if s > 0 then x.n = (x.n or 0) + n end     -- a count with no watched seconds beside it is not one to scale up
+    if mark == 1 then x.gap = true end
+  end
+  -- every hour of the week's days as far as the Forge's hours go: the ones before its first hour too, as not watched
+  local stop = math.min(now, t0 + #counts * 3600)
+  local t = t0 - 24 * 3600
+  while t < stop do
+    local el = math.min(3600, stop - t)
+    local wh = busy[math.floor(t / 3600) % 24 + 1] or 1
+    local k = (t - t0) / 3600 + 1
+    local n = tonumber(counts[k]) or 0
+    local s = math.max(0, math.min(el, tonumber(secs[(t - wt0) / 3600 + 1]) or 0))
+    local mark = marks[(t - ct0) / 3600 + 1] or 0
+    local d = days[I.DayOf(t) - (today - C.WEEK + 1) + 1]
+    if d then add(d, el, wh, s, n, mark) end
+    if t >= blocks[1].t then
+      local b = #blocks
+      while b > 1 and t < blocks[b].t do b = b - 1 end
+      add(blocks[b], el, wh, s, n, mark)
+    end
+    t = t + 3600
+  end
+  for _, list in ipairs({ days, blocks }) do
+    for _, x in ipairs(list) do
+      local w = x.watched or 0
+      if w > 0 and w >= C.WATCH_MIN and w >= (x.span or 0) * C.WATCH_SHARE and x.w > 0 then
+        x.sold = (x.n or 0) * x.full / x.w
+      elseif w > 0 or x.gap then
+        x.guess = true
+      end
+    end
+  end
+  return { days = days, blocks = blocks, from = -math.huge, whole = true }
+end
+
 function C.ForgeSeries(id, now)
   local t0, counts, hrs = nil, nil, nil
   if MW.ForgeHours then t0, counts, hrs = MW.ForgeHours(id) end
   if not (t0 and type(counts) == "table" and #counts > 0) then return nil end
   local ct0, marks = nil, nil
   if MW.ForgeCover then ct0, marks = MW.ForgeCover() end
+  if marks and MW.ForgeWatched and MW.ForgeBusy then
+    local wt0, secs = MW.ForgeWatched(id)
+    local busy = MW.ForgeBusy()
+    if wt0 and secs and busy then return WholeSeries(t0, counts, ct0, marks, wt0, secs, busy, now or I.Now()) end
+  end
   local from = t0
   hrs = tonumber(hrs)
   if marks then from = -math.huge
@@ -1515,6 +1577,15 @@ local function DrawLine(ln, L)
   end
 end
 
+-- "7 of 24h": the hours of a day (or of today so far) the Forge watched closely, under the day's bar or "?". nil for a
+-- day nobody scanned. Under half an hour: "<1".
+local function WatchedOf(x)
+  if not (x and (x.span or 0) > 0 and ((x.watched or 0) > 0 or x.guess)) then return nil end
+  local h = math.floor((x.watched or 0) / 3600 + 0.5)
+  return ((x.watched or 0) > 0 and h == 0 and "<1" or h) .. " of " .. math.max(1, math.floor(x.span / 3600 + 0.5)) .. "h"
+end
+C.WatchedOf = WatchedOf
+
 -- An item's decision page from y down: the cards, the price line, sold each day and each 3 hours, how fast and yours,
 -- the price. The y under it, and the note to end on.
 function C.ShowPage(id, opts, mode, p, y)
@@ -1578,7 +1649,7 @@ function C.ShowPage(id, opts, mode, p, y)
     dayLabels[i] = v and Short(v) or (guess and "?" or "")
     if guess then guessed = true end
     dayFaint[i] = v and (i == #week.days or part) and true or nil
-    days[i] = { day = d.day }
+    days[i] = { day = d.day, of = fs and fs.whole and WatchedOf(fs.days[i]) }
     if daySold[i] then any = true end
   end
   local from = fs and "from the Forge" or "from this PC's scans"
@@ -1591,9 +1662,19 @@ function C.ShowPage(id, opts, mode, p, y)
     SetBars(c, daySold, dayLabels, nil, #days, dayFaint)
     BarScale(c)
     local list = {}
-    for i, d in ipairs(days) do list[i] = { (i - 0.5) / #days, i == #days and "today" or DayName(d.day), 54 } end
-    local now = I.Now()
-    list[#list + 1] = { (#days - 0.5) / #days, "so far, " .. math.floor((now - BlockStart(now, 86400)) / 3600) .. "h", 70, 2 }
+    local whole = fs and fs.whole
+    for i, d in ipairs(days) do
+      list[i] = { (i - 0.5) / #days, i == #days and (whole and "today so far" or "today") or DayName(d.day), whole and 70 or 54 }
+    end
+    if whole then
+      -- under each day: the hours watched closely of the hours it covers ("7 of 24h"), what its figure is worked out from
+      for i, d in ipairs(days) do
+        if d.of then list[#list + 1] = { (i - 0.5) / #days, d.of, 70, 2 } end
+      end
+    else
+      local now = I.Now()
+      list[#list + 1] = { (#days - 0.5) / #days, "so far, " .. math.floor((now - BlockStart(now, 86400)) / 3600) .. "h", 70, 2 }
+    end
     Labels(c, list)
     Midnights(c, {}, #days)
     y = y - DAYS_H - 20 - LABEL_ROW

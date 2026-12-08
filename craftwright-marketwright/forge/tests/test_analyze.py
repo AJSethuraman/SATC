@@ -136,14 +136,42 @@ def _hours_archive(tmp_path, scans, item=2589):
 
 def test_hourly_spread_evenly_over_the_hours_a_pair_spans(tmp_path):
     h = 500 * 3600
-    # half past one hour to half past the next: 5 gone, 2.5 in each
-    st = _hours_archive(tmp_path, [(h + 1800, 4), (h + 5400, 3)])
+    # ten to one hour to ten past the next: 5 gone, 2.5 in each
+    st = _hours_archive(tmp_path, [(h + 3000, 4), (h + 4200, 3)])
     e = analyze.items(st)[2589]
     t0, counts = e['h']
     assert len(counts) == analyze.HOURS == 168
     assert t0 == (h + 3600) - 167 * 3600 and t0 % 3600 == 0   # ends with the hour holding the newest look
     assert counts[-2:] == [2.5, 2.5] and sum(counts) == 5
-    assert e['sold'] == round(5 * DAY / 3600, 1)               # the figures already sent: unchanged
+    assert e['sold'] == round(5 * DAY / 1200, 1)               # the figures already sent: unchanged
+
+
+def test_hourly_leaves_out_a_long_gap_between_scans(tmp_path):
+    # The hours' counts are what was read as it went. An hour between two scans sees few of its sales, and the item
+    # page works a day out from the seconds watched closely: those 5 with no seconds beside them would read as a
+    # busy day. They still count in the sales a day.
+    h = 500 * 3600
+    st = _hours_archive(tmp_path, [(h, 5), (h + 3600, 4), (h + 3600 + 900, 2)])
+    info = {}
+    e = analyze.items(st, info=info)[2589]
+    t0, counts = e['h']
+    assert counts[-2:] == [0, 10] and sum(counts) == 10
+    assert e['sold'] == round(15 * DAY / 4500, 1)
+    # the seconds watched closely each hour, the same hours as the counts; the marks as before
+    assert info['watched'] == (t0, [0] * 166 + [0, 900])
+    assert info['cover'][1][-2:] == [1, 2]
+    assert info['busy'] == [1.0] * 24                           # too few sold to weigh the hours: all the usual
+
+
+def test_watched_is_the_seconds_of_each_hour_scans_close_together_cover():
+    h0 = 100 * 3600
+    pairs = [(h0 + 3000, h0 + 4200),            # 10 minutes in the first hour, 10 in the second
+             (h0 + 4200, h0 + 5400),            # 20 more in the second
+             (h0 + 5400, h0 + 5400 + 1201),     # a second past 20 minutes apart: not close
+             (h0 - 600, h0 + 300),              # across the start: its 5 minutes inside
+             (h0 + 3 * 3600 - 300, h0 + 3 * 3600 + 300)]   # across the end
+    assert analyze.watched(pairs, h0, hours=3) == [900, 1800, 300]
+    assert analyze.SHORT_GAP == 1200
 
 
 def test_hourly_the_last_168_hours_only(tmp_path):
@@ -151,13 +179,13 @@ def test_hourly_the_last_168_hours_only(tmp_path):
     h0 = (n // 3600 - 167) * 3600  # the first of the last 168 hours
     st = _hours_archive(tmp_path, [
         (n - 10 * DAY, 4), (n - 10 * DAY + 600, 3),   # 10 days ago: in the day's figure, not the hours
-        (h0 - 1800, 4), (h0 + 1800, 2),               # across the window's start: half of 10 in it
+        (h0 - 600, 4), (h0 + 600, 2),                 # across the window's start: half of 10 in it
         (n - 600, 4), (n, 3)])                        # the newest hour
     e = analyze.items(st)[2589]
     t0, counts = e['h']
     assert t0 == h0
     assert counts[0] == 5 and counts[-1] == 5 and sum(counts) == 10
-    assert e['sold'] == round(20 * DAY / (600 + 3600 + 600), 1)   # all 20 in the sales a day
+    assert e['sold'] == round(20 * DAY / (600 + 1200 + 600), 1)   # all 20 in the sales a day
 
 
 def test_hourly_only_for_an_item_selling_one_a_day_or_more(tmp_path, monkeypatch):

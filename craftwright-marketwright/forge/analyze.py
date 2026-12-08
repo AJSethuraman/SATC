@@ -461,6 +461,29 @@ def coverage(pairs, h0, hours=HOURS):
     return out
 
 
+def _seconds(a, b, h0, out, sign=1):
+    """The seconds from a to b added to (sign -1: taken from) each hour's out[k], k in hours from h0."""
+    t = a
+    while t < b:
+        nxt = min(b, (t // 3600 + 1) * 3600)
+        k = (t - h0) // 3600
+        if 0 <= k < len(out):
+            out[k] += sign * (nxt - t)
+        t = nxt
+
+
+def watched(pairs, h0, hours=HOURS):
+    """The seconds of each of `hours` hours from h0 that pairs of scans SHORT_GAP or less apart cover: how much of
+    the hour its sales were read as they went. The item page works a whole day out from them (8 Dec 2026: Mageweave
+    Cloth's Monday read 2k beside Sunday's 19k, when Monday was 46 minutes of scans close together and Sunday 6.6
+    hours. The owner: "how does this have 2k sales monday? that would be a giant fluctuation")."""
+    out = [0] * hours
+    for a, b in pairs:
+        if b - a <= SHORT_GAP:
+            _seconds(a, b, h0, out)
+    return out
+
+
 def _p_scans(db, mk, since):
     """Our full scans listing by listing, newest last: [(t, text, very_long)]."""
     import pack
@@ -671,8 +694,8 @@ def market_items(store, mk, now=None, info=None):
                 estimated += s
                 if b - a <= SHORT_GAP:
                     close_est += s      # a guildmate's scans close together: totals only
-            if b > h0:
-                _hourly(a, b, s, h0, hourly)
+            if b > h0 and b - a <= SHORT_GAP:
+                _hourly(a, b, s, h0, hourly)    # the hours' counts: only what was read as it went (`watched`)
         for t0, t1, n in looks:
             if n and t1 > h0:
                 _hourly(t0, t1, n, h0, hourly)
@@ -680,8 +703,10 @@ def market_items(store, mk, now=None, info=None):
         e['measured'], e['estimated'], e['close_est'] = measured, estimated, close_est
         e['searched'] = sum(n for _, _, n in looks)
         e['hourly'] = (h0, hourly)
+    close_secs = watched(usable, h0)
     if info is not None:
         info['cover'] = (h0, coverage(usable, h0))
+        info['watched'] = (h0, close_secs)
 
     # --- how busy each hour of the day is, from the pairs close together
     hour_cov = defaultdict(float)
@@ -701,6 +726,8 @@ def market_items(store, mk, now=None, info=None):
             if mean > 0:
                 for h, r in rates.items():
                     w[h] = max(0.2, r / mean)
+    if info is not None:
+        info['busy'] = [round(w[h], 2) for h in range(24)]    # each UTC hour of the day, 1 the usual
 
     # Sales a day: from the scans close together alone, once there are RATE_CLOSE of them. A long gap counts as
     # watched but sees few of its sales (a listing of ours counts only if its time left proves it couldn't have run
@@ -740,6 +767,19 @@ def market_items(store, mk, now=None, info=None):
             e['est'] = round(est / sold, 2) if sold else 0
             if e['sold'] >= HOURS_MIN:
                 e['h'] = e['hourly']
+                if looks:
+                    # the seconds of each hour this item was read as it went: the scans close together, and its
+                    # searches (once each where the two overlap; its searches alone for one that reads by them)
+                    secs = [0] * HOURS if i in alone else list(close_secs)
+                    for t0, t1, _ in looks:
+                        _seconds(t0, t1, h0, secs)
+                    if i not in alone:
+                        for a, b in usable:
+                            if b - a <= SHORT_GAP:
+                                for x, y in _overlaps(looks, a, b):
+                                    _seconds(x, y, h0, secs, -1)
+                    if secs != close_secs:
+                        e['hw'] = (h0, secs)
     for i in days:
         out.setdefault(i, {'lows': []}).setdefault('days', days[i])
     return out
@@ -808,7 +848,7 @@ def items(store, market=None, now=None, info=None):
     final = {}
     for i, e in out.items():
         r = {}
-        for k in ('sold', 'hrs', 'hrs_close', 'hrs_srch', 'est', 'takedowns', 'reups', 'sellers', 'low', 'h'):
+        for k in ('sold', 'hrs', 'hrs_close', 'hrs_srch', 'est', 'takedowns', 'reups', 'sellers', 'low', 'h', 'hw'):
             if e.get(k) is not None:
                 r[k] = e[k]
         if e.get('typ'):

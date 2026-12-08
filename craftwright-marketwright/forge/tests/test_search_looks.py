@@ -267,3 +267,68 @@ def test_the_brain_carries_the_searched_hours(tmp_path):
     st = _ingest(tmp_path, b)
     text = brain.text(st, 'ACC', now=T + 1000)
     assert 'hrs_srch = 0.2' in text
+
+
+# --- the seconds of each hour an item was read as it went (hw), for the item page's whole days ---------------------
+
+def test_an_item_never_searched_has_no_seconds_of_its_own(tmp_path):
+    info = {}
+    e = analyze.items(_ingest(tmp_path, _scans(T, T + 900) + [fx.all_sold(20, T - H, item=99)]), info=info)[2589]
+    assert 'hw' not in e and sum(info['watched'][1]) == 900       # the market's seconds are its seconds
+
+
+def test_searched_inside_the_scans_the_seconds_are_counted_once(tmp_path):
+    # searched every 5 minutes right through the scans' 15: still 15 minutes watched, the market's own, so none sent
+    b = _scans(T, T + 900) + [_searched(20, [(T, 100), (T + 300, 60), (T + 600, 30), (T + 900, 10)])]
+    assert 'hw' not in analyze.items(_ingest(tmp_path, b))[2589]
+
+
+def test_searched_outside_the_scans_adds_its_seconds_to_the_items_own(tmp_path):
+    # the scans' 15 minutes, and searches for 10 minutes two hours before: the item's hours hold both, and the 30 the
+    # searches saw sold sit in the hour they were watched
+    info = {}
+    b = _scans(T, T + 900) + [_searched(20, [(T - 2 * H, 100), (T - 2 * H + 300, 80), (T - 2 * H + 600, 70)])]
+    e = analyze.items(_ingest(tmp_path, b), info=info)[2589]
+    t0, secs = e['hw']
+    assert t0 == info['watched'][0] == e['h'][0]
+    assert secs[-3:] == [600, 0, 900] and sum(secs) == 1500
+    assert info['watched'][1][-3:] == [0, 0, 900]
+    assert e['h'][1][-3:] == [30, 0, 20]
+
+
+def test_gear_by_its_searches_alone_has_only_its_searched_seconds(tmp_path):
+    helm, b = _helm(6)
+    e = analyze.items(_ingest(tmp_path, b))[helm]
+    t0, secs = e['hw']
+    assert sum(secs) == 6 * H                                       # the scans' quarter hour is not in them
+    assert round(sum(e['h'][1]), 3) == 1
+    # searched on through the scans' quarter hour: those seconds are its searches', so they stay in
+    helm, b = _helm(9)
+    assert sum(analyze.items(_ingest(tmp_path / 'nine', b))[helm]['hw'][1]) == 9 * H
+
+
+def test_a_busy_hour_is_written_to_two_places():
+    assert [brain._num2(x) for x in (1.0, 0.2, 1.333, 1.47, 0, 2.0)] == ['1', '0.2', '1.33', '1.47', '0', '2']
+
+
+def test_the_busy_hours_are_sent_once_enough_sold_to_weigh_them(tmp_path):
+    # two hours of scans: 80 cloth in the first hour, none in the second
+    b = []
+    s0 = T + 30 * H
+    for k in range(9):
+        b += fx.our_scan(40 + 2 * k, s0 + k * 900, [(2589, 20, 1000, 4)] * max(1, 5 - k))
+    b.append(fx.all_sold(80, s0 - H, item=99))
+    info = {}
+    analyze.items(_ingest(tmp_path, b), info=info)
+    first = (s0 % DAY) // H
+    assert info['busy'][first] == 2.0 and info['busy'][first + 1] == 0.2    # twice the usual, and the least it goes
+    assert [x for k, x in enumerate(info['busy']) if k not in (first, first + 1)] == [1.0] * 22
+
+
+def test_the_brain_holds_the_seconds_watched_and_the_busy_hours(tmp_path):
+    b = _scans(T, T + 900) + [_searched(20, [(T - 2 * H, 100), (T - 2 * H + 300, 80), (T - 2 * H + 600, 70)])]
+    text = brain.text(_ingest(tmp_path, b), 'ACC', now=T + 3 * H)
+    h0 = (T // H - 167) * H
+    assert 'watched = { ["%s"] = "%d:%s0,0,900" },' % (fx.MARKET, h0, '0,' * 165) in text
+    assert 'busy = { ["%s"] = "%s" },' % (fx.MARKET, ','.join(['1'] * 24)) in text
+    assert 'hw = "%d:%s600,0,900"' % (h0, '0,' * 165) in text

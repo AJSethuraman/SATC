@@ -131,8 +131,10 @@ function R.RefFor(id, ls)
   return (R.Reference(id)) or R.Middle(ls)
 end
 
--- Of the Forge's hours this week (MW.ForgeHours), how many had any sales, and how many it watched (MW.ForgeCover: an
--- hour marked 1 or 2; without it, all of them). nil without the hours. Sales a day from one hour's burst read as
+-- Of the Forge's hours this week (MW.ForgeHours), how many had any sales, and how many it watched closely
+-- (MW.ForgeWatched: an hour with any seconds read as they went, the item's searches among them; else MW.ForgeCover:
+-- an hour marked 2, scans close together; without either, all of them). An hour with only a long gap between scans
+-- is not one it watched: the Forge puts none of that gap's sales in the hours (9 Dec 2026). nil without the hours. Sales a day from one hour's burst read as
 -- steady: the Aquadynamic Fish Lens's 21 a day, 8 Dec 2026, were 10 sales in one hour of the week.
 function R.SaleHours(id)
   if not MW.ForgeHours then return nil end
@@ -140,12 +142,15 @@ function R.SaleHours(id)
   if not (t0 and counts) then return nil end
   local ct0, marks
   if MW.ForgeCover then ct0, marks = MW.ForgeCover() end
+  local wt0, secs
+  if MW.ForgeWatched then wt0, secs = MW.ForgeWatched(id) end
   local sold, watched = 0, 0
   for k, c in ipairs(counts) do
     local seen = true
-    if marks and ct0 then
-      local m = marks[k + (t0 - ct0) / 3600]
-      seen = m ~= nil and m > 0
+    if secs and wt0 then
+      seen = (secs[k + (t0 - wt0) / 3600] or 0) > 0
+    elseif marks and ct0 then
+      seen = marks[k + (t0 - ct0) / 3600] == 2
     end
     if seen then
       watched = watched + 1

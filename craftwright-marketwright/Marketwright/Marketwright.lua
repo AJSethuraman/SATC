@@ -561,6 +561,64 @@ do
   end
 end
 
+-- The seconds of each of those hours the Forge read as they went: scans 20 minutes or less apart, and for an item it
+-- searched closely those searches too. t0 and an array of MW.FORGE_HOURS, oldest first, 0 to 3600 each: the item's
+-- own when the Forge sent one (its field hw = "t0:s1,...,s168", only for an item its searches watched at other times
+-- than the scans did), else its market's (the brain's watched = { [market] = "t0:s1,...,s168" }). nil without them (a
+-- guildmate's copy, a Forge from before 9 Dec 2026) or when they don't read right. Read it, don't change it.
+-- MW.ForgeBusy(): how busy each UTC hour of the day is there, 24 of them from midnight, 1 the usual (the brain's
+-- busy = { [market] = "w0,...,w23" }), or nil. With the two the item page works a whole day out from the part of it
+-- that was watched (8 Dec 2026, Mageweave Cloth: "how does this have 2k sales monday? that would be a giant
+-- fluctuation": Monday was 46 minutes of close scans, Sunday 6.6 hours).
+do
+  local function Parse(text, n, most)
+    if type(text) ~= "string" then return nil end
+    local t0, rest = text:match("^(%d+):(.*)$")
+    if n == 24 then t0, rest = 0, text end
+    t0 = tonumber(t0)
+    if not t0 or t0 % 3600 ~= 0 then return nil end
+    local out = {}
+    for v in (rest .. ","):gmatch("([^,]*),") do
+      if not (v:match("^%d+$") or v:match("^%d+%.%d+$")) then return nil end
+      out[#out + 1] = tonumber(v)
+      if #out > n or out[#out] > most then return nil end
+    end
+    if #out ~= n then return nil end
+    return { t0 = t0, list = out }
+  end
+
+  local cache = {}   -- by the text read: { text, got }
+  local function Read(key, text, n, most)
+    local c = cache[key]
+    if not c or c.text ~= text then
+      c = { text = text, got = Parse(text, n, most) or false }
+      cache[key] = c
+    end
+    return c.got or nil
+  end
+
+  function MW.ForgeWatched(id)
+    local br = MW.Brain
+    if type(br) ~= "table" then return nil end
+    local items = MW.ForgeItems()
+    local e = items and items[tonumber(id) or id]
+    local got
+    if type(e) == "table" and e.hw ~= nil then
+      got = Read("item", e.hw, MW.FORGE_HOURS, 3600)
+    else
+      got = Read("market", type(br.watched) == "table" and br.watched[MarketKey()], MW.FORGE_HOURS, 3600)
+    end
+    if not got then return nil end
+    return got.t0, got.list
+  end
+
+  function MW.ForgeBusy()
+    local br = MW.Brain
+    local got = type(br) == "table" and Read("busy", type(br.busy) == "table" and br.busy[MarketKey()], 24, 100)
+    return got and got.list or nil
+  end
+end
+
 -- One item's day by day, as the Forge saw it in full scans: an array of { day, typical, listed } (day: a UTC day number,
 -- epoch seconds / 86400; typical and listed the middle of that day's scans, nil where it had none), oldest first, and
 -- how many are listed now (the newest full scan that had it). nil when the Forge sent none: the brain's field is
