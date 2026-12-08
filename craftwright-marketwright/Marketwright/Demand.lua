@@ -13,6 +13,14 @@
 --   Marketwright.Demand.Want(source, ids) ids to measure first, e.g. Craftwright's crafts; nil clears them
 --   Marketwright.Demand.List()            what's measured, in order
 --   Marketwright.Demand.Pump()            one step (a ticker calls it each second)
+--
+-- Jumps. A sweep sees every item's lowest price and how many are up about once a minute, and no more than that: it
+-- can't tell units bought from units their seller moved to a higher price (8 Dec 2026, Silk Cloth: 1,219 left the
+-- bottom at 2s02c to 2s05c and 1,219 came up at 2s09c; nobody bought them). So when a sweep shows an item's count
+-- well down or its lowest price up, that item is searched then and there, ahead of the rotation, and once more a
+-- couple of minutes on: a search shows how many are at each price and who sells them. The owner, 8 Dec 2026: "like
+-- this would be automated to search that item then and there? and build it".
+--   Marketwright.Demand.Jumps()           what's waiting for its search: { { id, worth, at, follow }, ... }, next first
 
 local MW = Marketwright
 local I = MW.I
@@ -24,10 +32,24 @@ D.GAP = 12           -- seconds between two of ours
 D.MAX = 24           -- items in the rotation
 D.SOLD_DAYS = 14     -- what you sold this lately is measured
 D.LIST_AGAIN = 60    -- seconds before the list is worked out again
+D.JUMP_DROP = 0.10   -- a sweep's count this share under the sweep before's is a jump ...
+D.JUMP_UNITS = 5     -- ... when that's this many or more
+D.JUMP_RISE = 0.03   -- or its lowest price this share over the sweep before's
+--                      or any gone with the lowest price up at all: the cheapest left
+D.JUMP_WORTH = 10000 -- copper: what left, at the lowest price before, has to be worth this (1g) to be searched
+D.JUMP_FRESH = 180   -- seconds: two sweeps further apart than this aren't compared
+D.JUMP_MAX = 8       -- jumps waiting at most, the most worth kept: half of them what stacks, half what's sold one
+--                      at a time (gear), which take turns, so a 500g helm doesn't keep cloth from ever being searched
+D.JUMP_KEEP = 90     -- seconds a jump waits for its search before it's too old to tell anything
+D.JUMP_FOLLOW = 120  -- seconds after its search an item is searched once more
+D.SWEEP_SHORT = 0.9  -- a sweep with under this share of the items the one before had stopped part way (as Record's)
 
 local wants = {}     -- [source] = { id, ... }
 local lastAt = {}    -- [id] = GetTime() of the last full answer for it, anyone's search
 local nextAt, cur, list, listAt = 0, nil, nil, nil
+local sweepNow, sweepWas = nil, nil   -- this sweep's items so far and the last whole one's: { at, t, b = {}, q = {} }
+local jumps = {}                       -- [id] = { worth, at (GetTime), follow = true for the second search, due }
+local jumpTurn = false                 -- the last search was a jump's: the rotation has the next turn if one is due
 
 local function DB() return I.DB and I.DB() end
 
@@ -104,6 +126,108 @@ function D.Pick()
   return best
 end
 
+---------------------------------------------------------------------------------------------------------------------
+-- Jumps
+
+-- The auction house's list during a sweep of ours: { [id] = { b = lowest, q = how many } }, the whole list so far, or
+-- (part) the rows a new page added. A thing in more than one row (gear in its versions) is added up over the pages.
+function D.Looked(ids, part)
+  local A = MW.AH
+  local at = A and A.Sweeping and A.Sweeping()
+  if not at then return end   -- your own browsing: a part of the list
+  -- the whole list so far takes the place of what was met; only a new page's rows add to it
+  if not (part and sweepNow and sweepNow.at == at) then sweepNow = { at = at, n = 0, b = {}, q = {} } end
+  local b, q = sweepNow.b, sweepNow.q
+  for id, e in pairs(ids or {}) do
+    if e.b and (e.q or 0) > 0 then
+      if not q[id] then
+        sweepNow.n = sweepNow.n + 1
+        q[id], b[id] = e.q, e.b
+      else
+        q[id] = q[id] + e.q
+        if e.b < b[id] then b[id] = e.b end
+      end
+    end
+  end
+end
+
+-- What left between two sweeps' figures for one item, in copper at the lowest price before, or nil when it's no jump.
+function D.JumpWorth(b0, q0, b1, q1)
+  if not (b0 and q0 and b1 and q1) or q0 <= 0 or q1 <= 0 then return nil end   -- gone altogether: nothing to search
+  local gone = q0 - q1
+  local dropped = gone >= D.JUMP_UNITS and gone >= q0 * D.JUMP_DROP
+  local rose = b1 >= b0 * (1 + D.JUMP_RISE)
+  local bottom = gone >= 1 and b1 > b0
+  if not (dropped or rose or bottom) then return nil end
+  local worth = math.max(gone, rose and 1 or 0) * b0
+  return worth >= D.JUMP_WORTH and worth or nil
+end
+
+-- A sweep reached the end of the list: against the whole one before, what jumped waits for its search.
+function D.Swept()
+  local now, was = sweepNow, sweepWas
+  sweepNow = nil
+  if not now then return end
+  now.t = GetTime()
+  -- one that came up short of the one before (a page never came) stopped part way: it can't say what left
+  if was and now.n < was.n * D.SWEEP_SHORT then return end
+  sweepWas = now
+  if not (D.On() and was and now.t - was.t <= D.JUMP_FRESH) then return end
+  for id, q0 in pairs(was.q) do
+    local worth = D.JumpWorth(was.b[id], q0, now.b[id], now.q[id])
+    local j = jumps[id]
+    if worth and not (j and not j.follow and j.worth >= worth) then
+      jumps[id] = { worth = worth, at = now.t, each = D.OneEach(id) }
+    end
+  end
+  -- the most worth of each kind kept (a second search of one already made isn't dropped for a new jump)
+  for _, each in ipairs({ false, true }) do
+    local first = {}
+    for id, j in pairs(jumps) do if not j.follow and j.each == each then first[#first + 1] = id end end
+    table.sort(first, function(a, b) if jumps[a].worth ~= jumps[b].worth then return jumps[a].worth > jumps[b].worth end return a < b end)
+    for i = math.floor(D.JUMP_MAX / 2) + 1, #first do jumps[first[i]] = nil end
+  end
+end
+
+-- Sold one at a time (gear): the auction house's list gave it a version to search for (MW.NoteBrowse keeps it).
+function D.OneEach(id) return (MW.S.keys and MW.S.keys[id]) ~= nil end
+
+function D.Jumps()
+  local out, now = {}, GetTime()
+  for id, j in pairs(jumps) do
+    if not j.follow and now - j.at > D.JUMP_KEEP then jumps[id] = nil
+    elseif j.follow and now - j.due > D.JUMP_KEEP then jumps[id] = nil
+    else out[#out + 1] = { id = id, worth = j.worth, at = j.at, follow = j.follow, due = j.due, each = j.each } end
+  end
+  -- a jump just seen before a second search; second searches by when they're due
+  table.sort(out, function(a, b)
+    if (a.follow and true or false) ~= (b.follow and true or false) then return not a.follow end
+    if a.follow then if a.due ~= b.due then return a.due < b.due end return a.id < b.id end
+    if a.worth ~= b.worth then return a.worth > b.worth end
+    return a.id < b.id
+  end)
+  -- the jumps just seen, the kinds in turn: the most worth that stacks, the most worth sold one at a time, and so on
+  local kinds, rest = { {}, {} }, {}
+  for _, j in ipairs(out) do
+    if j.follow then rest[#rest + 1] = j else local k = kinds[j.each and 2 or 1] k[#k + 1] = j end
+  end
+  local mixed = {}
+  for i = 1, math.max(#kinds[1], #kinds[2]) do
+    if kinds[1][i] then mixed[#mixed + 1] = kinds[1][i] end
+    if kinds[2][i] then mixed[#mixed + 1] = kinds[2][i] end
+  end
+  for _, j in ipairs(rest) do mixed[#mixed + 1] = j end
+  return mixed
+end
+
+-- The jump to search now, if any: a second search only once it's due.
+function D.JumpPick()
+  local now = GetTime()
+  for _, j in ipairs(D.Jumps()) do
+    if not j.follow or now >= j.due then return j.id end
+  end
+end
+
 local function Selling()
   local f = rawget(_G, "AuctionHouseFrame")
   if type(f) ~= "table" then return false end
@@ -126,8 +250,17 @@ function D.Pump()
   local Fl = MW.Flips
   if Fl and (Fl.Waiting() or Fl.Held()) then return end
   if A.Sweeping and A.Sweeping() then return end
-  local id = D.Pick()
+  -- a jump goes ahead of the rotation, but not twice running while a rotation item is due
+  local jump, turn = D.JumpPick(), D.Pick()
+  local id = (jump and not (jumpTurn and turn)) and jump or turn or jump
   if not id then return end
+  jumpTurn = id == jump
+  if jumpTurn then
+    local j = jumps[id]
+    -- searched: once more in a while, to see what followed; a second search is the last
+    if j.follow then jumps[id] = nil
+    else jumps[id] = { worth = j.worth, at = j.at, each = j.each, follow = true, due = GetTime() + D.JUMP_FOLLOW } end
+  end
   cur, nextAt = { id = id, at = GetTime() }, GetTime() + D.GAP
   lastAt[id] = GetTime()   -- tried: not again for D.EVERY, answered or not
   A.Search(id)
@@ -141,6 +274,8 @@ end
 
 function D.Start()
   if MW.AH and MW.AH.OnResults then MW.AH.OnResults(function(_, id, _, full) D.Answered(id, full) end) end
+  if MW.OnBrowseAll then MW.OnBrowseAll(function(ids, part) pcall(D.Looked, ids, part) end, "jumps") end
+  if MW.AH and MW.AH.OnSwept then MW.AH.OnSwept(function() pcall(D.Swept) end) end
   C_Timer.NewTicker(1, function()
     local ok, err = pcall(D.Pump)
     if not ok then I.Log("measure: %s", tostring(err)) end
@@ -148,7 +283,10 @@ function D.Start()
 end
 
 -- for tests
-function D.Reset() wants, lastAt, nextAt, cur, list, listAt = {}, {}, 0, nil, nil, nil end
+function D.Reset()
+  wants, lastAt, nextAt, cur, list, listAt = {}, {}, 0, nil, nil, nil
+  sweepNow, sweepWas, jumps, jumpTurn = nil, nil, {}, false
+end
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")

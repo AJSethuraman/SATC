@@ -346,7 +346,8 @@ function MW.SweepWork()
     w.first or 0, w.last or 0, math.floor(w.ms + 0.5), math.floor(w.worst + 0.5), table.concat(by, ", "))
 end
 
-function MW.NoteBrowse(results)
+-- part: results are only the rows a new page added; without it they're the whole list so far
+function MW.NoteBrowse(results, part)
   if not MW.On() then return end
   local m = Market()
   if not (m and results) then return end
@@ -372,7 +373,7 @@ function MW.NoteBrowse(results)
     end
   end
   w.by.prices = (w.by.prices or 0) + clock() - t0
-  if next(all) then for _, fn in ipairs(S.allLookers) do Timed(S.lookLabel[fn] or "?", fn, all) end end
+  if next(all) then for _, fn in ipairs(S.allLookers) do Timed(S.lookLabel[fn] or "?", fn, all, part) end end
   local t1 = clock()
   for _, r in ipairs(results) do
     local key = r.itemKey

@@ -189,7 +189,7 @@ local handlers = {
   end,
   AUCTION_HOUSE_BROWSE_RESULTS_ADDED = function(added)
     local list = type(added) == "table" and added or (C_AuctionHouse.GetBrowseResults and C_AuctionHouse.GetBrowseResults())
-    if list then MW.NoteBrowse(list) end
+    if list then MW.NoteBrowse(list, type(added) == "table") end
     AH.SweepPage()
   end,
 }
