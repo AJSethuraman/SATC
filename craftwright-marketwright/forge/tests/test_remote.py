@@ -321,3 +321,56 @@ def test_sending_opens_no_window(monkeypatch):
     assert seen.get('creationflags') == link.NO_WINDOW
     if os.name == 'nt':
         assert link.NO_WINDOW == 0x08000000
+
+
+# -- after an update --------------------------------------------------------------------------------------------------
+
+def test_after_an_update_the_new_codes_brains_go_to_the_pcs_lately_heard_from(tmp_path):
+    # 7 Dec 2026: the Forge took the update with the day-by-day figures at 19:14, the last saved file had come at 19:13,
+    # and the market window kept saying "The Forge hasn't sent its day-by-day figures yet" until another came in
+    import fixtures as fx
+    data = tmp_path / 'data'
+    done = data / 'inbox-done'
+    done.mkdir(parents=True)
+    day = 86400
+    b = [fx.all_sold(1, 1796600000)]
+    for name in ('Marketwright-ACC~desktop-22umnl6-1796600000.lua', 'Marketwright-ACC-1796680000.lua',
+                 'Marketwright-ACC~oldpc-%d.lua' % (1796680000 - 8 * day)):
+        fx.write(done / name, fx.saved(b))
+    from store import Store
+    st = Store(str(data / 'archive.sqlite'))
+    st.ingest(str(done / 'Marketwright-ACC-1796680000.lua'), 'ACC')
+    st.close()
+    sent = []
+    got = forge.resend(str(data), 'desktop-main', send=lambda p, pc, log=None: sent.append((os.path.basename(p), pc)) or True,
+                       log=lambda m: None)
+    assert got == ['ACC']
+    assert sorted({pc for _, pc in sent}) == ['desktop-22umnl6', 'desktop-main'], sent
+    assert ('MarketwrightBrain-Brain.lua', 'desktop-22umnl6') in sent and ('MarketwrightBrain.toc', 'desktop-main') in sent
+    # nothing heard from yet: nothing sent
+    assert forge.resend(str(tmp_path / 'empty'), 'desktop-main', send=lambda *a, **k: True, log=lambda m: None) == []
+
+
+def test_the_forge_sends_the_new_brains_on_the_new_codes_first_pass(tmp_path, monkeypatch):
+    # the loop already running keeps its own main(): the new code is reached through tick, so tick does it
+    calls = []
+    monkeypatch.setattr(forge, 'apply_update', lambda *a, **k: False)
+    monkeypatch.setattr(forge, 'requests', lambda *a, **k: [])
+    monkeypatch.setattr(forge, 'once', lambda *a, **k: [])
+    monkeypatch.setattr(forge, 'resend', lambda data, send_to, log=None: calls.append((data, send_to)))
+    monkeypatch.setattr(forge, 'FRESH', True)
+    forge.tick(str(tmp_path), 'D', 'pc', log=lambda m: None)
+    forge.tick(str(tmp_path), 'D', 'pc', log=lambda m: None)
+    assert calls == [('D', 'pc')], 'once, on the first pass'
+    # an update's pass sends nothing yet: the reloaded code's first pass does
+    calls.clear()
+    monkeypatch.setattr(forge, 'FRESH', True)
+    monkeypatch.setattr(forge, 'apply_update', lambda *a, **k: True)
+    assert forge.tick(str(tmp_path), 'D', 'pc', log=lambda m: None) is True and calls == []
+
+
+def test_reloaded_code_starts_fresh():
+    import importlib
+    forge.FRESH = False
+    importlib.reload(forge)
+    assert forge.FRESH is True

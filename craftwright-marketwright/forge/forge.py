@@ -94,23 +94,58 @@ def once(inbox, data, send_to, send=None, log=print, now=None):
             dest = (pc, pc) if pc else ('', send_to)
             if dest[1] and dest not in to.setdefault(acct, []):
                 to[acct].append(dest)
-        sent = []
-        for acct in accounts:
-            if not to.get(acct):
-                brain.write(os.path.join(data, 'brain', acct), st, acct, now)
-                log('brain for %s kept, not sent: no gaming PC named (--send-to)' % acct)
-            # each PC its own brain: the same prices, but the receipt for its own saved file's outbox
-            for named, pc in to.get(acct, []):
-                folder = os.path.join(data, 'brain', acct + ('~' + named if named else ''))
-                brain.write(folder, st, acct, now, pc=named or None)
-                toc = os.path.join(folder, 'MarketwrightBrain.toc')
-                lua = os.path.join(folder, 'MarketwrightBrain-Brain.lua')
-                shutil.copyfile(os.path.join(folder, 'Brain.lua'), lua)
-                if send(toc, pc, log) and send(lua, pc, log):
-                    if acct not in sent:
-                        sent.append(acct)
-                    log('brain for %s sent to %s (%s)' % (acct, pc, ', '.join('%s %d' % kv for kv in st.counts().items())))
-        return sent
+        return send_brains(st, data, accounts, to, send, log, now)
+    finally:
+        st.close()
+
+
+def send_brains(st, data, accounts, to, send, log, now=None):
+    """Each account's brain written, and sent to each (named, pc) in to[account]. Returns the accounts sent."""
+    sent = []
+    for acct in accounts:
+        if not to.get(acct):
+            brain.write(os.path.join(data, 'brain', acct), st, acct, now)
+            log('brain for %s kept, not sent: no gaming PC named (--send-to)' % acct)
+        # each PC its own brain: the same prices, but the receipt for its own saved file's outbox
+        for named, pc in to.get(acct, []):
+            folder = os.path.join(data, 'brain', acct + ('~' + named if named else ''))
+            brain.write(folder, st, acct, now, pc=named or None)
+            toc = os.path.join(folder, 'MarketwrightBrain.toc')
+            lua = os.path.join(folder, 'MarketwrightBrain-Brain.lua')
+            shutil.copyfile(os.path.join(folder, 'Brain.lua'), lua)
+            if send(toc, pc, log) and send(lua, pc, log):
+                if acct not in sent:
+                    sent.append(acct)
+                log('brain for %s sent to %s (%s)' % (acct, pc, ', '.join('%s %d' % kv for kv in st.counts().items())))
+    return sent
+
+
+RESEND_DAYS = 7   # after an update, brains go to the PCs whose saved files came in this long before
+
+
+def resend(data, send_to, send=None, log=print, now=None):
+    """After an update: every account's brain made again by the new code and sent to each PC a saved file came from
+    lately, so the change reaches the game at its next /reload. Until 7 Dec 2026 a brain was made only when a saved
+    file came in: the update with the market window's day-by-day figures sat unused while the owner played, and the
+    window said "The Forge hasn't sent its day-by-day figures yet". Returns the accounts sent."""
+    send = send or link.send
+    done = pending(os.path.join(data, 'inbox-done'))
+    if not done:
+        return []
+    newest = max(t for t, _, _, _ in done)
+    accounts, to = [], {}
+    for t, acct, _, pc in done:
+        if newest - t > RESEND_DAYS * 86400:
+            continue
+        if acct not in accounts:
+            accounts.append(acct)
+        dest = (pc, pc) if pc else ('', send_to)
+        if dest[1] and dest not in to.setdefault(acct, []):
+            to[acct].append(dest)
+    st = Store(os.path.join(data, 'archive.sqlite'))
+    try:
+        log('brains made again by the new code, sent to the PCs they go to')
+        return send_brains(st, data, accounts, to, send, log, now)
     finally:
         st.close()
 
@@ -288,11 +323,23 @@ def reload_code():
     return sys.modules['forge']
 
 
+# True until this code's first pass: a Forge just started, or just updated, sends its brains then (resend). Set when
+# the module loads, so code reloaded after an update starts it again; the loop already running calls the new tick.
+FRESH = True
+
+
 def tick(inbox, data, send_to, log=print):
     """One pass of everything. Returns True when the code was updated (the caller then reloads)."""
+    global FRESH
     updated = apply_update(inbox, data, log=log)
     if updated:
         return True
+    if FRESH:
+        FRESH = False
+        try:
+            resend(data, send_to, log=log)
+        except Exception as e:   # the brains can wait for the next saved file; the rest of the pass can't
+            log('error sending the new brains: %s' % e)
     requests(inbox, data, send_to, log=log)
     once(inbox, data, send_to, log=log)
     return False
