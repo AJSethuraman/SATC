@@ -299,6 +299,18 @@ check(tipOf(gh):find("against the same crafts at yesterday's", 1, true) and tipO
 check(tipOf(vh):find("Spread per craft against yesterday's prices", 1, true) and tipOf(vh):find("Click to sort", 1, true), "the chain column says what it is, and still sorts")
 local rt = tipOf(cp.profs.rows[1])
 check(rt:find("Moved most by Major Mana Potion: +20g a day.", 1, true), "a profession's row: the craft that moved it most (got " .. rt .. ")")
+-- a chain's figures say what they are: on each heading, and worked through in its tooltip. The owner, 7 Dec 2026:
+-- "the tooltip does not really help in the sense that what is in out spread etc"
+for _, c in ipairs(cp.list.cols) do check(c.tip, "the chain list's " .. c.label .. " heading says what it is") end
+check(tipOf(headOf(cp.list, "In")):find("materials cost", 1, true) and tipOf(headOf(cp.list, "Spread")):find("Out less In", 1, true)
+  and tipOf(headOf(cp.list, "Gold a day")):find("not you alone", 1, true), "In, Spread and Gold a day explained")
+local ct = table.concat((function() local t = {} for _, l in ipairs(X.ChainTip(X.last.chainOf[13446])) do t[#t + 1] = type(l) == "table" and l[1] or l end return t end)(), " | ")
+check(ct:find("In 2g 45s: 4 Purple Lotus at 60s, Crystal Vial at 5s from a vendor.", 1, true), "in: each material and its price (got " .. ct .. ")")
+check(ct:find("Out 2g 20s: what it sells for.", 1, true) and ct:find("Spread -25s: out less in", 1, true), "out, and the spread as out less in")
+check(ct:find("Yesterday -5s, so -20s vs yday.", 1, true) and ct:find("Vol 100 sell a day", 1, true) and ct:find("Gold a day -25g", 1, true),
+  "yesterday, volume, gold a day (got " .. ct .. ")")
+local two = X.ChainTip({ id = 13444, made = 2, oout = 66000, cin = 12500, gap = 53500, sold = 200, aday = 1, mats = {} })
+check(two[3] == "Out 6g 60s: 2 made at 3g 30s each.", "two made: each one's price (got " .. tostring(two[3]) .. ")")
 local rt2 = tipOf(cp.profs.rows[2])
 check(rt2:find("Nothing moved since yesterday.", 1, true), "Tailoring's bolt held still: says so (got " .. rt2 .. ")")
 -- the most either way: a fall bigger than a rise names the fall
@@ -320,6 +332,8 @@ chip(cp.chips, "Cooldowns"):Click()
 check(clean(rowsOf(cp.list, "out")) == "Arcanite Bar  Alchemy" and cp.list.rows[1].cells.aday.a.text == "Every 47h", "cooldowns")
 chip(cp.chips, "Negative"):Click()
 check(clean(rowsOf(cp.list, "out")) == "Major Healing Potion  Alchemy", "negative spreads")
+local hrt = tipOf(cp.list.rows[1])
+check(hrt:find("In 2g 45s: 4 Purple Lotus", 1, true) and hrt:find("Spread -25s: out less in", 1, true), "a chain's row: its sum worked through (got " .. hrt .. ")")
 chip(cp.chips, "Negative"):Click()
 check(rowsOf(cp.list, "out") == "Major Mana Potion,Major Healing Potion" and cp.head.title.text == "Alchemy", "again: back to the profession, most gold a day first (got " .. rowsOf(cp.list, "out") .. ")")
 cp.profs.rows[2].scripts.OnClick(cp.profs.rows[2])

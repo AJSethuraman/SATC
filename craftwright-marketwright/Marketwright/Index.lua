@@ -737,6 +737,28 @@ local function MatsIn(ch)
   end
 end
 
+-- A chain's tooltip: its sum worked through, each figure with what it is.
+function X.ChainTip(c, title)
+  local M = MW.Money
+  local ms = {}
+  for _, m in ipairs(c.mats or {}) do
+    ms[#ms + 1] = (m.n ~= 1 and (X.Many(m.n) .. " ") or "") .. (ItemName(m.id) or "?") .. " at " .. M(Round(m.now))
+      .. (m.vendor and " from a vendor" or "")
+  end
+  local each = c.made and c.made > 0 and c.oout / c.made
+  local out = {
+    title or ItemName(c.id) or "",
+    "In " .. M(Round(c.cin)) .. ": " .. table.concat(ms, ", ") .. ".",
+    "Out " .. M(Round(c.oout)) .. ": " .. ((c.made or 1) ~= 1 and (X.Many(c.made) .. " made at " .. M(Round(each)) .. " each") or "what it sells for") .. ".",
+    "Spread " .. X.Signed(c.gap) .. ": out less in, each craft, before the auction house's 5% cut.",
+  }
+  if c.gy then out[#out + 1] = "Yesterday " .. X.Signed(c.gy) .. ", so " .. X.Signed(c.change) .. " vs yday." end
+  out[#out + 1] = "Vol " .. X.Many(c.sold) .. " sell a day" .. (c.cover and ("; what's listed lasts " .. X.Span(c.cover)) or "") .. "."
+  out[#out + 1] = "Gold a day " .. X.Signed(c.aday) .. ": the spread times what sells a day, across the market, not yours alone."
+  out[#out + 1] = { "Click for what each material costs.", T.accent }
+  return out
+end
+
 local function MadeName(ch)
   local name = ItemName(ch.id)
   if not name then return nil end
@@ -1156,14 +1178,19 @@ local function BuildChains(p)
   for i = 1, 3 do cd.notes[i] = Text(cd, "GameFontHighlightSmall", cw, "LEFT", T.dim) end
   p.card = cd
   p.list = Table(p, {
-    { key = "out", label = "Chain", sort = "name", first = 1 },
-    { key = "cin", label = "In", w = 48, align = "RIGHT", sort = "cin" },
-    { key = "oout", label = "Out", w = 48, align = "RIGHT", sort = "oout" },
-    { key = "gap", label = "Spread", w = 70, align = "RIGHT", sort = "gap" },
+    -- each heading says what it is (the owner, 7 Dec 2026: "the tooltip does not really help in the sense that what is
+    -- in out spread etc")
+    { key = "out", label = "Chain", sort = "name", first = 1, tip = "What's made, and under it what goes into one craft." },
+    { key = "cin", label = "In", w = 48, align = "RIGHT", sort = "cin", tip = "What one craft's materials cost at today's prices." },
+    { key = "oout", label = "Out", w = 48, align = "RIGHT", sort = "oout", tip = "What one craft makes, at today's price." },
+    { key = "gap", label = "Spread", w = 70, align = "RIGHT", sort = "gap",
+      tip = "Out less In: what one craft earns, before the auction house's 5% cut. Under it, yesterday's." },
     { key = "change", label = "vs yday", w = 58, align = "RIGHT", sort = "change",
       tip = "Spread per craft against yesterday's prices: what it sells for less what goes in." },
-    { key = "vol", label = "Vol", w = 60, align = "RIGHT", sort = "sold" },
-    { key = "aday", label = "Gold a day", w = 96, badge = true, sort = "aday" },
+    { key = "vol", label = "Vol", w = 60, align = "RIGHT", sort = "sold",
+      tip = "How many of it sell a day, and under it how long what's listed lasts at that rate." },
+    { key = "aday", label = "Gold a day", w = 96, badge = true, sort = "aday",
+      tip = "The spread times what sells a day: what the whole market makes on it, not you alone. The tag is its verdict." },
   }, 8, ROW2, st)
   p.foot = Foot(p, 4)
 end
@@ -1303,8 +1330,7 @@ local function DrawChains(p, d)
                 aday = { v, nil, X.Signed(c.aday) .. " a day", tone = vt } },
       on = st.picked == c.id,
       pick = function() st.picked = st.picked ~= c.id and c.id or nil Draw() end,
-      tip = { MadeName(c) or "", Mats(c), "Spread " .. X.Signed(c.gap) .. " a craft, " .. X.Signed(c.aday) .. " a day across the market.",
-              { "Click for what each material costs.", T.accent } },
+      tip = X.ChainTip(c, MadeName(c)),
     }
   end
   p.list:Fill(entries)
