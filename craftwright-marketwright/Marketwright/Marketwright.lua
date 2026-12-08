@@ -598,14 +598,14 @@ do
   end
 end
 
--- One item's price at each full scan the Forge has of today and yesterday: an array of { t, typical }, oldest first,
--- or nil when it sent none (an older Forge). The brain's field is s = "t0:p,m:p,m:,..." (docs/forge-link.md): t0 the
+-- One item's price at each full scan the Forge has of today and yesterday: an array of { t, typical, listed }, oldest
+-- first (listed nil when the Forge didn't say: `sn`, beside `s`), or nil when it sent none (an older Forge). The brain's field is s = "t0:p,m:p,m:,..." (docs/forge-link.md): t0 the
 -- first scan's time, m each later one's minutes after it, p left empty when it's the price of the scan before. It's
 -- what shows a day's path, not only its middle: whether a price held, swung, or is one scan's reading.
 do
   local cache = { got = {} }
 
-  local function Parse(s)
+  local function Parse(s, sn)
     if type(s) ~= "string" or s == "" then return nil end
     local out, t0, prev = {}, nil, nil
     for a, p in (s .. ","):gmatch("(%d+):(%d*),") do
@@ -618,6 +618,18 @@ do
       if #out > 200 then return nil end
     end
     if #out == 0 then return nil end
+    -- how many each had listed: one for each, empty when the same as the one before; left off when it doesn't fit
+    if type(sn) == "string" and sn ~= "" then
+      local ns, k, last, ok = {}, 0, nil, true
+      for v in (sn .. ","):gmatch("([^,]*),") do
+        if v ~= "" and not v:match("^%d+$") then ok = false break end
+        k = k + 1
+        if k > #out then ok = false break end
+        last = tonumber(v) or last
+        ns[k] = last
+      end
+      if ok and k == #out then for i, q in ipairs(out) do q[3] = ns[i] end end
+    end
     return out
   end
 
@@ -633,7 +645,7 @@ do
     local got = cache.got[id]
     if got == nil then
       local e = items[id]
-      got = type(e) == "table" and Parse(e.s) or false
+      got = type(e) == "table" and Parse(e.s, e.sn) or false
       cache.got[id] = got
     end
     return got or nil

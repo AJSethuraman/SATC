@@ -110,6 +110,16 @@ for _, x in ipairs(tips) do if x[3] == "warn" and x[1] ~= "40s to 45s" then plai
 check(plain, "nothing in yellow but the seller's band: the history is all good")
 check(#tips == 15, "nothing more: no Last 2 days, no Listed vs yesterday, no Cheaper than yours (got " .. table.concat(tipText, ", ") .. ")")
 
+-- right-click the row: the item's page on its last 3 days (price and how many are listed), nothing bought
+local rowBtn
+for _, f in ipairs(ALLFRAMES) do if f.row == row and f:GetScript("OnClick") then rowBtn = f end end
+local realShow, opened = MW.Charts.Show, nil
+MW.Charts.Show = function(id, o, mode) opened = { id, mode } end
+AHCALLS = {}
+rowBtn:GetScript("OnClick")(rowBtn, "RightButton")
+check(opened and opened[1] == 201 and opened[2] == "days" and #AHCALLS == 0, "right-click: the herb's last 3 days, nothing asked of the game")
+MW.Charts.Show = realShow
+
 -- seen again: no second chat line, no second sound for the same count
 SOUNDS, SAID = {}, {}
 MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 }, { price = 5000, qty = 200 } }, true)

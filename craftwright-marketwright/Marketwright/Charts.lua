@@ -473,7 +473,7 @@ local function SetLines(c, series, mark, refs)
     t.boxW = w
     t:ClearAllPoints()
     t:SetPoint("BOTTOM", c, "BOTTOMLEFT", x, yy + 3)
-    Fit(t, MW.Money(v))
+    Fit(t, (c.fmt or MW.Money)(v))
     t:Show()
   end
   if lo then
@@ -493,7 +493,7 @@ local function SetLines(c, series, mark, refs)
       e.line:Show()
       e.fs:ClearAllPoints() e.fs:SetPoint("RIGHT", c, "BOTTOMLEFT", c.x0 - 4, y(r[1]))
       e.fs.color = r[2] Kit.Ink(e.fs, r[2])
-      Fit(e.fs, MW.Money(math.floor(r[1] + 0.5)))
+      Fit(e.fs, (c.fmt or MW.Money)(math.floor(r[1] + 0.5)))
       e.fs:Show()
       taken[#taken + 1] = y(r[1])
     end
@@ -511,7 +511,7 @@ local function SetLines(c, series, mark, refs)
       c.scale[ns], c.grid[ns] = fs, g
       fs:ClearAllPoints()
       fs:SetPoint("RIGHT", c, "BOTTOMLEFT", c.x0 - 4, y(v))
-      Fit(fs, MW.Money(v))
+      Fit(fs, (c.fmt or MW.Money)(v))
       fs:Show()
       g:ClearAllPoints()
       g:SetPoint("LEFT", c, "BOTTOMLEFT", c.x0, y(v))
@@ -1138,6 +1138,7 @@ local CARD_H, CARD2_H = 80, 90
 local LINE_H = 128      -- where the price sits
 local DAYS_H, THREE_H = 92, 92
 local PRICE_H = 104
+local SUPPLY_H = 64     -- how many are listed, under the price
 local PILES = 60        -- columns of listings piled along the price line
 local pg                -- the page's own frame: hidden as one with the table's view
 
@@ -1374,7 +1375,7 @@ local function BuildPage()
   pg.cards = {}
   for i = 1, 3 do pg.cards[i] = Card(pg, cw, CARD_H) end
   pg.warn = { Text(pg, "GameFontHighlightSmall", CIW, "LEFT", T.warn), Text(pg, "GameFontHighlightSmall", CIW, "LEFT", T.warn) }
-  pg.h1, pg.h2, pg.h3, pg.h4 = Head(pg), Head(pg), Head(pg), Head(pg)
+  pg.h1, pg.h2, pg.h3, pg.h4, pg.h5 = Head(pg), Head(pg), Head(pg), Head(pg), Head(pg)
   -- the price line
   local ln = CreateFrame("Frame", nil, pg)
   ln:SetSize(CIW, LINE_H)
@@ -1391,6 +1392,8 @@ local function BuildPage()
   pg.days = MakeChart(pg, 0, DAYS_H, 0)
   pg.three = MakeChart(pg, 0, THREE_H, 0)
   pg.price = MakeChart(pg, 0, PRICE_H, GUT)
+  pg.supply = MakeChart(pg, 0, SUPPLY_H, GUT)
+  pg.supply.fmt = function(v) return Short(math.floor(v + 0.5)) end
   pg.daysEmpty, pg.threeEmpty, pg.priceEmpty = Empty(pg, CIW, DAYS_H), Empty(pg, CIW, THREE_H), Empty(pg, CIW, PRICE_H)
   pg.key = {}
   -- how fast it sells, and yours
@@ -1675,6 +1678,7 @@ function C.ShowPage(id, opts, mode, p, y)
   -- the price: the week by day, or the last 3 days at each scan
   -- The graph starts where the prices do: with a day of prices in a week, the week's empty days were most of it.
   local low, typ, cost, npts = {}, {}, {}, 0
+  local sup = {}   -- how many listed: at each of the Forge's scans (the last 3 days), or each day (the week)
   local weekDays
   if mode == "days" then
     local data = C.Blocks(id, opts)
@@ -1723,7 +1727,9 @@ function C.ShowPage(id, opts, mode, p, y)
         if q[1] >= from and q[1] <= data.now then
           local k = #shown
           while k > 1 and q[1] < shown[k].t do k = k - 1 end
-          typ[#typ + 1] = { math.min(1, math.max(0, (k - 1 + (q[1] - shown[k].t) / C.BLOCK) / m)), q[2] }
+          local x = math.min(1, math.max(0, (k - 1 + (q[1] - shown[k].t) / C.BLOCK) / m))
+          typ[#typ + 1] = { x, q[2] }
+          if q[3] then sup[#sup + 1] = { x, q[3] } end
           npts = npts + 1
         end
       end
@@ -1738,10 +1744,16 @@ function C.ShowPage(id, opts, mode, p, y)
     weekDays = {}
     for i = first, #week.days do weekDays[#weekDays + 1] = week.days[i] end
     local n = #weekDays
+    -- the Forge's days are UTC days: each taken as the local day its noon falls on
+    local listedOn = {}
+    for _, fd in ipairs((MW.ForgeDays and MW.ForgeDays(id)) or {}) do
+      if fd[3] then listedOn[I.DayOf(fd[1] * 86400 + 43200)] = fd[3] end
+    end
     for i, d in ipairs(weekDays) do
       local x = (i - 0.5) / n
       low[i], typ[i], cost[i] = { x, d.low }, { x, d.typical }, { x, d.cost }
       if d.low then npts = npts + 1 end
+      if listedOn[d.day] then sup[#sup + 1] = { x, listedOn[d.day] } end
     end
     pg.priceDays = nil
   end
@@ -1769,6 +1781,21 @@ function C.ShowPage(id, opts, mode, p, y)
     e.Set(p.low and ("One look so far: " .. M(p.low) .. " lowest" .. (p.typical and (", " .. M(p.typical) .. " typical") or "") .. ".") or "No prices seen yet.",
       "The graph draws itself once there are two. No empty axes.")
     y = y - PRICE_H - 10
+  end
+  -- how many are listed, under the price on the same times: the supply side (the owner, 8 Dec 2026: "show graphs like
+  -- we would every few hours where we can with the supply side too"). From the Forge's scans; none: not drawn.
+  pg.supplyShown = #sup >= 2 and npts >= 2
+  if pg.supplyShown then
+    pg.h5.At(y, mode == "days" and "LISTED, LAST 3 DAYS" or "LISTED, THIS WEEK")
+    y = y - 16
+    local c = pg.supply
+    c:ClearAllPoints() c:SetPoint("TOPLEFT", P, y) c:Show()
+    SetLines(c, { { sup, T.accent } }, { series = 1, every = mode ~= "days", w = c.w / math.max(1, #sup) - 2 })
+    if mode == "days" then BlockLabels(c, pg.priceDays) else DayLabels(c, weekDays) end
+    y = y - SUPPLY_H - (mode == "days" and 20 + LABEL_ROW or 20)
+  else
+    pg.supply:Hide()
+    pg.h5.l:Hide() pg.h5.r:Hide()
   end
   -- how fresh it all is
   pg.footLine:ClearAllPoints() pg.footLine:SetPoint("TOPLEFT", P, y) pg.footLine:SetSize(CIW, 1) pg.footLine:Show()

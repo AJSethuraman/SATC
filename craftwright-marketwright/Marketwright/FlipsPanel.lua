@@ -180,9 +180,16 @@ local function MakeRow(i)
   r.mark:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
   r:SetScript("OnEnter", RowTip)
   r:SetScript("OnLeave", function() GameTooltip:Hide() end)
-  r:SetScript("OnClick", function(self)
+  -- right-click: the item's page on its last 3 days, the price and how many are listed at each scan, to judge it by
+  r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  r:SetScript("OnClick", function(self, button)
     GameTooltip:Hide()
-    if self.row then F.FlipDo(self.row) U.Render() end
+    if not (self.row and self.row.id) then return end
+    if button == "RightButton" then
+      if MW.Charts and MW.Charts.Show then MW.Charts.Show(self.row.id, { anchor = pf }, "days") end
+      return
+    end
+    F.FlipDo(self.row) U.Render()
   end)
   rows[i] = r
   return r

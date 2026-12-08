@@ -448,6 +448,18 @@ FORGE[8396] = { sold = 316.9, hrs = 40.9, usual = 23360, udays = 2, typ = 21944,
 local sc = MW.ForgeScans(8396)
 check(sc and #sc == 7 and sc[1][1] == t0 and sc[1][2] == 21569 and sc[3][2] == 35000 and sc[7][2] == 21944
   and sc[7][1] == t0 + 60 * math.floor((D0 + 56580 - t0) / 60), "the brain's scans read back (MW.ForgeScans)")
+check(sc[1][3] == nil, "no sn: no listed counts")
+-- sn: how many each scan had listed, beside it, empty when the same as the one before
+FORGE[8397] = { s = "6000:50,10:,20:55", sn = "300,,280" }
+FORGE[8398] = { s = "6000:50,10:,20:55", sn = "300,280" }        -- one short: left off
+FORGE[8399] = { s = "6000:50,10:,20:55", sn = "300,x,280" }      -- not a count: left off
+FORGE[8400] = { s = "6000:50,10:,20:55", sn = ",,280" }          -- the first not said
+local s7 = MW.ForgeScans(8397)
+check(s7 and s7[1][3] == 300 and s7[2][3] == 300 and s7[3][3] == 280 and s7[3][2] == 55, "each scan's listed read back")
+local s8, s9, s0 = MW.ForgeScans(8398), MW.ForgeScans(8399), MW.ForgeScans(8400)
+check(s8 and s8[1][3] == nil and s8[3][2] == 55, "a count short: prices kept, no listed")
+check(s9 and s9[1][3] == nil, "junk in it: no listed")
+check(s0 and s0[1][3] == nil and s0[2][3] == nil and s0[3][3] == 280, "not said until the third")
 MW.Brain = { at = SERVER - 600, scans = 114, days = 2 }
 dz = X.Compute()
 gz = dz and dz.byId[8396]

@@ -213,7 +213,26 @@ local realScans = MW.ForgeScans
 MW.ForgeScans = function(id) if id == 858 then return { { SERVER - 7200, 90 }, { SERVER - 3600, 150 }, { SERVER - 1800, 92 } } end end
 MC.Show(858, nil, "days")
 check(PG.forgeScans and PG.price.dataHi == 150 and hiBefore < 150, "the Forge's scans drawn, its 1s 50c spike too (got " .. tostring(PG.price.dataHi) .. ")")
+tx, ex = Texts()
+check(not PG.supplyShown and not PG.supply:IsShown() and not ex["LISTED, LAST 3 DAYS"], "no listed counts from the Forge: no supply graph")
+-- with each scan's listed count: the supply under the price, at the same times, as counts not gold
+MW.ForgeScans = function(id) if id == 858 then return { { SERVER - 7200, 90, 1200 }, { SERVER - 3600, 150, 400 }, { SERVER - 1800, 92, 2400 } } end end
+MC.Show(858, nil, "days")
+tx, ex, fss = Texts()
+check(PG.supplyShown and PG.supply:IsShown() and ex["LISTED, LAST 3 DAYS"], "the supply graph, headed LISTED")
+check(PG.supply.dataLo == 400 and PG.supply.dataHi == 2400, "from 400 to 2,400 listed (got " .. tostring(PG.supply.dataLo) .. " to " .. tostring(PG.supply.dataHi) .. ")")
+check(ex["2.4k"] and not ex["24s"], "the counts read as counts, not gold")
+Fits(fss, "days with supply")
 MW.ForgeScans = realScans
+-- the week: each day's listed, from the Forge's days
+local realDays = MW.ForgeDays
+local ud = math.floor(SERVER / 86400)
+MW.ForgeDays = function(id) if id == 858 then return { { ud - 2, 100, 300 }, { ud - 1, 100, 500 }, { ud, 100, 900 } } end end
+MC.Show(858, nil, "week")
+tx, ex, fss = Texts()
+check(PG.supplyShown and ex["LISTED, THIS WEEK"] and PG.supply.dataHi == 900, "the week: each day's listed (got " .. tostring(PG.supply.dataHi) .. ")")
+Fits(fss, "week with supply")
+MW.ForgeDays = realDays
 -- the window remembers, and the Week button switches back
 MC.Show(858, nil, "table")
 MC.Show(858)
