@@ -96,12 +96,16 @@ check(not cut, "nothing cut short")
 local tips = R.TipLines(row)
 local function tipHas(l, r) for _, x in ipairs(tips) do if x[1] == l and x[2] == r then return true end end return false end
 check(tipHas("Usual", "50s") and tipHas("Sells a day", "40") and tipHas("Watched", "18 h"), "usual, sales a day, hours watched")
-check(tipHas("35s and under", "20") and tipHas("35s to 42s 50c", "0") and tipHas("42s 50c to 50s", "230") and tipHas("50s to 57s 50c", "0"),
-  "what's listed, in bands of the usual price")
+check(tipHas("35s and under", "20") and tipHas("35s to 40s", "0") and tipHas("40s to 45s", "30") and tipHas("45s to 50s", "200")
+  and tipHas("50s to 55s", "0") and tipHas("55s to 60s", "0"), "what's listed, in bands of the usual price every 10%")
+local tones = {}
+for _, x in ipairs(tips) do tones[x[1]] = x[3] or "-" end
+check(tones["35s and under"] == "good" and tones["40s to 45s"] == "warn" and tones["35s to 40s"] == "-" and tones["45s to 50s"] == "-",
+  "the band bought from in green, the 45s seller's band in yellow, the rest plain")
 check(tipHas("Buy 20", "4g") and tipHas("Relist at", "44s 99c") and tipHas("Profit", "+4g 54s"), "the buy, the relist, the profit")
 check(tipHas("Return", "114%") and tipHas("Days to sell", "0.5"), "the return on the gold, and days to sell")
 local tipText = {} for _, x in ipairs(tips) do tipText[#tipText + 1] = x[1] .. "=" .. x[2] end
-check(#tips == 12, "nothing more: no Last 2 days, no Cheaper than yours (got " .. table.concat(tipText, ", ") .. ")")
+check(#tips == 14, "nothing more: no Last 2 days, no Cheaper than yours (got " .. table.concat(tipText, ", ") .. ")")
 
 -- seen again: no second chat line, no second sound for the same count
 SOUNDS, SAID = {}, {}

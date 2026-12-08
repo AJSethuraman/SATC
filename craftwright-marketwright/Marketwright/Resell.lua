@@ -24,10 +24,11 @@ R.UNDER = 0.7           -- a sweep's lowest at or under this share of the usual 
 R.SELLS = 3             -- a day, at least, by the Forge
 R.HRS = 6               -- hours of the Forge watching behind that
 R.USUAL_DAYS = 5        -- days behind the usual price, at least
--- What's listed, counted in bands of the usual price: at or under 70% (what's bought), to 85%, to 100%, to 115%;
--- dearer than that isn't counted. The owner, 8 Dec 2026: "ranges should be defined by some math or something for
+-- What's listed, counted in bands of the usual price: at or under 70% (what's bought), then every 10% to 120%;
+-- dearer than that isn't counted. Every 10%: the owner chose it over four wider bands, 8 Dec 2026, so the seller you
+-- relist under gets a line of its own. The owner, 8 Dec 2026: "ranges should be defined by some math or something for
 -- intervals, like some stuff will have way way above market value auctions that we dont reallyt care about".
-R.BANDS = { 0.7, 0.85, 1.0, 1.15 }
+R.BANDS = { 0.7, 0.8, 0.9, 1.0, 1.1, 1.2 }
 R.WALL = 0.85           -- relisting under the next seller's price, never under this share of the usual
 R.WARN_SHARE = 50       -- %: a buy spending more of your gold than this says so
 R.TRY_EVERY = 120       -- seconds before an item the sweep sent is searched for resell again
@@ -399,7 +400,10 @@ function R.TipLines(row)
     -- what's listed, in bands of that price
     for i, b in ipairs(p.bands or {}) do
       local lo = p.bands[i - 1]
-      add(lo and (Money(lo.hi) .. " to " .. Money(b.hi)) or (Money(b.hi) .. " and under"), tostring(b.qty), i == 1 and "good" or nil)
+      -- the band you buy from in green, the one with the seller you relist under in yellow
+      local wall = p.wall and p.wall <= b.hi and (not lo or p.wall > lo.hi)
+      add(lo and (Money(lo.hi) .. " to " .. Money(b.hi)) or (Money(b.hi) .. " and under"), tostring(b.qty),
+        i == 1 and "good" or (wall and "warn" or nil))
     end
     -- the buy, and whether it's worth it
     add("Buy " .. p.n, Money(p.cost))
