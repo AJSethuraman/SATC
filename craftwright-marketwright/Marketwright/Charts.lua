@@ -1167,6 +1167,8 @@ local function WholeSeries(t0, counts, ct0, marks, wt0, secs, busy, now)
   local today = I.DayOf(now)
   local days = {}
   for d = today - C.WEEK + 1, today do days[#days + 1] = { day = d } end
+  local dayW = 0   -- a whole day's hours, each weighed by how busy it usually is: what a day's pace is worked out to
+  for h = 1, 24 do dayW = dayW + (busy[h] or 1) end
   local starts = { BlockStart(now, C.BLOCK3) }
   for k = 2, C.BLOCKS3 do starts[k] = BlockStart(starts[k - 1] - 1, C.BLOCK3) end
   local blocks = {}
@@ -1206,7 +1208,26 @@ local function WholeSeries(t0, counts, ct0, marks, wt0, secs, busy, now)
       end
     end
   end
-  return { days = days, blocks = blocks, from = -math.huge, whole = true }
+  return { days = days, blocks = blocks, from = -math.huge, whole = true, dayW = dayW }
+end
+
+-- Each day's pace, for the page's ladder: what sold while the Forge watched it closely, as a whole day's worth (the
+-- hours weighed by how busy they usually are, so a quiet night watched isn't read as a slow day), one row for each day
+-- watched C.WATCH_MIN or more, oldest first. Today's is a day's worth too, not so far. thin: under C.WATCH_SHARE of
+-- the day (of today, so far) watched, drawn pale. nil without the Forge's watched seconds. The owner, 9 Dec 2026, of
+-- Advanced Target Dummy's "About 660 a day" leaning on a Sunday at 27 an hour beside weekdays at 6 to 11: "ladder it
+-- with some sideways bar graphs. not a ton of info but enough to see if demand has been slipping or rising".
+function C.Pace(fs)
+  if not (fs and fs.whole and fs.dayW) then return nil end
+  local rows = {}
+  for i, d in ipairs(fs.days) do
+    local w = d.watched or 0
+    if w >= C.WATCH_MIN and (d.w or 0) > 0 then
+      rows[#rows + 1] = { day = d.day, today = i == #fs.days, watched = w, pace = (d.n or 0) * fs.dayW * 3600 / d.w,
+                          thin = w < (d.span or 0) * C.WATCH_SHARE }
+    end
+  end
+  return #rows > 0 and rows or nil
 end
 
 function C.ForgeSeries(id, now)
@@ -1437,7 +1458,8 @@ local function BuildPage()
   pg.cards = {}
   for i = 1, 3 do pg.cards[i] = Card(pg, cw, CARD_H) end
   pg.warn = { Text(pg, "GameFontHighlightSmall", CIW, "LEFT", T.warn), Text(pg, "GameFontHighlightSmall", CIW, "LEFT", T.warn) }
-  pg.h1, pg.h2, pg.h3, pg.h4, pg.h5 = Head(pg), Head(pg), Head(pg), Head(pg), Head(pg)
+  pg.h1, pg.h2, pg.h3, pg.h4, pg.h5, pg.h6 = Head(pg), Head(pg), Head(pg), Head(pg), Head(pg), Head(pg)
+  pg.paceRows = {}
   -- the price line
   local ln = CreateFrame("Frame", nil, pg)
   ln:SetSize(CIW, LINE_H)
@@ -1756,6 +1778,40 @@ function C.ShowPage(id, opts, mode, p, y)
     yc.Set("YOURS", MW.Commas(p.mine) .. " listed" .. ((o and o.myEach) and (" at " .. M(o.myEach)) or ""), where .. sold, T.good)
   end
   y = y - CARD2_H - 12
+  -- each day's pace, a sideways bar a day, oldest first: is it selling faster or slower than it was (C.Pace)
+  local pace = C.Pace(fs)
+  C.pace = pace
+  local rows = pg.paceRows
+  if pace then
+    pg.h6.At(y, "PACE EACH DAY", "a day's sales at the pace seen")
+    y = y - 16
+    local max = 0
+    for _, r in ipairs(pace) do max = math.max(max, r.pace) end
+    local barX, barW = 40, CIW - 200
+    for i, r in ipairs(pace) do
+      local row = rows[i]
+      if not row then
+        row = { day = Text(pg, "GameFontHighlightSmall", 36, "LEFT", T.dim), bar = Tex(pg, "ARTWORK", T.accentD),
+                val = Text(pg, "GameFontHighlightSmall", 80, "LEFT", T.text), hrs = Text(pg, "GameFontHighlightSmall", 70, "RIGHT", T.faint) }
+        rows[i] = row
+      end
+      local len = max > 0 and math.max(1, barW * r.pace / max) or 1
+      row.day:ClearAllPoints() row.day:SetPoint("TOPLEFT", P, y) Fit(row.day, r.today and "today" or DayName(r.day))
+      row.bar:ClearAllPoints() row.bar:SetPoint("TOPLEFT", P + barX, y - 2) row.bar:SetSize(len, 9)
+      row.bar.pale = r.thin
+      Kit.Paint(row.bar, T.accentD, r.thin and FAINT_A or 1)
+      row.val:ClearAllPoints() row.val:SetPoint("TOPLEFT", P + barX + len + 4, y) Fit(row.val, Short(r.pace) .. " a day")
+      Color(row.val, r.thin and T.faint or T.text)
+      local h = math.floor(r.watched / 3600 + 0.5)
+      row.hrs:ClearAllPoints() row.hrs:SetPoint("TOPRIGHT", -P, y) Fit(row.hrs, (h == 0 and "<1" or h) .. "h watched")
+      for _, x in pairs(row) do x:Show() end
+      y = y - 13
+    end
+    y = y - 10
+  else
+    pg.h6.l:Hide() pg.h6.r:Hide()
+  end
+  for i = (pace and #pace or 0) + 1, #rows do for _, x in pairs(rows[i]) do x:Hide() end end
   -- the price: the week by day, or the last 3 days at each scan
   -- The graph starts where the prices do: with a day of prices in a week, the week's empty days were most of it.
   local low, typ, cost, npts = {}, {}, {}, 0

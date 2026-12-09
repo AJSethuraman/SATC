@@ -350,6 +350,43 @@ local fd2 = MC.ForgeSeries(2853, now)
 local yd = fd2.days[#fd2.days - 1]
 check(ySold > 0 and yd.day == yDay and math.abs(yd.sold - 2 * ySold) < 1e-6 and MC.WatchedOf(yd) == "12 of 24h",
   "yesterday, half of every hour watched: twice what was counted (got " .. tostring(yd.sold) .. " for " .. ySold .. ", " .. tostring(MC.WatchedOf(yd)) .. ")")
+-- each day's pace, for the ladder (9 Dec 2026, "enough to see if demand has been slipping or rising"): yesterday's is
+-- its whole day; today's is a day's worth too, not what it sold so far
+local pc = MC.Pace(fd2)
+local py, pt = pc[#pc - 1], pc[#pc]
+local tSold, tHrs = 0, 0
+for h = 1, 49 do if MW.DayOf(T0 + (h - 1) * 3600) == yDay + 1 and T0 + (h - 1) * 3600 < now then tSold, tHrs = tSold + h, tHrs + 1 end end
+check(py.day == yDay and not py.today and math.abs(py.pace - 2 * ySold) < 1e-6 and py.watched == 24 * 1800 and not py.thin,
+  "yesterday's pace: its whole day (got " .. tostring(py.pace) .. " for " .. 2 * ySold .. ")")
+local tWant = tSold * 86400 / pt.watched
+check(pt.today and tHrs > 0 and tHrs < 24 and math.abs(pt.pace - tWant) < 1e-6 and math.abs(fd2.days[#fd2.days].sold - tWant) > 1,
+  "today's: a day's worth at today's pace, not so far (got " .. tostring(pt.pace) .. " for " .. tWant .. ")")
+-- the hours weighed by how busy they are: half of every hour watched is still twice what was counted
+MW.ForgeBusy = function() return busy2 end
+check(math.abs(MC.Pace(MC.ForgeSeries(2853, now))[#pc - 1].pace - 2 * ySold) < 1e-6, "a busy hour in the day: the same pace")
+MW.ForgeBusy = function() return flat end
+-- a day watched under a quarter: pale; under 15 minutes: no row; none: no ladder
+local fq = MC.ForgeSeries(2853, now)
+fq.days[#fq.days - 1].watched, fq.days[#fq.days - 1].w = 3 * 3600, 3 * 3600
+check(MC.Pace(fq)[#pc - 1].thin, "3 of 24 hours watched: pale")
+fq.days[#fq.days - 1].watched = 899
+local nq = MC.Pace(fq)
+check(#nq == #pc - 1 and nq[#nq].today, "14 minutes 59 watched: no row (got " .. #nq .. " rows)")
+check(MC.Pace({ days = {}, whole = true, dayW = 24 }) == nil and MC.Pace({ days = fd2.days }) == nil, "nothing watched, or no seconds: no ladder")
+-- on the page: a row a day, oldest first, today last
+CW.UI.ShowChart(rows[1], "week")
+local paceT = {}
+for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() then paceT[fs.text] = true end end
+local lr = PG.paceRows[#pc - 1]
+check(paceT["PACE EACH DAY"] and lr.val.text == MC.Short(2 * ySold) .. " a day" and lr.val:IsShown() and PG.paceRows[#pc].day.text == "today"
+  and lr.hrs.text == "12h watched", "the ladder on the page (got " .. tostring(lr.val.text) .. ", " .. tostring(lr.hrs.text) .. ")")
+local lenY, lenT = PG.paceRows[#pc - 1].bar.w, PG.paceRows[#pc].bar.w
+check(lenY and lenT and math.abs(lenY / lenT - py.pace / pt.pace) < 1e-6, "each bar as long as its pace")
+overflow("the ladder")
+MW.ForgeWatched = function() return nil end
+CW.UI.ShowChart(rows[1], "week")
+check(not PG.h6.l:IsShown() and not PG.paceRows[1].bar:IsShown(), "without the Forge's watched seconds: no ladder")
+MW.ForgeWatched = function(id) if id == 2853 then return T0, secs end end
 -- a day from before the Forge's hours: not watched at all, blank; the day they start in counts the hours before as not watched
 check(fd2.days[1].sold == nil and not fd2.days[1].guess and MC.WatchedOf(fd2.days[1]) == nil, "a day before its hours: blank, nothing under it")
 local d3, in3 = fd2.days[#fd2.days - 2], 0
