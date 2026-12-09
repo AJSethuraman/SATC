@@ -120,7 +120,7 @@ TOC_format: "Newly created/added files (and even complete addons) are detected w
 
 `vp` is what a vendor pays for it as the latest scan read it, `vps` the first scan that read that price and `vpo` the price before, when one was seen (`forge/store.py` keeps every price with the first and last scan that read it, in `vendor`). Vendor flips buy nothing on a price higher than `vp` (`F.Doubt`): on 7 Dec 2026 Forever cut Bottled Screams from 2g 50s to 50s and a copy kept buying on the old figure.
 
-`usual` is the item's usual price, worked out as Marketwright works out its own (`History.lua`): each day's middle typical price from every copy's full scans, a 14-day exponential average a step a day, from the last 60 days; `udays` how many days it's from (`analyze.usual`). Every copy gets the same figure, the collector's from its brain and a guildmate's in `F`. `MW.History.Get` gives it in place of the copy's own once it's from as many days as the copy's own, or two weeks (`H.FORGE_ENOUGH`).
+`usual` is the item's usual price, worked out as Marketwright works out its own (`History.lua`): each day's middle typical price from every copy's full scans, a 14-day exponential average a step a day, from the last 60 days, except that when the last 2 days are both under what it was before them, or both over, it's their middle (since 8 Dec 2026: Heavy Kodo Stew at 65s, 50s, 33s and 25s a day read 54s 51c); `udays` how many days it's from (`analyze.usual`). Every copy gets the same figure, the collector's from its brain and a guildmate's in `F`. `MW.History.Get` gives it in place of the copy's own once it's from as many days as the copy's own, or two weeks (`H.FORGE_ENOUGH`).
 
 ## Taildrop
 

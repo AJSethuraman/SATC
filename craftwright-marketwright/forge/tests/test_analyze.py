@@ -216,6 +216,26 @@ def test_usual_a_step_a_day_from_each_days_middle_typical():
     assert u == round(want) and d == 3
 
 
+def test_usual_follows_two_days_the_same_way():
+    # Heavy Kodo Stew, 8 Dec 2026: 65s, 50s, 33s, 25s a day; the average alone said 54s 51c
+    u, d = analyze.usual({20793: [6499], 20794: [5000], 20795: [3295], 20796: [2543]})
+    assert (u, d) == (2919, 4), u
+    # and back up again
+    u, _ = analyze.usual({1: [5000], 2: [5000], 3: [3000], 4: [3000], 5: [5000], 6: [5200]})
+    assert u == 5100, u
+    # one day off is no move: the average stands, either way round
+    a = analyze.USUAL_ALPHA
+    for days in ({1: [5000], 2: [5000], 3: [5000], 4: [2000]}, {1: [5000], 2: [5000], 3: [2000], 4: [5000]}):
+        want = 5000.0
+        for v in (days[3][0], days[4][0]):
+            want = want + (v - want) * a
+        assert analyze.usual(days)[0] == round(want), days
+    # two days level with what it was before: no move
+    assert analyze.usual({1: [5000], 2: [5000], 3: [5000], 4: [4000]})[0] != 4500
+    # two days alone: nothing before them to move from
+    assert analyze.usual({1: [6500], 2: [5000]})[0] == round(6500 + (5000 - 6500) * a)
+
+
 def test_usual_from_the_last_60_days_only():
     u, d = analyze.usual({0: [10000], 70: [100], 71: [100]}, today=72)
     assert u == 100 and d == 2, 'a price 72 days old is left out'
@@ -238,7 +258,7 @@ def test_items_carry_the_usual_from_every_copys_scans(tmp_path):
     st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
     e = analyze.items(st)[2589]
     want, days = analyze.usual({10: [60, 60], 11: [80, 80], 12: [70, 70, 400]})
-    assert days == 3 and want == round(60 + (80 - 60) * analyze.USUAL_ALPHA + (70 - (60 + (80 - 60) * analyze.USUAL_ALPHA)) * analyze.USUAL_ALPHA)
+    assert days == 3 and want == 75, '80 and 70 both over the 60 before them: their middle'
     assert e['usual'] == want and e['udays'] == 3
     old = analyze.items(st, now=t0 + 80 * DAY)[2589]
     assert 'sellers' in old and 'usual' not in old and 'udays' not in old, 'all of it over 60 days old: none sent'

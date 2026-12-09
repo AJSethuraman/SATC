@@ -4,7 +4,8 @@ up, how many sell it, and its price lately.
     items(store, market=None) -> { id: { sold, days, hrs, takedowns, reups, sellers, low, typ[, h][, usual, udays] } }
 
 `usual` is its usual price, worked out as Marketwright works out its own (History.lua): each day's typical price, a
-14-day exponential average, a step a day; `udays` how many days it's from. From every copy's full scans, so every copy
+14-day exponential average, a step a day; but when its last 2 days are both under what it was before them, or both
+over, it's those 2 days' middle. `udays` how many days it's from. From every copy's full scans, so every copy
 is sent the same figure: each PC's own came from its own scans, and the owner's two PCs disagreed (6 Dec 2026: "isnt
 the forge making the reports?? why would either pc not have the right info").
 
@@ -786,15 +787,25 @@ def market_items(store, mk, now=None, info=None):
 
 
 def usual(day_typicals, today=None):
-    """{day: [typical, ...]} -> (usual, days): each day's middle typical, oldest first, averaged a step a day. Days
-    more than USUAL_KEEP before `today` left out (None, 0 when that's all of them)."""
+    """{day: [typical, ...]} -> (usual, days): each day's middle typical, oldest first, averaged a step a day. When the
+    last 2 days are both under the average of the days before them, or both over, it's the middle of those 2: the
+    average moves a seventh of the way a day, and Heavy Kodo Stew at 65s, 50s, 33s and 25s a day, 20s listed, was
+    "usual 54s 51c" (8 Dec 2026). The owner: "there is no way a typical price on this can be 54s ... even if it was
+    obviously it is not now". One day off isn't a move: the average stands. Days more than USUAL_KEEP before `today`
+    left out (None, 0 when that's all of them)."""
     days = sorted(d for d in day_typicals if today is None or d > today - USUAL_KEEP)[-USUAL_KEEP:]
     if not days:
         return None, 0
+    vs = [statistics.median(day_typicals[d]) for d in days]
     a = None
-    for d in days:
-        v = statistics.median(day_typicals[d])
+    for v in vs[:-2]:
         a = v if a is None else a + (v - a) * USUAL_ALPHA
+    x, y = vs[-2:] if len(vs) >= 2 else (None, None)
+    if a is not None and ((x < a and y < a) or (x > a and y > a)):
+        a = (x + y) / 2
+    else:
+        for v in vs[-2:]:
+            a = v if a is None else a + (v - a) * USUAL_ALPHA
     return int(round(a)), min(len(days), USUAL_DAYS_MAX)
 
 
