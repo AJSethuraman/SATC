@@ -1,9 +1,10 @@
 """Write Craftwright/Data.lua, Craftwright's book of recipes, from WoW Forever's own game data.
 
-The tables are the client's (DB2), exported as CSV by wago.tools for the build the game runs:
-    https://wago.tools/db2/<Table>/csv?build=1.60.1.71309
-Save these in one folder, then run:
-    python tools/build_recipes.py <folder> [--build 1.60.1.71309]
+The tables are the client's (DB2), exported as CSV by wago.tools for the build the game runs, with its hotfixes:
+    https://wago.tools/db2/<Table>/csv?build=1.60.1.71346&useHotfixes=1
+Without useHotfixes they're as the build shipped: WoW Forever's 9 Dec 2026 hotfix cut the materials of 191 recipes
+(Black Cord: 28 Bolts of Mageweave to 8), and none of it is in the build's own tables. Save these in one folder, then run:
+    python tools/build_recipes.py <folder> [--build 1.60.1.71346]
 
     SkillLine.csv          the professions: names, icons, and WoW Forever's own lines for the same ones
     SkillLineAbility.csv   each recipe's profession, the skill it's learned at, where it turns yellow and grey
@@ -272,7 +273,7 @@ def write_lua(data, path, build_id):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("folder", help="the folder holding the CSV tables")
-    ap.add_argument("--build", default="1.60.1.71309")
+    ap.add_argument("--build", default="1.60.1.71346")
     ap.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "..", "Craftwright", "Data.lua"))
     ap.add_argument("--supply", default=os.path.join(os.path.dirname(__file__), "vendor_supply.csv"))
     a = ap.parse_args(argv)

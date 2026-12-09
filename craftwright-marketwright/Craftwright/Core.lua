@@ -3937,20 +3937,29 @@ function CW.AskGameRecipe(spell)
   return { min = min, max = max, reagents = reagents }
 end
 
--- What the game said about a recipe, asked once a session (again once a profession window has opened), kept.
+local function SameRecipe(a, b)
+  if a.min ~= b.min or a.max ~= b.max or #a.reagents ~= #b.reagents then return false end
+  for i, v in ipairs(a.reagents) do if b.reagents[i] ~= v then return false end end
+  return true
+end
+
+-- What the game says about a recipe, asked once a session (again once a profession window has opened), kept. A kept
+-- answer is asked again too, and the game's new one takes its place: until 9 Dec 2026 a kept answer was never asked
+-- again, and the hotfix that cut the materials of 191 recipes (Black Cord: 28 Bolts of Mageweave to 8) would have
+-- gone on costing the old amounts. When the game doesn't answer, the kept one stands.
 function CW.GameRecipe(spell)
-  local saved = DB and DB.gameRecipes
-  local g = saved and saved[spell]
-  if g then return g end
   local R = CW.gameRec
-  if R.asked[spell] then return nil end
-  R.asked[spell] = true
-  g = CW.AskGameRecipe(spell)
-  if g and DB then
-    DB.gameRecipes = DB.gameRecipes or {}
-    DB.gameRecipes[spell] = g
+  if not R.asked[spell] then
+    R.asked[spell] = true
+    local g = CW.AskGameRecipe(spell)
+    if g and DB then
+      DB.gameRecipes = DB.gameRecipes or {}
+      local kept = DB.gameRecipes[spell]
+      if not (kept and SameRecipe(kept, g)) then DB.gameRecipes[spell] = g end
+    end
   end
-  return g
+  local saved = DB and DB.gameRecipes
+  return saved and saved[spell]
 end
 
 -- Hammerprice's recipe with the game's numbers in it (a copy: Hammerprice's own stays as it is). r.fromGame when

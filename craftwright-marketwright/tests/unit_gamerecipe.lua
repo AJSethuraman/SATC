@@ -55,7 +55,8 @@ CW.K.Known.Recipe(3918)
 check(ASKED[3918] == 2, "asked again once a profession window opens")
 local saved = ASKED[3946] or 0
 CW.K.Known.Recipe(3946)
-check((ASKED[3946] or 0) == saved, "a kept answer isn't asked for again")
+check((ASKED[3946] or 0) == saved, "a kept answer isn't asked for again this session")
+check(CW.K.Known.Recipe(3946) == r, "the game saying the same again keeps the same record")
 
 -- a route step's money and tooltip use the game's numbers
 local st = { spell = 3946, crafts = 24, learnCost = 0, from = 125, to = 145 }
@@ -71,4 +72,16 @@ check(CW.UI.MakesText(p) == "Makes 1 a craft", "the book's number, said the same
 CraftwrightDB.gameRecipes[3918] = { min = 1, max = 1, reagents = { 2835, 1 } }
 CW.gameRec.copies = {}
 check(CW.K.Known.Recipe(3918).fromGame, "the kept answer is used")
+-- a hotfix changes a recipe: the kept answer is asked again next session and the game's new one is used. WoW
+-- Forever, 9 Dec 2026: 191 recipes' materials cut (Black Cord, 28 Bolts of Mageweave to 8)
+CraftwrightDB.gameRecipes[3946] = { min = 1, max = 5, reagents = { 4377, 6, 2592, 1 } }   -- kept before the hotfix
+CW.gameRec.asked, CW.gameRec.copies = {}, {}
+local before = ASKED[3946] or 0
+local h = CW.K.Known.Recipe(3946)
+check((ASKED[3946] or 0) == before + 1, "a kept answer is asked again in a new session")
+check(h and h.reagents[2] == 2 and CraftwrightDB.gameRecipes[3946].reagents[2] == 2,
+  "the game's new amount is used and kept, not the old 6 (got " .. tostring(h and h.reagents[2]) .. ")")
+-- and when the game doesn't answer, the kept one stands
+CW.gameRec.asked, CW.gameRec.copies = {}, {}
+check(CW.K.Known.Recipe(3918).fromGame and CraftwrightDB.gameRecipes[3918], "no answer: the kept one is used")
 print(fails == 0 and "GAME RECIPE OK" or ("GAME RECIPE FAILS " .. fails))

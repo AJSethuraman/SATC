@@ -161,12 +161,12 @@ B.Reset()
 check(B.Known.Recipe(2538) == nil and B.Known.Recipe(3275), "only the data file's recipes")
 Hammerprice = nil
 
--- the real file, as the game loads it (Craftwright/Data.lua, from build 1.60.1.71309's tables)
+-- the real file, as the game loads it (Craftwright/Data.lua, from build 1.60.1.71346's tables with its hotfixes)
 local real = {}
 assert(loadfile(ADDON_ROOT .. "/Data.lua"))("Craftwright", real)
 local n, profs = 0, 0
 for _, list in pairs(real.DATA.recipes) do profs = profs + 1 n = n + #list end
-check(real.DATA.build == "1.60.1.71309" and n > 2400 and profs >= 12, "the real book: " .. n .. " recipes over " .. profs)
+check(real.DATA.build == "1.60.1.71346" and n > 2400 and profs >= 12, "the real book: " .. n .. " recipes over " .. profs)
 local function find(skill, spell)
   for _, l in ipairs(real.DATA.recipes[skill] or {}) do if l:match("^" .. spell .. ",") then return l end end
 end
