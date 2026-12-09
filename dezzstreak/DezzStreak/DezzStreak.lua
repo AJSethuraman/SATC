@@ -3989,8 +3989,12 @@ SlashCmdList["DEZZSTREAK"] = function(msg)
         Out(ChatFrameByName(DB.chatTab) and ("" .. DezzStreakTheme.ui.brand .. "DezzStreak|r chat lines go to the " .. DB.chatTab .. " tab.")
             or ("" .. DezzStreakTheme.ui.brand .. "DezzStreak|r no chat tab called " .. tostring(arg ~= "" and arg or DB.chatTab) .. ": using the main one. /dezz chat <tab name>"))
     elseif cmd == "scan" then
-        -- what the addon can see right now, and why each unit is or is not counted
+        -- what the addon can see right now, and why each unit is or is not counted. Kept in DB.lastScan too (saved at the
+        -- next /reload or logout), so it can be read from the saved file. The owner, 8 Dec 2026: "it has 4 nearby on the
+        -- thing when i see legit 10".
         local n = 0
+        local kept = {}
+        local Out = function(line) Out(line) kept[#kept + 1] = line end
         local function look(u)
             local ok, ex = pcall(UnitExists, u)
             if not (ok and Plain(ex) == true) then return end
@@ -4007,6 +4011,10 @@ SlashCmdList["DEZZSTREAK"] = function(msg)
         Out(("  kills: %d PARTY_KILL events received, %d counted as yours%s"):format(partySeen, partyCounted,
             partySeen == 0 and " (none yet: kill something, then run this again)" or ""))
         Out(("  %d unit(s) found. Enemy nameplates (V) = %s, show all = %s, distance = %s"):format(n, tostring(NPGet("nameplateShowEnemies")), tostring(NPGet("nameplateShowAll")), tostring(NPGet("nameplateMaxDistance"))))
+        local plates = C_NamePlate and C_NamePlate.GetNamePlates and C_NamePlate.GetNamePlates()
+        Out(("  nameplates the game lists: %s; on the nearby list: %d"):format(plates and tostring(#plates) or "?", (function()
+            local c = 0 for _ in pairs(radarSeen) do c = c + 1 end return c end)()))
+        DB.lastScan = { at = GetServerTime and GetServerTime() or time(), lines = kept }
     elseif cmd == "debug" then
         DB.debug = not DB.debug
         Out("DezzStreak: debug " .. (DB.debug and "on: honor messages and kill events will be printed." or "off."))
