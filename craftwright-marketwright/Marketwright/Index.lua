@@ -252,9 +252,11 @@ function X.Chains(c)
         local mats, cin, cy = {}, 0, 0
         for i = 1, #r.reagents, 2 do
           local mid, n = r.reagents[i], r.reagents[i + 1]
-          local v = Vendor(mid)
-          local g = not v and Good(c, mid) or nil
-          local now, was = v or (g and g.now), v or (g and g.was)
+          -- the cheaper of a vendor that keeps it and the auction house (Nightcrawlers: 36c listed, 1s at a vendor)
+          local v, g = Vendor(mid), Good(c, mid)
+          local now, was = g and g.now, g and g.was
+          if v and not (now and now < v) then now, was = v, v
+          else was, v = (v and was) and math.min(was, v) or was, nil end
           if not now then mats = nil break end
           cin = cin + now * n
           cy = (cy and was) and cy + was * n or nil

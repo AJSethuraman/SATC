@@ -613,4 +613,33 @@ do
   cw.Book.Known.Recipes = recipes
 end
 
+-- a material a vendor keeps that's also on the auction house: the cheaper of the two (Nightcrawlers: 36c listed, 1s at
+-- a vendor). The vial: 500 at a vendor.
+do
+  local at = SERVER - 200
+  local function vial()
+    at = at + 1
+    MW.Brain = { at = at, scans = 114, days = 2 }
+    for _, ch in ipairs(X.Compute().chains) do
+      if ch.id == 13444 then for _, m in ipairs(ch.mats) do if m.id == 8925 then return m, ch end end end
+    end
+  end
+  Forge(8831, 5000, 100, 50, 5000, 80, 6000, 50)
+  Forge(8925, 300, 500, 400, 450, 400, 300, 400)
+  local m, ch = vial()
+  check(m and m.now == 300 and m.was == 450 and not m.vendor and ch.cin == 2 * 6000 + 300,
+    "listed at 3c against a vendor's 5c: the auction house's (got " .. tostring(m and m.now) .. ")")
+  Forge(8925, 300, 500, 400, 900, 400, 300, 400)
+  m = vial()
+  check(m and m.now == 300 and m.was == 500, "yesterday's 9c: no more than the vendor's 5c (got " .. tostring(m and m.was) .. ")")
+  Forge(8925, 800, 500, 400, 800, 400, 800, 400)
+  m, ch = vial()
+  check(m and m.now == 500 and m.was == 500 and m.vendor and ch.cin == 2 * 6000 + 500, "listed at 8c: the vendor's 5c")
+  Forge(8925, 500, 500, 400, 500, 400, 500, 400)
+  m = vial()
+  check(m and m.now == 500 and m.vendor, "the same price: the vendor, who never runs out")
+  FORGE[8925] = nil
+  MW.Brain = { at = at + 1, scans = 114, days = 2 }
+end
+
 print(fails == 0 and "INDEX OK" or ("INDEX FAILS " .. fails))
