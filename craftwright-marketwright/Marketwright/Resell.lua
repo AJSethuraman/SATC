@@ -259,6 +259,11 @@ end
 -- the one that makes most. No share of ref says what's cheap: the owner's ladder 20s, 21s, 22s, 23s, 35s, 41s... of a
 -- 50s usual buys the 50 to 35s and relists at 40s 99c for +7g 37s, which a floor at 85% of ref threw out until 8 Dec
 -- 2026. Your own listings are neither bought nor undercut.
+-- paid (the highest price that really sold in the last day, MW.ForgePaid; false: not known, so no plan) caps the
+-- relist: the owner, 9 Dec 2026, of 1,378 SAF-T Dynamite bought at 1s 56c to 1s 70c to relist at 1s 99c under the
+-- 560 at 2s, after days at 1s 56c to 1s 65c: "the suggested relisting price does not appear like i would sell", and
+-- of holding it to the usual price, "this is too dependent on the typical price". So nothing at or over it is bought:
+-- relisted at it or under, it can't make R.EACH.
 -- Returns { n, cost, top (the dearest price paid), relist, net (each, after the cut), worth, profit, wall (the next
 -- seller's price), wallQty (how many are listed at it), ahead (cheap ones the budget left, cheaper than yours),
 -- ladder { price, qty }, ref, bands = { { hi, qty } a band of R.BANDS: listed at or under hi and over the band before },
@@ -268,6 +273,8 @@ function R.Plan(ls, ref, o)
   o = o or {}
   local cut, step = o.cut or R.CUT, math.max(1, o.step or 1)
   if not (ref and ref > 0) then return nil, "usual" end
+  if o.paid == false then return nil, "paid" end
+  local paid = (o.paid or 0) > 0 and o.paid or nil
   local by, levels = {}, {}
   for _, l in ipairs(ls or {}) do
     local p, q = tonumber(l.price), tonumber(l.qty)
@@ -293,12 +300,13 @@ function R.Plan(ls, ref, o)
     local nextLv = levels[k + 1]
     local wall = nextLv and nextLv.price <= top and nextLv.price or nil
     local relist = wall and math.floor((wall - step) / step) * step or 0
+    if wall and paid and relist > paid then relist = paid end
     local net = math.floor(relist * (1 - cut))
     local profit = n * net - cost
     if wall and profit > 0 and R.Makes(lv.price, net) and (not best or profit > best.profit) then
       local copy = {}
       for i, x in ipairs(ladder) do copy[i] = { price = x.price, qty = x.qty } end
-      best = { n = n, cost = cost, top = lv.price, relist = relist, net = net, worth = n * net, profit = profit,
+      best = { n = n, cost = cost, top = lv.price, relist = relist, net = net, worth = n * net, profit = profit, paid = paid,
                wall = wall, wallQty = nextLv and nextLv.qty, ahead = lv.qty - take,
                ladder = copy }
     end
@@ -370,7 +378,7 @@ function R.Opts(id)
   local share = R.Share()
   local budget = share and math.floor(money * share / 100) or money
   if d.resellMax then budget = math.min(budget, d.resellMax) end
-  return { step = step, budget = budget, min = R.Least(), vendor = R.Vendor(id) }
+  return { step = step, budget = budget, min = R.Least(), vendor = R.Vendor(id), paid = MW.ForgePaid and MW.ForgePaid(id) or false }
 end
 
 -- What a vendor that keeps it in stock charges for one, as Craftwright knows it (its CW.Vendor), or nil.
@@ -661,6 +669,7 @@ function R.TipLines(row)
     add("Buy " .. p.n, Money(p.cost))
     add("From", R.SellersText(p.sellers, p.sellersAll) or "sellers not known")
     add("Relist at", Money(p.relist), p.relist > usual and "warn" or nil)
+    if p.paid then add("Sold up to", Money(p.paid) .. ", last day") end
     -- the price it's relisted under: how many are there, and whose. One seller or two aren't a market's price: they
     -- can list under you again, or be gone by the time yours sell
     if p.wallQty then

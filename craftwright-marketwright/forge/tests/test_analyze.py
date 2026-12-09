@@ -262,3 +262,71 @@ def test_items_carry_the_usual_from_every_copys_scans(tmp_path):
     assert e['usual'] == want and e['udays'] == 3
     old = analyze.items(st, now=t0 + 80 * DAY)[2589]
     assert 'sellers' in old and 'usual' not in old and 'udays' not in old, 'all of it over 60 days old: none sent'
+
+
+# --- the highest price that really sold lately (paid) ---------------------------------------------------------------
+
+def test_paid_is_the_highest_price_a_tenth_of_sales_went_at_or_over():
+    # the owner's example, 9 Dec 2026: of 1,500 sold, 10 at 2s and 90 at 1s 75c say nothing; 400 at 1s 65c or more do
+    sales = [(600, 156), (500, 160), (300, 165), (90, 175), (10, 200)]
+    assert analyze.paid(sales) == 165
+    # held at 2s with buyers paying it: 800 of 1,500 at 2s
+    assert analyze.paid([(200, 190), (500, 199), (800, 200)]) == 200
+    # exactly a tenth is enough
+    assert analyze.paid([(90, 100), (10, 300)]) == 300
+    # an hour with sales and no price seen, or none sold, is no evidence
+    assert analyze.paid([(50, None), (0, 500), (5, 120)]) == 120
+    assert analyze.paid([]) is None and analyze.paid([(0, 100)]) is None
+
+
+def _priced_archive(tmp_path, scans, item=2589):
+    """scans: [(t, listings of 5, price each)], our own full scans."""
+    st = Store(str(tmp_path / 'a.sqlite'))
+    b, n = [], 1
+    for t, k, each in scans:
+        b += fx.our_scan(n, t, [(item, 5, 5 * each, 4)] * k)
+        n += 2
+    b.append(fx.all_sold(n, scans[-1][0] - 100, item=99))
+    st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-1.lua', fx.saved(b))), 'ACC')
+    return st
+
+
+def test_items_carry_what_sold_at_each_hours_lowest(tmp_path):
+    h = 500 * 3600
+    # an hour at 2s: 5 sold; the next at 1s 56c: 100 sold. 5 of 105 at 2s is under a tenth
+    st = _priced_archive(tmp_path, [(h, 10, 200), (h + 900, 9, 200), (h + 3600, 40, 156), (h + 4500, 20, 156)])
+    assert analyze.items(st)[2589]['paid'] == 156
+
+
+def test_items_paid_follows_a_price_that_held(tmp_path):
+    h = 500 * 3600
+    # 20 of 120 sold at 2s: a sixth, so 2s really sold
+    st = _priced_archive(tmp_path, [(h, 10, 200), (h + 900, 6, 200), (h + 3600, 40, 156), (h + 4500, 20, 156)])
+    assert analyze.items(st)[2589]['paid'] == 200
+
+
+def test_items_paid_takes_the_lowest_seen_in_the_hour(tmp_path):
+    h = 500 * 3600
+    # 20 of 120 went in an hour that was 2s at its scans but 1s 50c at a sweep between them: they went at 1s 50c or
+    # near it, not 2s
+    st = _priced_archive(tmp_path, [(h, 10, 200), (h + 900, 6, 200), (h + 3600, 40, 156), (h + 4500, 20, 156)])
+    st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-2.lua', fx.saved(
+        [fx.batch(50, 'w', h + 400, fx.sweep(h + 400, [(2589, 150, 30)]))], outbox_id=1796400100))), 'ACC')
+    assert analyze.items(st)[2589]['paid'] == 156
+
+
+def test_items_paid_counts_what_searches_saw_sell(tmp_path):
+    h = 500 * 3600
+    # 5 sold at 2s between scans; 60 bought out at 40c between two searches a minute apart
+    st = _priced_archive(tmp_path, [(h, 10, 200), (h + 900, 9, 200), (h + 3600, 40, 156), (h + 4500, 40, 156)])
+    st.ingest(str(fx.write(tmp_path / 'Marketwright-ACC-2.lua', fx.saved(
+        [fx.all_sold(60, h + 4200, item=2589)], outbox_id=1796400100))), 'ACC')
+    assert analyze.items(st)[2589]['paid'] == 40
+
+
+def test_items_paid_is_from_the_last_day_only(tmp_path):
+    h = 500 * 3600
+    # 2s two days ago, 1s 56c now: what sold two days ago isn't what sells today
+    st = _priced_archive(tmp_path, [(h, 30, 200), (h + 900, 10, 200),
+                                    (h + 2 * DAY, 40, 156), (h + 2 * DAY + 900, 38, 156)])
+    assert analyze.items(st)[2589]['paid'] == 156

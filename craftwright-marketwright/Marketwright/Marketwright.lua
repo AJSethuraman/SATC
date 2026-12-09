@@ -502,6 +502,15 @@ function MW.ForgeSold(id)
   return tonumber(e.sold), hrs, tonumber(e.est) or 0
 end
 
+-- The highest price an item really sold at in the last day, as the Forge saw it: at least 1 in 10 of the day's
+-- sales went at it or higher (analyze.paid). nil when the Forge has none for it.
+function MW.ForgePaid(id)
+  local items = MW.ForgeItems()
+  local e = items and items[tonumber(id) or id]
+  local p = type(e) == "table" and tonumber(e.paid)
+  return p and p > 0 and p or nil
+end
+
 -- One item's sales each hour, as the Forge counted them: t0 (the first hour's start, epoch seconds, a UTC hour) and
 -- an array of MW.FORGE_HOURS counts, oldest first. nil when the Forge sent none for it (it sends them only for items
 -- that sell 1 or more a day, and the guild's copy of its figures carries none) or they don't read right. The array

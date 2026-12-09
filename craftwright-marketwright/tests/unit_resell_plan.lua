@@ -127,4 +127,22 @@ p = R.Plan({ L(2000, 20), L(4500, 30), L(5000, 200) }, 5000, { step = 1 })
 check(p and p.sellers == 0 and p.sellersAll == false and p.wallSellers == 0 and p.wallAll == false and p.wallQty == 30,
   "a full scan's listings name nobody: none known")
 
+-- what really sold in the last day caps the relist (o.paid, the Forge's). SAF-T Dynamite, 9 Dec 2026: 1,028 at 1s 56c,
+-- 18 at 1s 65c, 332 at 1s 70c, 560 at 2s, usually 1s 70c. Without it: 1,378 bought to relist at 1s 99c
+local saft = { L(156, 1028), L(165, 18), L(170, 332), L(200, 560) }
+p = R.Plan(saft, 170, { step = 1 })
+check(p and p.n == 1378 and p.relist == 199, "no figure given: as before, 1,378 to relist at 1s 99c (got " .. tostring(p and p.relist) .. ")")
+check(R.Plan(saft, 170, { step = 1, paid = 165 }) == nil, "sold up to 1s 65c: nothing to make, so no plan")
+local _, why = R.Plan(saft, 170, { step = 1, paid = false })
+check(why == "paid", "not known: no plan (got " .. tostring(why) .. ")")
+-- held at 2s, buyers paying it: 300 dumped at 1s 60c are bought and relisted under the 2s
+p = R.Plan({ L(160, 300), L(200, 800) }, 200, { step = 1, paid = 200 })
+check(p and p.n == 300 and p.relist == 199 and p.paid == 200, "sold up to 2s: relisted at 1s 99c (got " .. tostring(p and p.relist) .. ")")
+-- the next seller far over what sold: relisted at what sold, not a copper under them
+p = R.Plan({ L(100, 50), L(200, 800) }, 190, { step = 1, paid = 150 })
+check(p and p.relist == 150 and p.n == 50, "sold up to 1s 50c, next seller 2s: relisted at 1s 50c (got " .. tostring(p and p.relist) .. ")")
+-- nothing at or over what sold is bought
+p = R.Plan({ L(100, 50), L(150, 40), L(200, 800) }, 190, { step = 1, paid = 150 })
+check(p and p.n == 50 and p.top == 100, "the 40 at 1s 50c aren't bought (got " .. tostring(p and p.n) .. ")")
+
 print(fails == 0 and "unit_resell_plan OK" or ("unit_resell_plan: " .. fails .. " failed"))

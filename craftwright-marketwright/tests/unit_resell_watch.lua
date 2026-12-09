@@ -19,6 +19,7 @@ local fails = 0
 local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) end end
 MW.History.Get = function() return 5000, nil, nil, 14, "forge" end
 MW.ForgeSold = function() return 40, 18, 0 end
+MW.ForgePaid = function() return 5000 end
 MW.ForgeDays = function() return nil end
 C_AuctionHouse = C_AuctionHouse or {}
 C_AuctionHouse.GetItemKeyInfo = function() return { isCommodity = true } end

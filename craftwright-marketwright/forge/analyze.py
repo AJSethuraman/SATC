@@ -225,6 +225,8 @@ GLOBAL_MIN = 50       # ... and across all items before any share is
 WEIGH_MIN = 50        # units sold in close looks before the hours of the day are weighed
 HOURS = 168           # sales each hour for the item page's charts: the last 7 days, ending with the newest look's hour
 HOURS_MIN = 1         # ... only for an item that sells this many a day or more, to keep the brain small
+PAID_HOURS = 24       # `paid`: the highest price that really sold, over the last this many hours of `h`
+PAID_SHARE = 0.10     # ... "really": at least this share of those hours' sales went at it or higher
 USUAL_ALPHA = 2 / (14 + 1)   # the usual price: as Marketwright's (History.lua ALPHA), a step a day
 USUAL_KEEP = 60       # days of typical prices it's from, at most (History.lua forgets an item after 60 days)
 USUAL_DAYS_MAX = 99   # the day count as Marketwright caps it
@@ -568,6 +570,7 @@ def market_items(store, mk, now=None, info=None):
     since = now - WINDOW
     days = defaultdict(set)
     out = {}
+    lows_at = defaultdict(list)     # id -> [(t, lowest listed)]: what a sale then went at (`paid`)
 
     # --- sweeps: prices only (each item's newest lowest, and its lowests for a typical price)
     for t, i, low, listed in db.execute('SELECT t, id, low, listed FROM sweep_rows WHERE market = ? AND t >= ? '
@@ -577,6 +580,7 @@ def market_items(store, mk, now=None, info=None):
             e = out.setdefault(i, {'lows': []})
             e['low'], e['low_t'] = low, t
             e['lows'].append(low)
+            lows_at[i].append((t, low))
 
     # --- full scans, ours and guildmates': each item's total at each (one a scan doesn't have is 0 at it)
     scans = db.execute("SELECT by, t FROM scans WHERE kind = 's' AND market = ? AND t >= ? ORDER BY t",
@@ -587,6 +591,8 @@ def market_items(store, mk, now=None, info=None):
         for i, low, listed in db.execute('SELECT id, low, listed FROM scan_items WHERE by = ? AND t = ?', (by, t)):
             total[i][t] = listed or 0
             days[i].add(t // DAY)
+            if low and listed:
+                lows_at[i].append((t, low))
     # our own full scans, listing by listing
     p_times = {}
     for t, enc, data in _p_scans(db, mk, since):
@@ -613,6 +619,9 @@ def market_items(store, mk, now=None, info=None):
     for t, i, kind, text in db.execute('SELECT t, id, kind, listings FROM searches WHERE market = ? AND t >= ?',
                                        (mk, since)):
         per[i].append((t, kind, text))
+        ls = [x[0] for x in parse_listings(text) if not _own(x[2])]
+        if ls:
+            lows_at[i].append((t, min(ls)))
     per_sd, looked, alone = {}, {}, set()
     for i, rows in per.items():
         # only what a full scan can't tell from a sale: the dearer ones gone are out of its count already
@@ -704,6 +713,12 @@ def market_items(store, mk, now=None, info=None):
         e['measured'], e['estimated'], e['close_est'] = measured, estimated, close_est
         e['searched'] = sum(n for _, _, n in looks)
         e['hourly'] = (h0, hourly)
+        # the highest price that really sold lately: each hour's sales at the lowest seen in that hour
+        hour_low = {}
+        for t, p in lows_at.get(i, ()):
+            k = (t - h0) // 3600
+            hour_low[k] = min(hour_low.get(k, p), p)
+        e['paid'] = paid([(hourly[k], hour_low.get(k)) for k in range(HOURS - PAID_HOURS, HOURS)])
     close_secs = watched(usable, h0)
     if info is not None:
         info['cover'] = (h0, coverage(usable, h0))
@@ -786,6 +801,25 @@ def market_items(store, mk, now=None, info=None):
     return out
 
 
+def paid(sales):
+    """[(units sold, the lowest price listed then)] -> the highest price at or over which PAID_SHARE of the units sold,
+    or None with none sold. The game sells the cheapest first, so what sold in an hour went at that hour's lowest or
+    near it. A relist is held to this (Marketwright's resell): the owner, 9 Dec 2026, of SAF-T Dynamite suggested at
+    1s 99c after days at 1s 56c to 1s 65c, "the suggested relisting price does not appear like i would sell", and of
+    holding it to the usual price instead, "this is too dependent on the typical price". One stray buy at a high
+    price isn't a price: 10 of 1,500 at 2s say nothing, 400 at 1s 65c or more do."""
+    sales = [(n, p) for n, p in sales if n > 0 and p]
+    total = sum(n for n, _ in sales)
+    if total <= 0:
+        return None
+    got = 0
+    for n, p in sorted(sales, key=lambda x: -x[1]):
+        got += n
+        if got >= total * PAID_SHARE - 1e-9:
+            return int(p)
+    return None
+
+
 def usual(day_typicals, today=None):
     """{day: [typical, ...]} -> (usual, days): each day's middle typical, oldest first, averaged a step a day. When the
     last 2 days are both under the average of the days before them, or both over, it's the middle of those 2: the
@@ -859,7 +893,8 @@ def items(store, market=None, now=None, info=None):
     final = {}
     for i, e in out.items():
         r = {}
-        for k in ('sold', 'hrs', 'hrs_close', 'hrs_srch', 'est', 'takedowns', 'reups', 'sellers', 'low', 'h', 'hw'):
+        for k in ('sold', 'hrs', 'hrs_close', 'hrs_srch', 'est', 'takedowns', 'reups', 'sellers', 'low', 'h', 'hw',
+                  'paid'):
             if e.get(k) is not None:
                 r[k] = e[k]
         if e.get('typ'):

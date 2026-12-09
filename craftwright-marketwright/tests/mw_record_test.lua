@@ -288,11 +288,11 @@ check(acked, "and they're told it's here, so they drop it from what they hold")
 local key = MW.MarketKey()
 local T = SERVER   -- the brain's time, as the Forge wrote it
 MarketwrightBrain = { v = 1, collector = true, at = T, markets = { [key] = {
-  [2589] = { sold = 412.4, hrs = 31.5, est = 0.2 },
+  [2589] = { sold = 412.4, hrs = 31.5, est = 0.2, paid = 164.6 },      -- what really sold lately: a line of its own
   [3000] = { sold = 10, hrs = 5 },
-  [3001] = { sold = 7, hrs = 5, usual = 1234, udays = 9 },             -- its usual price, no est: est goes as 0
+  [3001] = { sold = 7, hrs = 5, usual = 1234, udays = 9, paid = 1500 },             -- its usual price, no est: est goes as 0
   [3002] = { sold = 8, hrs = 5, est = 0.5, usual = 99.6, udays = 20 },
-  [5555] = { sold = 5000, hrs = 0.5 },     -- half an hour: not sent
+  [5555] = { sold = 5000, hrs = 0.5, paid = 10 },     -- half an hour: not sent
 } } }
 MW.Brain = MarketwrightBrain
 R.Reset()
@@ -308,7 +308,8 @@ check(logged("the Forge's figures sent to the guild (Mate asked)") and not logge
   "the log says they're on their way, and not yet that they're out")
 F[1].done()
 check(logged("the Forge's figures are out to the guild, all of them"), "and says so once the last of them is sent")
-check(F[1] and F[1].text == key .. "\t" .. T .. "\n2589,412.4,32,0.2\n3000,10,5\n3001,7,5,0,1234,9\n3002,8,5,0.5,100,20",
+check(F[1] and F[1].text == key .. "\t" .. T .. "\n2589,412.4,32,0.2\n3000,10,5\n3001,7,5,0,1234,9\n3002,8,5,0.5,100,20"
+  .. "\np2589,165\np3001,1500",
   "the market, the time, and each item watched 2 hours (got " .. tostring(F[1] and F[1].text) .. ")")
 HANDLER.f("Mate", key .. "\t" .. T)
 HANDLER.f("Mate", "another market\t0")
@@ -332,6 +333,15 @@ check(got and got.at == T and got.items[2589].sold == 412.4 and got.items[2589].
   and got.items[3000].sold == 10 and got.items[3000].est == nil and not got.items[5555], "kept, item by item")
 check(got.items[3001].usual == 1234 and got.items[3001].udays == 9 and got.items[3001].est == 0 and got.items[3002].usual == 100
   and got.items[3002].est == 0.5 and got.items[2589].usual == nil, "and the usual price, the same as the collector's (got " .. tostring(got.items[3001].usual) .. ")")
+check(got.items[2589].paid == 165 and got.items[3001].paid == 1500 and got.items[3000].paid == nil
+  and MW.ForgePaid(2589) == 165 and MW.ForgePaid(3000) == nil, "and what really sold lately")
+-- a copy from before that read each line with its usual price at the end: the lines it knows read as before
+local before = {}
+for id, sold, hrs, est, rest in F[1].text:gmatch("\n(%d+),([%d%.]+),(%d+),?([%d%.]*)([^\n]*)") do
+  before[tonumber(id)] = rest:match("^,(%d+),(%d+)$") or false
+end
+check(before[3001] == "1234" and before[3002] == "100" and before[2589] == false and before[165] == nil and before[1500] == nil,
+  "an older copy reads the usual prices as before, and nothing from the new lines")
 -- a copy from before the usual price read "id,sold,hrs[,est]" and stopped: what it gets now still reads that way
 local old = {}
 for id, sold, hrs, est in F[1].text:gmatch("\n(%d+),([%d%.]+),(%d+),?([%d%.]*)") do old[tonumber(id)] = { tonumber(sold), tonumber(hrs), tonumber(est) } end

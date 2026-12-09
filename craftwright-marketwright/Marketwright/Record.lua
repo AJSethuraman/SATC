@@ -411,6 +411,9 @@ end
 -- the collector's figures as text: "market\tat" and then "id,sold,hrs[,est[,usual,udays]]" for each item watched
 -- long enough. The usual price (from every copy's scans, the same for everyone: History.Get) goes after est, est then
 -- written as 0 when there's none, so a copy from before it reads the line as it always did and leaves the rest.
+-- Then "p<id>,<paid>" for each that has the highest price that really sold lately (MW.ForgePaid): a line of its own,
+-- which a copy from before it doesn't read (its lines start with a number), so it isn't put on the item's line,
+-- where the usual price's match would stop matching.
 function Record.ForgeText()
   local br = MW.Brain
   local key = MW.MarketKey()
@@ -431,6 +434,10 @@ function Record.ForgeText()
     if est > 0 or hasUsual then l = l .. "," .. ("%.1f"):format(est):gsub("%.0$", "") end
     if hasUsual then l = l .. "," .. math.floor(usual + 0.5) .. "," .. math.floor(udays) end
     out[#out + 1] = l
+  end
+  for _, id in ipairs(ids) do
+    local p = tonumber(items[id].paid)
+    if p and p > 0 then out[#out + 1] = ("p%d,%d"):format(id, math.floor(p + 0.5)) end
   end
   if #ids == 0 then return nil end
   return table.concat(out, "\n")
@@ -468,6 +475,10 @@ local function GotForge(sender, text)
     if usual then e.usual, e.udays = tonumber(usual), tonumber(udays) end
     items[tonumber(id)] = e
     n = n + 1
+  end
+  for id, p in text:gmatch("\np(%d+),(%d+)") do
+    local e = items[tonumber(id)]
+    if e then e.paid = tonumber(p) end
   end
   if n == 0 then return end
   local d = DB()

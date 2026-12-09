@@ -27,6 +27,9 @@ local USUAL = { [201] = { 5000, 14 }, [202] = { 5000, 14 }, [203] = { 5000, 3 },
 MW.History.Get = function(id) local u = USUAL[id] if u then return u[1], nil, nil, u[2], "forge" end end
 local SOLD = { [201] = { 40, 18 }, [202] = { 2, 18 }, [203] = { 40, 18 }, [204] = { 40, 18 } }
 MW.ForgeSold = function(id) local s = SOLD[id] if s then return s[1], s[2], 0 end return nil, 0 end
+-- and the highest price that really sold in the last day: 50s
+local PAID = { [201] = 5000, [202] = 5000, [203] = 5000, [204] = 5000, [205] = 5000, [206] = 5000, [207] = 5000, [208] = 5000 }
+MW.ForgePaid = function(id) return PAID[id] end
 local DAYS = {}
 MW.ForgeDays = function(id) return DAYS[id] end
 C_AuctionHouse = C_AuctionHouse or {}
@@ -116,7 +119,8 @@ local plain = true
 for _, x in ipairs(tips) do if x[3] == "warn" and x[1] ~= "40s to 45s" then plain = false end end
 check(plain, "nothing in yellow but the seller's band: the history is all good")
 check(tipHas("From", "sellers not known") and tipHas("Next up at 45s", "30, sellers not known"), "the sellers, not known until the game names them")
-check(#tips == 17, "nothing more: no Last 2 days, no Listed vs yesterday, no Cheaper than yours (got " .. table.concat(tipText, ", ") .. ")")
+check(tipHas("Sold up to", "50s, last day"), "what really sold in the last day")
+check(#tips == 18, "nothing more: no Last 2 days, no Listed vs yesterday, no Cheaper than yours (got " .. table.concat(tipText, ", ") .. ")")
 
 -- right-click the row: the item's page on its last 3 days (price and how many are listed), nothing bought
 local rowBtn
@@ -317,7 +321,14 @@ st = R.Row(203) and R.TipLines(R.Row(203)) or {}
 local unknown
 for _, x in ipairs(st) do if x[1] == "Sells a day" then unknown = x[2] == "not known" and x[3] == "warn" end end
 check(R.Row(203) and unknown, "sales not known: on the panel, and said so in yellow")
--- relisted over the usual price: in yellow
+-- the Forge doesn't know what it sold at lately: not on the panel, however cheap
+PAID[203] = nil
+R.Clear()
+MW.AH.Deliver("commodity", 203, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
+Advance(0.5)
+check(R.Row(203) == nil, "not known what it sold at: no resell")
+-- relisted over the usual price: in yellow (it sold up to 60s in the last day)
+PAID[203] = 6000
 R.Clear()
 MW.AH.Deliver("commodity", 203, { { price = 2000, qty = 20 }, { price = 5800, qty = 30 } }, true)
 Advance(0.5)
@@ -325,6 +336,7 @@ st = R.Row(203) and R.TipLines(R.Row(203)) or {}
 local over
 for _, x in ipairs(st) do if x[1] == "Relist at" then over = x[2] == "57s 99c" and x[3] == "warn" end end
 check(over, "relisted at 57s 99c, over the usual 50s: in yellow")
+PAID[203] = 5000
 USUAL[203], SOLD[203], DAYS[203] = { 5000, 3 }, { 40, 18 }, nil
 R.Clear()
 -- with no usual price, what the Forge's last two days say is used
