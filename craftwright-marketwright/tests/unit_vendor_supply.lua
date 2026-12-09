@@ -143,33 +143,33 @@ check(#rows(2589) == 0, "no vendor keeps it, nothing crafts it: no rows")
 MW.Item = realItem
 
 ---------------------------------------------------------------------------------------------------------------------
--- Marketwright's resell: the vendor is a seller with no end
+-- Marketwright's resell: a vendor's price caps what's bought and relisted, and is never a price to relist under
 
 local R = MW.Resell
 local function L(p, q) return { price = p, qty = q } end
--- usually 1s: 20 at 2c, then 1s; a vendor keeps it at 9c
-local p = R.Plan({ L(2, 20), L(100, 300) }, 100, { step = 1, vendor = 9 })
-check(p and p.wall == 9 and p.relist == 8 and p.vendor and p.wallQty == nil, "relisted a copper under the vendor's 9c, not the 1s (got "
-  .. tostring(p and p.relist) .. ")")
-p = R.Plan({ L(2, 20), L(5, 10), L(100, 300) }, 100, { step = 1, vendor = 9 })
-check(p and p.n == 30 and p.wall == 9 and p.top == 5, "the 5c ones under the vendor's are bought too (got " .. tostring(p and p.n) .. ")")
-check(R.Plan({ L(9, 20), L(100, 300) }, 100, { step = 1, vendor = 9 }) == nil, "at the vendor's price: nothing to make")
-check(R.Plan({ L(12, 20), L(100, 300) }, 100, { step = 1, vendor = 9 }) == nil, "over the vendor's: never bought")
+-- usually 1s: 20 at 2c, then 1s; a vendor keeps it at 9c. Nobody listed under the vendor's to relist under: no plan
+check(R.Plan({ L(2, 20), L(100, 300) }, 100, { step = 1, vendor = 9 }) == nil, "the vendor's 9c isn't a price to relist under")
 p = R.Plan({ L(2, 20), L(6, 5), L(100, 300) }, 100, { step = 1, vendor = 9 })
-check(p and (p.n == 20 or p.n == 25) and p.wall <= 9, "a seller under the vendor stays the wall when that pays best")
+check(p and p.n == 20 and p.wall == 6 and p.relist == 5 and p.wallQty == 5, "a seller under the vendor's is (got "
+  .. tostring(p and p.relist) .. ")")
+check(R.Plan({ L(2, 20), L(12, 5), L(100, 300) }, 100, { step = 1, vendor = 9 }) == nil, "a seller over the vendor's isn't")
+check(R.Plan({ L(9, 20), L(10, 300) }, 100, { step = 1, vendor = 9 }) == nil, "at the vendor's price: never bought")
+check(R.Plan({ L(12, 20), L(100, 300) }, 100, { step = 1, vendor = 9 }) == nil, "over the vendor's: never bought")
 p = R.Plan({ L(2, 20), L(100, 300) }, 100, { step = 1 })
-check(p and p.relist == 99 and not p.vendor, "no vendor: relisted under the 1s as before")
--- Gyrochronatom, 8 Dec 2026: usually 9s 27c, all 340 listed at 8s 55c to 8s 68c, a vendor at 30s. Nobody to relist
--- under, so no plan; it was 340 to relist at 29s 99c
+check(p and p.relist == 99, "no vendor: relisted under the 1s as before")
+-- Gyrochronatom, 8 Dec 2026: usually 9s 27c, all 340 listed at 8s 55c to 8s 68c, a vendor at 30s. It was 340 to
+-- relist at 29s 99c. The owner: "the price isn't even an AH price, there is no reason to even consider 30s"
 local gyro = { L(855, 169), L(860, 39), L(861, 6), L(863, 18), L(868, 108) }
-p = R.Plan(gyro, 927, { step = 1, vendor = 3000 })
-check(p == nil, "a vendor far over the usual price isn't a price to relist at (got " .. tostring(p and p.relist) .. ")")
-p = R.Plan(gyro, 927, { step = 1, vendor = 1100 })
-check(p and p.vendor and p.relist == 1099, "a vendor under the top still is (got " .. tostring(p and p.relist) .. ")")
+for _, v in ipairs({ 3000, 1100 }) do
+  p = R.Plan(gyro, 927, { step = 1, vendor = v })
+  check(p == nil, "a vendor at " .. v .. "c isn't a price to relist under (got " .. tostring(p and p.relist) .. ")")
+end
 -- R.Opts asks Craftwright
 check(R.Vendor(2320) == 9 and R.Opts(2320).vendor == 9 and R.Opts(2589).vendor == nil, "Marketwright asks Craftwright for the vendor's price")
 local tl = {}
-for _, x in ipairs(R.TipLines({ plan = R.Plan({ L(2, 20), L(100, 300) }, 100, { step = 1, vendor = 9 }), known = {} })) do tl[x[1]] = x[2] end
-check(tl["Next up at 9c"] == "a vendor, no limit", "the tooltip: next up is a vendor (got " .. tostring(tl["Next up at 9c"]) .. ")")
+for _, x in ipairs(R.TipLines({ plan = R.Plan({ L(2, 20), L(6, 5), L(100, 300) }, 100, { step = 1, vendor = 9 }), known = {} })) do
+  tl[x[1]] = x[2]
+end
+check(tl["Next up at 6c"] and not tl["Next up at 9c"], "the tooltip: next up is the seller, never the vendor")
 
 print(fails == 0 and "unit_vendor_supply OK" or ("unit_vendor_supply: " .. fails .. " failed"))

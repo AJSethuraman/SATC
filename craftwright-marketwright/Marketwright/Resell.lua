@@ -240,7 +240,10 @@ end
 
 -- What to buy from a search's listings { price each, qty, own }, against what it's been, ref. o: { step (the smallest
 -- price move, 1 or 100), budget (the most to spend), min (the least it must make), cut, vendor (what a vendor that
--- keeps it in stock charges: a seller with no end, so nothing is bought over it, nor relisted at it or over) }.
+-- keeps it in stock charges: nothing is bought over it, nor relisted at it or over) }. A vendor's price is never a
+-- price to relist under: it isn't a listing. Until 8 Dec 2026 it was, when nobody was listed over what's bought, and
+-- showed 340 Gyrochronatom at 8s 55c to relist at 29s 99c, a copper under a vendor's 30s. The owner: "the price
+-- isn't even an AH price, there is no reason to even consider 30s".
 -- The owner, 8 Dec 2026: "why would we pull salt for instance from the AH when the vendor will almost always have the
 -- best price".
 -- The listings decide: bought cheapest first, relisted a step under the next seller, and every unit bought makes
@@ -285,11 +288,6 @@ function R.Plan(ls, ref, o)
     ladder[#ladder + 1] = { price = lv.price, qty = take }
     local nextLv = levels[k + 1]
     local wall = nextLv and nextLv.price <= top and nextLv.price or nil
-    -- the vendor's price is a wall only when it's the top: until 8 Dec 2026 a vendor's 30s past everyone, over 3
-    -- times the usual 9s 27c, showed 340 Gyrochronatom at 8s 55c to relist at 29s 99c for +67g. The owner: "do you
-    -- really think this one makes sense to suggest". A vendor only says what it can't sell over.
-    local byVendor = not wall and vendor and vendor <= top and vendor > lv.price or false
-    if byVendor then wall = vendor end
     local relist = wall and math.floor((wall - step) / step) * step or 0
     local net = math.floor(relist * (1 - cut))
     local profit = n * net - cost
@@ -297,7 +295,7 @@ function R.Plan(ls, ref, o)
       local copy = {}
       for i, x in ipairs(ladder) do copy[i] = { price = x.price, qty = x.qty } end
       best = { n = n, cost = cost, top = lv.price, relist = relist, net = net, worth = n * net, profit = profit,
-               wall = wall, wallQty = not byVendor and nextLv.qty or nil, vendor = byVendor or nil, ahead = lv.qty - take,
+               wall = wall, wallQty = nextLv and nextLv.qty, ahead = lv.qty - take,
                ladder = copy }
     end
     if take < lv.qty then break end
@@ -306,7 +304,7 @@ function R.Plan(ls, ref, o)
   best.ref = ref
   best.bands = R.Bands(levels, ref)
   best.sellers, best.sellersAll = R.Sellers(ls, 0, best.top)
-  if not best.vendor then best.wallSellers, best.wallAll = R.Sellers(ls, best.wall, best.wall) end
+  best.wallSellers, best.wallAll = R.Sellers(ls, best.wall, best.wall)
   if best.profit < (o.min or 0) then return nil, "small", best end
   return best
 end
@@ -662,9 +660,7 @@ function R.TipLines(row)
     add("Relist at", Money(p.relist), p.relist > usual and "warn" or nil)
     -- the price it's relisted under: how many are there, and whose. One seller or two aren't a market's price: they
     -- can list under you again, or be gone by the time yours sell
-    if p.vendor then
-      add("Next up at " .. Money(p.wall), "a vendor, no limit")
-    elseif p.wallQty then
+    if p.wallQty then
       add("Next up at " .. Money(p.wall), p.wallQty .. ", " .. (R.SellersText(p.wallSellers, p.wallAll) or "sellers not known"),
         p.wallAll and (p.wallSellers or 0) > 0 and p.wallSellers <= R.FEW and "warn" or nil)
     end
