@@ -173,9 +173,13 @@ function R.SaleHours(id)
 end
 
 -- What's known of an item, for its tooltip: { usual, days, sold, hrs, supply, saleHours, watchedHours }. None of it
--- stops a resell.
+-- stops a resell. The usual is the price the plan works from (R.Reference's, held low by the last 2 days), nil with no
+-- history behind it. Until 8 Dec 2026 it was the history's alone, a 14-day average that moves a seventh of the way a
+-- day: Heavy Kodo Stew at 65s, 50s, 33s, 25s a day and 20s now read "Usual 54s 51c". The owner: "there is no way a
+-- typical price on this can be 54s ... even if it was obviously it is not now".
 function R.Known(id)
-  local _, usual, days = R.Reference(id)
+  local ref, usual, days = R.Reference(id)
+  usual = usual and ref
   local sold, hrs
   if MW.ForgeSold then sold, hrs = MW.ForgeSold(id) end   -- both answers: "a and f()" keeps only the first
   local sh, wh = R.SaleHours(id)
@@ -635,7 +639,6 @@ function R.TipLines(row)
     local k = row.known or {}
     local usual = k.usual or p.ref
     if k.usual then add("Usual", Money(usual)) else add("Usual", "not known", "warn") end
-    if k.usual and p.ref < usual then add("Last 2 days", Money(p.ref), "warn") end
     if k.days then add("History", k.days .. (k.days == 1 and " day" or " days"), k.days < R.USUAL_DAYS and "warn" or nil) end
     if k.sold then add("Sells a day", tostring(math.floor(k.sold + 0.5)), k.sold < R.SELLS and "warn" or nil)
     else add("Sells a day", "not known", "warn") end

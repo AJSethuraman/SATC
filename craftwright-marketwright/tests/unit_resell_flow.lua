@@ -374,13 +374,17 @@ local pt = part and R.TipLines(part) or {}
 local function has(l, r) for _, x in ipairs(pt) do if x[1] == l and x[2] == r then return true end end return false end
 check(part and part.n == 50 and has("Cheaper than yours", "100") and has("Days to sell", "3.8"), "50 of 150: 100 cheaper than yours, 3.8 days")
 FL.DB().resellMax = 500000
--- the last two days lower than the usual: both shown, and the lower one used
+-- the last two days lower than the history's usual: the lower one is the usual, shown and used. Heavy Kodo Stew,
+-- 8 Dec 2026: 65s, 50s, 33s, 25s a day read "Usual 54s 51c"; the owner: "obviously it is not now"
 DAYS[201] = { { 100, 4800, 200 }, { 101, 4800, 200 } }
 R.Clear()
 MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
 Advance(0.5)
 pt = R.Row(201) and R.TipLines(R.Row(201)) or {}
-check(has("Usual", "50s") and has("Last 2 days", "48s") and has("33s 60c and under", "20"), "usual 50s, last 2 days 48s, bands of 48s")
+check(has("Usual", "48s") and not has("Usual", "50s") and has("33s 60c and under", "20"), "usual 48s, bands of 48s")
+local lines = {}
+for _, x in ipairs(pt) do lines[#lines + 1] = x[1] end
+check(not table.concat(lines, "|"):find("Last 2 days", 1, true), "no second price line")
 DAYS[201] = nil
 R.Clear()
 
