@@ -119,7 +119,7 @@ local plain = true
 for _, x in ipairs(tips) do if x[3] == "warn" and x[1] ~= "40s to 45s" then plain = false end end
 check(plain, "nothing in yellow but the seller's band: the history is all good")
 check(tipHas("From", "sellers not known") and tipHas("Next up at 45s", "30, sellers not known"), "the sellers, not known until the game names them")
-check(tipHas("Sold up to", "50s, last day"), "what really sold in the last day")
+check(tipHas("Sold up to", "50s, last day") and tones["Sold up to"] == "-", "what really sold in the last day: plain under it")
 check(#tips == 18, "nothing more: no Last 2 days, no Listed vs yesterday, no Cheaper than yours (got " .. table.concat(tipText, ", ") .. ")")
 
 -- right-click the row: the item's page on its last 3 days (price and how many are listed), nothing bought
@@ -321,12 +321,22 @@ st = R.Row(203) and R.TipLines(R.Row(203)) or {}
 local unknown
 for _, x in ipairs(st) do if x[1] == "Sells a day" then unknown = x[2] == "not known" and x[3] == "warn" end end
 check(R.Row(203) and unknown, "sales not known: on the panel, and said so in yellow")
--- the Forge doesn't know what it sold at lately: not on the panel, however cheap
+-- what it really sold at lately: shown, never a reason to skip one. Not known: on the panel, said so in yellow
 PAID[203] = nil
 R.Clear()
 MW.AH.Deliver("commodity", 203, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
 Advance(0.5)
-check(R.Row(203) == nil, "not known what it sold at: no resell")
+local function line(row, l) for _, x in ipairs(row and R.TipLines(row) or {}) do if x[1] == l then return x[2], x[3] end end end
+local v, tone = line(R.Row(203), "Sold up to")
+check(R.Row(203) and R.Row(203).plan and v == "not known" and tone == "warn", "not known: on the panel, and said so in yellow")
+-- sold up to 40s, relisted at 44s 99c: still on the panel, in yellow
+PAID[203] = 4000
+R.Clear()
+MW.AH.Deliver("commodity", 203, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
+Advance(0.5)
+v, tone = line(R.Row(203), "Sold up to")
+check(R.Row(203) and R.Row(203).plan and R.Row(203).plan.relist == 4499 and v == "40s, last day" and tone == "warn",
+  "relisted over what sold: still shown, at 44s 99c, and the line in yellow (got " .. tostring(v) .. ")")
 -- relisted over the usual price: in yellow (it sold up to 60s in the last day)
 PAID[203] = 6000
 R.Clear()
