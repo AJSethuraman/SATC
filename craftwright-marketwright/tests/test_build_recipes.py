@@ -54,7 +54,7 @@ def test_written_file_matches(tmp_path):
     B.write_lua(B.build(TABLES), str(out), "1.60.1.71309")
     with open(os.path.join(ROOT, "tests", "book_data.lua"), encoding="utf-8") as f:
         assert out.read_text(encoding="utf-8") == f.read(), \
-            "tests/book_data.lua is stale: python tools/build_recipes.py tests/book_tables --out tests/book_data.lua"
+            "tests/book_data.lua is stale: python tools/build_recipes.py tests/book_tables --out tests/book_data.lua --supply \"\""
 
 
 def test_refuses_without_tables(tmp_path):
@@ -64,3 +64,25 @@ def test_refuses_without_tables(tmp_path):
         assert "SkillLine.csv" in str(e)
     else:
         raise AssertionError("no tables: should refuse, not write an empty book")
+
+
+def test_vendor_supply(tmp_path):
+    # vendor_supply.csv: what a vendor keeps in stock without limit, and for which faction
+    csv_path = tmp_path / "vendor_supply.csv"
+    csv_path.write_text("# how it was made\n# and checked\nid,name,factions\n2320,Coarse Thread,AH\n2996,Bolt of Linen Cloth,H\n2589,Linen Cloth,\n"
+                        "9999,Not A Material,A\n6217,Copper Rod,ha\n", encoding="utf-8")
+    sup = B.read_supply(str(csv_path))
+    assert sup == {2320: "AH", 2996: "H", 9999: "A", 6217: "AH"}, "factions read in either case; none: not a supply"
+    assert B.read_supply(str(tmp_path / "missing.csv")) == {}, "no file: no supply"
+    d = B.build(TABLES, sup)
+    assert d["supply"] == {2320: "AH", 2996: "H"}, \
+        "only materials in the book, and only with a price in the game's table (Copper Rod has none)"
+    assert d["buy"] == {2320: 10, 2996: 4}, "the price of one: 22c for 5 is 4c"
+    assert 2589 not in d["buy"], "an item no vendor keeps gets no price, whatever the game's table says"
+    out = tmp_path / "Data.lua"
+    B.write_lua(d, str(out), "1.60.1.71309")
+    text = out.read_text(encoding="utf-8")
+    assert '  supply = {\n    [2320] = "AH", [2996] = "H",\n  },' in text
+    assert "  buy = {\n    [2320] = 10, [2996] = 4,\n  }," in text
+    assert B.build(TABLES)["supply"] == {} and "supply" not in open(os.path.join(ROOT, "tests", "book_data.lua")).read(), \
+        "without the list: no supply, and the file is as before"

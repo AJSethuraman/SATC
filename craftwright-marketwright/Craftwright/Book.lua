@@ -260,24 +260,59 @@ function Plan.Value(id)
   return CW.Usual and CW.Usual(id) or nil
 end
 
--- What a vendor charges for one: what the merchants you've visited asked (DB.vendor, account-wide).
+-- Whether a vendor of your faction's keeps an item in stock without limit (CW.DATA.supply: "A", "H" or "AH", from
+-- tools/vendor_supply.csv). Questie lists vendors for far more than that: Darkmoon Faire and Black Market stalls, holiday
+-- stock, and herb sellers with one or two at a time (Kingsblood, Strange Dust, Lesser Magic Essence). Counted as a
+-- supply, a Darkmoon Faire Dreamfoil at 4s made a 63s herb's crafts look 15 times cheaper.
+function Plan.Supply(id)
+  local f = (Data().supply or {})[id]
+  if not f then return false end
+  local fac = UnitFactionGroup and UnitFactionGroup("player")
+  if fac == "Alliance" then return f:find("A", 1, true) ~= nil end
+  if fac == "Horde" then return f:find("H", 1, true) ~= nil end
+  return true
+end
+
+-- What a vendor charges for one, for an item a vendor keeps in stock: what a merchant you visited asked (DB.vendor,
+-- account-wide, with your reputation's discount); else, for a supply (Plan.Supply), the game's own price (CW.DATA.buy).
+-- The owner, 8 Dec 2026: "why would we pull salt for instance from the AH when the vendor will almost always have the
+-- best price". A merchant with only a few (DB.vendorLimited: fish, a recipe) isn't a supply to plan on.
 function Plan.Vendor(id)
   local d = DB()
   local v = d and d.vendor and d.vendor[id]
+  if v and v > 0 then return v end
+  local list = (Data().buy or {})[id]
+  if list and list > 0 and Plan.Supply(id) then return list end
+  return nil
+end
+
+-- What a merchant you visited asked for one it had only a few of, or nil.
+function Plan.VendorLimited(id)
+  local d = DB()
+  local v = d and d.vendorLimited and d.vendorLimited[id]
   return v and v > 0 and v or nil
 end
 
--- Keep what the open merchant charges for each item it sells for money.
+-- Keep what the open merchant charges for each item it sells for gold: in DB.vendor when it has no limit, else in
+-- DB.vendorLimited (unless another merchant has been seen with no limit). Returns how many.
 function B.RecordMerchant()
   local d = DB()
-  if not (d and GetMerchantNumItems and GetMerchantItemInfo and GetMerchantItemID) then return 0 end
-  d.vendor = d.vendor or {}
+  if not (d and CW.MerchantItem and CW.MerchantCount) then return 0 end
   local n = 0
-  for i = 1, GetMerchantNumItems() or 0 do
-    local id = GetMerchantItemID(i)
-    local _, _, price, stack, _, _, _, extended = GetMerchantItemInfo(i)
-    if id and price and price > 0 and not extended then
-      d.vendor[id] = math.floor(price / math.max(1, stack or 1) + 0.5)
+  for i = 1, CW.MerchantCount() do
+    local m = CW.MerchantItem(i)
+    if m and m.id and (m.price or 0) > 0 and not m.extended then
+      local each = math.floor(m.price / math.max(1, m.stack or 1) + 0.5)
+      if m.left and m.left >= 0 then
+        if not (d.vendor and d.vendor[m.id]) then
+          d.vendorLimited = d.vendorLimited or {}
+          d.vendorLimited[m.id] = each
+        end
+      else
+        d.vendor = d.vendor or {}
+        d.vendor[m.id] = each
+        if d.vendorLimited then d.vendorLimited[m.id] = nil end
+      end
       n = n + 1
     end
   end
@@ -422,7 +457,7 @@ function Level.Source(spell)
   if items[1] then
     local best, price, from
     for _, id in ipairs(items) do
-      local v, a = Plan.Vendor(id), Plan.Value(id)
+      local v, a = Plan.Vendor(id) or Plan.VendorLimited(id), Plan.Value(id)
       if v and (not price or v < price) then best, price, from = id, v, "vendor" end
       if a and (not price or a < price) then best, price, from = id, a, "auction" end
     end

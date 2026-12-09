@@ -47,6 +47,7 @@ unit_flipsound.lua
 unit_resell_plan.lua
 unit_resell_flow.lua
 unit_resell_watch.lua
+unit_vendor_supply.lua
 unit_flipwait.lua
 unit_flipauto.lua
 unit_idle.lua

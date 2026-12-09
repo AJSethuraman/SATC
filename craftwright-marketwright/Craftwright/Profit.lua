@@ -127,18 +127,28 @@ function P.CraftCost(id)
   return best, #spells > 0
 end
 
+-- Under Marketwright's tooltip: what a vendor sells it for (in yellow when the auction house's lowest is higher: buy
+-- it from the vendor), and what crafting it costs.
 function P.TipRows(id)
-  local each, made = P.CraftCost(id)
-  if not made then return nil end
-  if not each then return { { "Craft", "materials not all priced", "dim" } } end
   local mw = MW()
   local M = mw.Money
+  local rows = {}
+  local v = CW.Vendor(id)
+  if v then
+    local ok, low, listed = pcall(mw.Item, id)
+    local higher = ok and low and (listed or 0) > 0 and low > v
+    rows[#rows + 1] = { "Vendor", M(v) .. (higher and ", under the auction house" or ""), higher and "warn" or nil }
+  end
+  local each, made = P.CraftCost(id)
+  if not made then return rows[1] and rows or nil end
+  if not each then rows[#rows + 1] = { "Craft", "materials not all priced", "dim" } return rows end
   local text = M(math.floor(each + 0.5)) .. " in materials"
   local ok, low, listed = pcall(mw.Item, id)
-  if not (ok and low and (listed or 0) > 0) then return { { "Craft", text } } end
+  if not (ok and low and (listed or 0) > 0) then rows[#rows + 1] = { "Craft", text } return rows end
   local gain = math.floor(low * 0.95 - each + 0.5)
-  if gain >= 0 then return { { "Craft", text .. ", +" .. M(gain) .. " each", "good" } } end
-  return { { "Craft", text .. ", " .. M(-gain) .. " short each", "warn" } }
+  if gain >= 0 then rows[#rows + 1] = { "Craft", text .. ", +" .. M(gain) .. " each", "good" }
+  else rows[#rows + 1] = { "Craft", text .. ", " .. M(-gain) .. " short each", "warn" } end
+  return rows
 end
 
 -- Buying for a guildmate: a craft of theirs, how many crafts, and the materials go on the auction house's shopping list
@@ -306,17 +316,19 @@ end)
 ---------------------------------------------------------------------------------------------------------------------
 -- What a craft makes
 
--- What one of a material costs to buy: a vendor's price where one sells it, else the auction house's typical price
--- (the middle of the cheapest listings, what buying a few dozen costs), else its lowest, else Hammerprice's
--- average. Returns price, where from ("vendor", "ah", "old").
+-- What one of a material costs to buy: the auction house's typical price (the middle of the cheapest listings, what
+-- buying a few dozen costs), or a vendor's where one keeps it and that's no more; else its lowest, else Hammerprice's
+-- average. Returns price, where from ("vendor", "ah", "old"). Nightcrawlers sell for 36c on the auction house and 1s at
+-- a vendor, Mild Spices for 19c and 2c.
 function P.BuyPrice(id)
   local v = CW.Vendor(id)
-  if v then return v, "vendor" end
   local mw = MW()
   if mw and mw.Item then
     local ok, low, listed, typical = pcall(mw.Item, id)
-    if ok and low and (listed or 0) > 0 then return typical or low, "ah" end
+    local ah = ok and low and (listed or 0) > 0 and (typical or low) or nil
+    if ah and not (v and v <= ah) then return ah, "ah" end
   end
+  if v then return v, "vendor" end
   local u = CW.LiveUnit(id)
   if u then return u, "ah" end
   local avg = CW.Usual(id) or CW.K.Plan.Value(id)

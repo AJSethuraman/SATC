@@ -1849,21 +1849,44 @@ end
 -- Buying: from the vendor in front of you, or the auction house (commodities by quote and confirm; a recipe item by
 -- its cheapest auction).
 
+-- How many items the open merchant has.
+function CW.MerchantCount()
+  local f = (C_MerchantFrame and C_MerchantFrame.GetNumItems) or GetMerchantNumItems
+  return f and f() or 0
+end
+
+-- The open merchant's `i`th item: { id, price (for a bundle of stack), stack, left (how many it has; -1 or nil: no
+-- limit), buyable, extended (paid in something besides gold) }, or nil. WoW Forever gives these in a table
+-- (C_MerchantFrame.GetItemInfo) where older clients had GetMerchantItemInfo. Until 8 Dec 2026 Craftwright kept vendor
+-- prices from the old one alone, so on Forever it never kept one, and salt was priced from the auction house.
+function CW.MerchantItem(i)
+  local id = GetMerchantItemID and GetMerchantItemID(i)
+  if not id then
+    local linkOf = (C_MerchantFrame and C_MerchantFrame.GetItemLink) or GetMerchantItemLink
+    local link = linkOf and linkOf(i)
+    id = link and tonumber(link:match("item:(%d+)"))
+  end
+  local price, stack, left, buyable, ext
+  if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+    local info = C_MerchantFrame.GetItemInfo(i)
+    if type(info) ~= "table" then return nil end
+    price, stack, left, buyable, ext = info.price, info.stackCount, info.numAvailable, info.isPurchasable, info.hasExtendedCost
+  elseif GetMerchantItemInfo then
+    local name, _, p, q, avail, ok, _, e = GetMerchantItemInfo(i)
+    if not name then return nil end
+    price, stack, left, buyable, ext = p, q, avail, ok, e
+  else
+    return nil
+  end
+  return { id = id, price = price, stack = stack, left = left, buyable = buyable, extended = ext }
+end
+
 local function MerchantIndex(id)
-  if not (S.ctx.merchant and GetMerchantNumItems and GetMerchantItemID) then return nil end
-  for i = 1, GetMerchantNumItems() or 0 do
-    if GetMerchantItemID(i) == id then
-      local price, stack, purchasable, extended
-      if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
-        local info = C_MerchantFrame.GetItemInfo(i)
-        if info then price, stack, purchasable, extended = info.price, info.stackCount, info.isPurchasable, info.hasExtendedCost end
-      elseif GetMerchantItemInfo then
-        local _, _, p, q, _, buyable, _, ext = GetMerchantItemInfo(i)
-        price, stack, purchasable, extended = p, q, buyable, ext
-      end
-      if not extended and purchasable ~= false and (price or 0) > 0 then
-        return i, price / math.max(1, stack or 1)
-      end
+  if not S.ctx.merchant then return nil end
+  for i = 1, CW.MerchantCount() do
+    local m = CW.MerchantItem(i)
+    if m and m.id == id and not m.extended and m.buyable ~= false and (m.price or 0) > 0 then
+      return i, m.price / math.max(1, m.stack or 1)
     end
   end
 end

@@ -14,7 +14,12 @@ Save these in one folder, then run:
     SpellCooldowns.csv     crafts with a cooldown of their own (optional)
     SpellCategories.csv    which share one (optional)
     ItemSparse.csv         the skill a recipe item asks for: where a recipe it teaches is learned (optional; without
-                           it, most recipes have no learned-at, and Craftwright uses a trainer's or yellow)
+                           it, most recipes have no learned-at, and Craftwright uses a trainer's or yellow); and what
+                           a vendor charges for each material (BuyPrice for VendorStackCount of them)
+
+And from this folder, vendor_supply.csv: the materials some vendor keeps in stock without limit, and which faction's
+vendors do. The game's tables don't say what a vendor sells; Wowhead's WoW Forever pages do ("Sold by", its Stock
+column: -1 is no limit). tools/check_vendor_supply.md says how it was made and checked.
 
 It took the place of Hammerprice Crafting's list. The owner, 6 Dec 2026: "it's time to completely break from
 hammerprice". Nothing here is guessed: a recipe the tables don't give a yellow and grey for has none, and Craftwright
@@ -50,7 +55,7 @@ def _int(v, default=0):
         return default
 
 
-def build(folder):
+def build(folder, supply=None):
     """Everything Data.lua holds, as Python: {lines, icons, recipes, teach, auto, cooldowns, counts}."""
     lines_rows = _rows(folder, "SkillLine")
     by_id = {_int(r["ID"]): r for r in lines_rows}
@@ -180,9 +185,38 @@ def build(folder):
 
     out_recipes = {s: [line for _, line in sorted(lst)] for s, lst in recipes.items()}
     counts = {s: len(v) for s, v in out_recipes.items()}
+
+    # the materials a vendor keeps in stock without limit (supply: id -> "A", "H" or "AH", from vendor_supply.csv), and
+    # what that vendor charges for one, as the game's item table has it: BuyPrice is for a bundle of VendorStackCount
+    # (Mild Spices: 10c for 5). On 8 Dec 2026 that matched what 368 of 455 merchants charged on the owner's PC; 68 more
+    # were 10% under it (a reputation discount) and the rest were gear sold at its level.
+    mats = {int(p.split(":")[0]) for lst in out_recipes.values() for line in lst
+            for p in line.split(",")[7].split(";") if ":" in p}
+    supply = {i: f for i, f in (supply or {}).items() if i in mats}
+    buy = {}
+    for r in _rows(folder, "ItemSparse", False):
+        i = _int(r["ID"])
+        price = _int(r.get("BuyPrice"))
+        if i in supply and price > 0:
+            buy[i] = max(1, round(price / max(1, _int(r.get("VendorStackCount"), 1))))
+    supply = {i: f for i, f in supply.items() if i in buy}
     return {"lines": lines, "icons": icons, "recipes": out_recipes,
             "teach": {sp: sorted(items) for sp, items in teach.items()},
-            "auto": sorted(set(auto)), "cooldowns": dict(cooldowns), "counts": counts}
+            "auto": sorted(set(auto)), "cooldowns": dict(cooldowns), "counts": counts, "buy": buy, "supply": supply}
+
+
+def read_supply(path):
+    """vendor_supply.csv: id,name,factions (A, H or AH: a vendor of that faction keeps it in stock without limit), after
+    lines starting with # that say how it was made."""
+    if not path or not os.path.exists(path):
+        return {}
+    out = {}
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        for r in csv.DictReader(line for line in f if not line.startswith("#")):
+            fac = "".join(c for c in "AH" if c in (r.get("factions") or "").upper())
+            if fac:
+                out[_int(r["id"])] = fac
+    return out
 
 
 def _lua_str(s):
@@ -217,6 +251,19 @@ def write_lua(data, path, build_id):
         spells = ", ".join(f"[{sp}] = {sec}" for sp, sec in sorted(c["spells"].items()))
         out.append(f"    [{_lua_str(key)}] = {{ skill = {_lua_str(c['skill'])}, spells = {{ {spells} }} }},")
     out.append("  },")
+    if data.get("supply"):
+        out.append("  -- materials a vendor keeps in stock without limit, by the factions it sells to (vendor_supply.csv)")
+        items = sorted(data["supply"].items())
+        out.append("  supply = {")
+        for k in range(0, len(items), 12):
+            out.append("    " + " ".join(f"[{i}] = {_lua_str(f)}," for i, f in items[k:k + 12]))
+        out.append("  },")
+        out.append("  -- and what that vendor charges for one (copper), from the game's item table")
+        items = sorted(data["buy"].items())
+        out.append("  buy = {")
+        for k in range(0, len(items), 12):
+            out.append("    " + " ".join(f"[{i}] = {p}," for i, p in items[k:k + 12]))
+        out.append("  },")
     out.append("}")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(out) + "\n")
@@ -227,14 +274,16 @@ def main(argv=None):
     ap.add_argument("folder", help="the folder holding the CSV tables")
     ap.add_argument("--build", default="1.60.1.71309")
     ap.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "..", "Craftwright", "Data.lua"))
+    ap.add_argument("--supply", default=os.path.join(os.path.dirname(__file__), "vendor_supply.csv"))
     a = ap.parse_args(argv)
-    data = build(a.folder)
+    data = build(a.folder, read_supply(a.supply))
     if not data["recipes"]:
         raise SystemExit("no recipes found: are these the right tables?")
     write_lua(data, a.out, a.build)
     total = sum(data["counts"].values())
     print(f"{total} recipes over {len(data['counts'])} professions, {len(data['teach'])} taught by recipe items, "
-          f"{len(data['auto'])} learned with the profession, {len(data['cooldowns'])} cooldowns")
+          f"{len(data['auto'])} learned with the profession, {len(data['cooldowns'])} cooldowns, "
+          f"{len(data.get('supply', {}))} materials a vendor keeps in stock")
     for s, n in sorted(data["counts"].items()):
         print(f"  {s}: {n}")
     return 0

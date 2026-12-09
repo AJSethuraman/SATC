@@ -1,0 +1,113 @@
+# Crafting materials a vendor keeps in stock without limit, and which factions' vendors do (A, H, AH;
+# blank: not a supply). Made 8 Dec 2026 from Questie's database (who sells it, for which faction) and, where
+# it says "Wowhead", the Stock column of Wowhead's WoW Forever "Sold by" tab. Rule for the rest: 9 or more
+# vendors of a faction. Every few-in-stock item checked on Wowhead had 8 or fewer, except Lesser Magic
+# Essence (9 Enchanting Supplies vendors, 2 each), so it is listed from Wowhead. Edit a line by hand and run
+# tools/build_recipes.py again to change one.
+id,name,factions,horde_vendors,alliance_vendors,why
+159,Refreshing Spring Water,AH,93,115,Wowhead: no limit (8 Dec 2026)
+765,Silverleaf,,2,1,Wowhead: limited stock (8 Dec 2026)
+785,Mageroyal,,5,4,Wowhead: limited stock (8 Dec 2026)
+929,Healing Potion,,7,9,Wowhead: limited stock (8 Dec 2026)
+1179,Ice Cold Milk,AH,84,111,Wowhead: no limit (8 Dec 2026)
+1205,Melon Juice,AH,92,118,Wowhead: no limit (8 Dec 2026)
+1645,Moonberry Juice,AH,87,109,Wowhead: no limit (8 Dec 2026)
+1708,Sweet Nectar,AH,87,109,Wowhead: no limit (8 Dec 2026)
+2289,Scroll of Strength II,,2,2,Wowhead: limited stock (8 Dec 2026)
+2319,Medium Leather,,1,1,Wowhead: limited stock (8 Dec 2026)
+2320,Coarse Thread,AH,67,82,Wowhead: no limit (8 Dec 2026)
+2321,Fine Thread,AH,57,71,"71 vendors (Tailoring Supplies, Leatherworking Supplies)"
+2324,Bleach,AH,36,44,"44 vendors (Tailoring Supplies, Trade Supplies)"
+2325,Black Dye,AH,48,60,"60 vendors (Tailoring Supplies, Leatherworking Supplies)"
+2447,Peacebloom,,2,1,"only 2 vendors (Alchemy Supplies, Reagents and Herbs)"
+2449,Earthroot,,4,4,"only 4 vendors (Traveling Salesman, Alchemy Supplies)"
+2453,Bruiseweed,,4,4,"only 4 vendors (Traveling Salesman, Alchemy Supplies)"
+2455,Minor Mana Potion,,0,1,only 1 vendors (Arcane Goods)
+2594,Flagon of Mead,A,4,22,"22 vendors (Bartender, Barmaid)"
+2596,Skin of Dwarven Stout,A,4,20,"20 vendors (Bartender, Barmaid)"
+2604,Red Dye,AH,55,69,"69 vendors (Tailoring Supplies, Leatherworking Supplies)"
+2605,Green Dye,AH,34,46,"46 vendors (Tailoring Supplies, Leatherworking Supplies)"
+2678,Mild Spices,AH,44,49,"49 vendors (Trade Supplies, Trade Goods)"
+2686,Thunder Ale,,0,3,"only 3 vendors (Innkeeper, General Supplies)"
+2692,Hot Spices,AH,39,44,"44 vendors (Trade Supplies, Trade Goods)"
+2723,Bottle of Pinot Noir,A,4,20,"20 vendors (Bartender, Barmaid)"
+2880,Weak Flux,AH,72,84,"84 vendors (Trade Supplies, Blacksmithing Supplies)"
+2894,Rhapsody Malt,,0,3,"only 3 vendors (Innkeeper, General Supplies)"
+2928,Dust of Decay,AH,32,39,"39 vendors (Trade Goods, Trade Supplies)"
+2930,Essence of Pain,AH,9,14,"14 vendors (Poison Vendor, Shady Dealer)"
+3013,Scroll of Protection,,2,3,"only 3 vendors (Arcane Goods, Librarian)"
+3030,Razor Arrow,AH,35,43,"43 vendors (General Goods, General Goods Vendor)"
+3355,Wild Steelbloom,,2,4,"only 4 vendors (Traveling Salesman, Alchemy Supplies)"
+3356,Kingsblood,,4,4,Wowhead: limited stock (8 Dec 2026)
+3357,Liferoot,,3,4,"only 4 vendors (Traveling Salesman, Alchemy Supplies)"
+3358,Khadgar's Whisker,,1,1,only 1 vendors (Darkmoon Faire Exotic Goods)
+3371,Empty Vial,AH,62,79,"79 vendors (Trade Supplies, Alchemy Supplies)"
+3372,Leaded Vial,AH,54,70,"70 vendors (Alchemy Supplies, Trade Goods)"
+3385,Lesser Mana Potion,,6,15,"a potion: Healing Potion and Mana Potion are few in stock on Wowhead, so this is taken as the same"
+3466,Strong Flux,AH,62,73,"73 vendors (Blacksmithing Supplies, Engineering Supplies)"
+3713,Soothing Spices,AH,33,37,"37 vendors (Trade Goods, Trade Supplies)"
+3827,Mana Potion,,3,7,"only 7 vendors (Alchemy Supplies, Herbalism & Alchemy Supplies)"
+3857,Coal,AH,47,52,"52 vendors (Blacksmithing Supplies, Trade Goods)"
+4234,Heavy Leather,,1,1,only 1 vendors (Darkmoon Faire Exotic Goods)
+4289,Salt,AH,53,61,Wowhead: no limit (8 Dec 2026)
+4291,Silken Thread,AH,51,64,"64 vendors (Tailoring Supplies, Leatherworking Supplies)"
+4304,Thick Leather,,1,1,only 1 vendors (Darkmoon Faire Exotic Goods)
+4340,Gray Dye,AH,48,60,"60 vendors (Tailoring Supplies, Leatherworking Supplies)"
+4341,Yellow Dye,AH,48,60,"60 vendors (Tailoring Supplies, Leatherworking Supplies)"
+4342,Purple Dye,AH,48,60,"60 vendors (Tailoring Supplies, Leatherworking Supplies)"
+4357,Rough Blasting Powder,,1,2,"only 2 vendors (-, Engineering Supplies)"
+4361,Copper Tube,,1,2,"only 2 vendors (-, Engineering Supplies)"
+4363,Copper Modulator,,1,2,"only 2 vendors (-, Engineering Supplies)"
+4364,Coarse Blasting Powder,,1,2,"only 2 vendors (-, Engineering Supplies)"
+4371,Bronze Tube,AH,14,21,"21 vendors (Engineering Supplies, Engineering Supplier)"
+4382,Bronze Framework,,1,2,"only 2 vendors (-, Engineering Supplies)"
+4389,Gyrochronatom,AH,13,19,"19 vendors (Engineering Supplies, Engineering Supplier)"
+4399,Wooden Stock,AH,37,48,"48 vendors (Engineering Supplies, Trade Goods)"
+4400,Heavy Stock,AH,37,48,"48 vendors (Engineering Supplies, Trade Goods)"
+4404,Silver Contact,,1,2,"only 2 vendors (-, Engineering Supplies)"
+4470,Simple Wood,AH,55,62,"62 vendors (General Goods, General Supplies)"
+4536,Shiny Red Apple,AH,28,36,"36 vendors (Cooking Supplier, Fruit Vendor)"
+4605,Red-speckled Mushroom,H,16,7,"16 vendors (Innkeeper, Mushroom Seller)"
+5173,Deathweed,AH,9,14,Wowhead: no limit (8 Dec 2026)
+6217,Copper Rod,AH,40,45,"45 vendors (Trade Supplies, Trade Goods)"
+6260,Blue Dye,AH,38,50,"50 vendors (Tailoring Supplies, Leatherworking Supplies)"
+6261,Orange Dye,AH,29,38,"38 vendors (Tailoring Supplies, Leatherworking Supplies)"
+6530,Nightcrawlers,AH,42,49,"49 vendors (Trade Supplies, Trade Goods)"
+8170,Rugged Leather,,1,1,only 1 vendors (Darkmoon Faire Exotic Goods)
+8343,Heavy Silken Thread,AH,48,60,"60 vendors (Tailoring Supplies, Leatherworking Supplies)"
+8766,Morning Glory Dew,AH,72,93,"93 vendors (Innkeeper, Food & Drink)"
+8845,Ghost Mushroom,,1,1,only 1 vendors (Darkmoon Faire Exotic Goods)
+8846,Gromsblood,,1,1,only 1 vendors (Exotic Reagent Merchant)
+8923,Essence of Agony,AH,9,14,"14 vendors (Poison Vendor, Shady Dealer)"
+8924,Dust of Deterioration,AH,9,14,"14 vendors (Poison Vendor, Shady Dealer)"
+8925,Crystal Vial,AH,48,64,"64 vendors (Alchemy Supplies, Trade Goods)"
+9260,Volatile Rum,,0,0,only 0 vendors (The Drunk)
+10284,Simple Flour,AH,11,12,"12 vendors (Cooking Supplier, Cooking Supplies)"
+10290,Pink Dye,AH,29,38,"38 vendors (Tailoring Supplies, Leatherworking Supplies)"
+10308,Scroll of Intellect IV,,1,1,only 1 vendors (Darkmoon Faire Cards & Exotic Goods)
+10647,Engineer's Ink,AH,16,23,"23 vendors (Engineering Supplies, -)"
+10648,Blank Parchment,AH,16,23,"23 vendors (Engineering Supplies, -)"
+10938,Lesser Magic Essence,,9,6,Wowhead: limited stock (8 Dec 2026)
+10940,Strange Dust,,8,6,Wowhead: limited stock (8 Dec 2026)
+11291,Star Wood,AH,40,45,"45 vendors (General Goods, General Goods Vendor)"
+12810,Enchanted Leather,,1,1,only 1 vendors (Darkmoon Faire Exotic Goods)
+13463,Dreamfoil,,1,1,only 1 vendors (Darkmoon Faire Exotic Goods)
+13464,Golden Sansam,,1,1,only 1 vendors (Darkmoon Faire Exotic Goods)
+14256,Felcloth,,1,1,only 1 vendors (Exotic Reagent Merchant)
+14341,Rune Thread,AH,47,57,"57 vendors (Tailoring Supplies, Leatherworking Supplies)"
+16583,Demonic Figurine,AH,17,23,"23 vendors (Reagent Vendor, Reagents Vendor)"
+17034,Maple Seed,AH,17,23,"23 vendors (Reagent Vendor, Reagents Vendor)"
+17035,Stranglethorn Seed,AH,17,22,"22 vendors (Reagent Vendor, Reagents Vendor)"
+17194,Holiday Spices,,5,5,only 5 vendors (Smokywood Pastures)
+17196,Holiday Spirits,,5,5,only 5 vendors (Smokywood Pastures)
+17202,Snowball,,5,5,only 5 vendors (Smokywood Pastures)
+18256,Imbued Vial,AH,35,42,"42 vendors (Alchemy Supplies, Trade Goods)"
+18567,Elemental Flux,AH,17,17,"17 vendors (Blacksmithing Supplies, Blacksmithing Supplier)"
+227813,Drinkable Stratholme Holy Water,,3,3,only 3 vendors (The Argent Dawn)
+238737,Tinkerbox,,0,0,only 0 vendors
+247786,Mote of Magic,,8,6,"only 8 vendors (Enchanting Supplies, Enchanter)"
+248820,Torbernite,,1,1,only 1 vendors (Agent of the Black Market)
+248822,Death Lotus,,1,1,only 1 vendors (Agent of the Black Market)
+249399,Frilled Lichen,,1,1,only 1 vendors (Agent of the Black Market)
+249427,Pristine Leather,,1,1,only 1 vendors (Agent of the Black Market)
+272941,Thick Logs,AH,12,14,"14 vendors (Cooking Supplier, Cook)"
