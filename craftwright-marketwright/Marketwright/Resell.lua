@@ -285,7 +285,10 @@ function R.Plan(ls, ref, o)
     ladder[#ladder + 1] = { price = lv.price, qty = take }
     local nextLv = levels[k + 1]
     local wall = nextLv and nextLv.price <= top and nextLv.price or nil
-    local byVendor = not wall and vendor and vendor > lv.price or false
+    -- the vendor's price is a wall only when it's the top: until 8 Dec 2026 a vendor's 30s past everyone, over 3
+    -- times the usual 9s 27c, showed 340 Gyrochronatom at 8s 55c to relist at 29s 99c for +67g. The owner: "do you
+    -- really think this one makes sense to suggest". A vendor only says what it can't sell over.
+    local byVendor = not wall and vendor and vendor <= top and vendor > lv.price or false
     if byVendor then wall = vendor end
     local relist = wall and math.floor((wall - step) / step) * step or 0
     local net = math.floor(relist * (1 - cut))

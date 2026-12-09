@@ -159,6 +159,13 @@ p = R.Plan({ L(2, 20), L(6, 5), L(100, 300) }, 100, { step = 1, vendor = 9 })
 check(p and (p.n == 20 or p.n == 25) and p.wall <= 9, "a seller under the vendor stays the wall when that pays best")
 p = R.Plan({ L(2, 20), L(100, 300) }, 100, { step = 1 })
 check(p and p.relist == 99 and not p.vendor, "no vendor: relisted under the 1s as before")
+-- Gyrochronatom, 8 Dec 2026: usually 9s 27c, all 340 listed at 8s 55c to 8s 68c, a vendor at 30s. Nobody to relist
+-- under, so no plan; it was 340 to relist at 29s 99c
+local gyro = { L(855, 169), L(860, 39), L(861, 6), L(863, 18), L(868, 108) }
+p = R.Plan(gyro, 927, { step = 1, vendor = 3000 })
+check(p == nil, "a vendor far over the usual price isn't a price to relist at (got " .. tostring(p and p.relist) .. ")")
+p = R.Plan(gyro, 927, { step = 1, vendor = 1100 })
+check(p and p.vendor and p.relist == 1099, "a vendor under the top still is (got " .. tostring(p and p.relist) .. ")")
 -- R.Opts asks Craftwright
 check(R.Vendor(2320) == 9 and R.Opts(2320).vendor == 9 and R.Opts(2589).vendor == nil, "Marketwright asks Craftwright for the vendor's price")
 local tl = {}
