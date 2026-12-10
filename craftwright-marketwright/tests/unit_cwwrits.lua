@@ -39,12 +39,9 @@ MW.Crafters.Guild = function() return GUILD end
 local FORGE = { [264090] = { typ = 6799, sold = 68.4, hrs = 20, listed = 108 } }
 MW.ForgeItems = function() return FORGE end
 
--- an item the game hasn't named this session: by the names Marketwright kept
-MW.Flips.DB().names = MW.Flips.DB().names or {}
-MW.Flips.DB().names[777001] = "Runecloth Bag"
 -- one row
 local all = MW.Writs.All()
-for _, w in ipairs(all) do if w.want == "Runecloth Bag" then check(w.item == 777001 or (w.item and ITEMS[w.item]), "a kept name gives the number") end end
+for _, w in ipairs(all) do if w.want == "Runecloth Bag" then check(w.item == 14046 and w.writ == 264153, "Runecloth Bag: by number, named or not") end end
 local kit
 for _, w in ipairs(all) do if w.want == "Mechanical Repair Kit" then kit = w end end
 check(#all > 100 and kit and kit.item == 11590 and kit.writ == 264090, "every writ, the item and writ by number")

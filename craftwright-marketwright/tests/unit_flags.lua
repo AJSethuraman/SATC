@@ -174,13 +174,15 @@ check(_G.MarketwrightCharts.flagLines[2]:GetText() == "|T134943:14|t Writ: " .. 
   "the item's page: its writ (got " .. tostring(_G.MarketwrightCharts.flagLines[2]:GetText()) .. ")")
 t = Tip(4392, "Advanced Target Dummy")
 check(t:find("   Its writ | not seen on the auction house", 1, true), "a writ the Forge hasn't seen: says so")
--- a writ the game names later is learned
-MW.Flips.DB().names = MW.Flips.DB().names or {}
-MW.Flips.DB().names[264999] = "Craftsman's Writ: Runecloth Bag"
-MW.Flips.DB().names[265000] = "Craftsman's Writ: Something Else"
-W.learned = nil
-check(W.WritFor(999001) == 264999, "Runecloth Bag's writ, learned from a name")
-check(W.WRIT["Something Else"] == nil, "a writ for nothing on the list: not learned")
+-- every writ by number, not by name: the item and the writ's names don't always agree
+check(W.WritFor(14046) == 264153 and W.Wants(264153) == "Runecloth Bag", "Runecloth Bag and its writ, by number")
+local gw, gi = W.Wants(264089)
+check(gw == "Gyromatic Micro-Adjuster" and gi == 10498 and W.WritFor(10498) == 264089, "the Micro-Adjuster writ: the game's Micro-Adjustor")
+check(select(2, W.Wants(264116)) == 9224 and select(2, W.Wants(264011)) == 3391, "Demonslaying, Ogre's Strength: by number")
+local holes = 0
+for _, w in ipairs(W.All()) do if not (w.item and w.writ) then holes = holes + 1 end end
+check(#W.All() == 150 and holes == 0, "150 writs, each with its item and writ (" .. holes .. " missing)")
+check(W.WritFor(999001) == nil and W.WRIT["Something Else"] == nil, "nothing guessed from a name")
 Item(265000, "Craftsman's Writ: Something Else", 12, "Quest", "Quest", nil, 1)
 check(keys(265000) == "" and W.Wants(265000) == nil, "a writ for something not on the list: no flag")
 check(keys(12643) == "", "Dense Weightstone: Classic's Argent Dawn writ, left out")

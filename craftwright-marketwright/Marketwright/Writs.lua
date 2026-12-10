@@ -15,136 +15,175 @@
 -- Each writ wants 1 (W.EACH): Foreverwiki's list (updated 1 Dec 2026) gives 1 for every "Craftsman's Writ: X", and
 -- ForeverDB's player-seen quests say "requesting 1" (Explosive Sheep, Unstable Trigger). Its 24 "Craftsman's Writ -
 -- X" are Classic's Argent Dawn writs (120 Dense Weightstones for one) and are left out: nothing says Forever has them.
--- Names from that list; item numbers from this account's saved data (the game's own names), the rest matched by name.
--- Writs' own numbers: the saved data's "Craftsman's Writ: X" names, and any more the game names (W.Learn).
 
 local MW = Marketwright
 local W = {}
 MW.Writs = W
 W.EACH = 1
 
-W.NAMES = {}
-for _, n in ipairs({
-  "Advanced Target Dummy", "Arcanite Skeleton Key", "Azure Silk Hood", "Barbaric Gloves", "Big Bronze Bomb",
-  "Big Bronze Knife", "Big Voodoo Mask", "Big Voodoo Robe", "Black Mageweave Vest", "Blue Glittering Axe",
-  "Blue Overalls", "Catseye Draught", "Catseye Ultra Goggles", "Cenarion Herb Bag", "Chimeric Vest",
-  "Cindercloth Robe", "Colorful Kilt", "Comfortable Leather Hat", "Crafted Solid Shot", "Craftsman's Monocle",
-  "Crimson Silk Robe", "Dark Iron Bomb", "Dark Leather Shoulders", "Dark Leather Tunic", "Darkrune Gauntlets",
-  "Distilled Firewater", "Draught of Detect Demon", "Draught of Water Breathing", "Dreamless Sleep Potion",
-  "Dusky Bracers", "Earthen Silk Belt", "Ebon Shiv", "Elixir of Agility", "Elixir of Defense",
-  "Elixir of Lesser Agility", "Elixir of Ogre's Strength", "Elixir of Wisdom", "Enchanted Mageweave Pouch",
-  "Explosive Sheep", "Felcloth Boots", "Field Repair Bot 74A", "Fine Leather Pants", "Fire Goggles",
-  "Fire Protection Potion", "Flash Bomb", "Flask of Chromatic Resistance", "Free Action Potion",
-  "Frost Protection Potion", "Frostsaber Boots", "Ghostweave Vest", "Gift of Arthas", "Gnomish Alarm-O-Bot",
-  "Gnomish Universal Remote", "Goblin Jumper Cables XL", "Goblin Land Mine", "Goblin Rocket Fuel", "Golden Rod",
-  "Golden Scale Coif", "Golden Scale Gauntlets", "Gordok Ogre Suit", "Great Rage Potion", "Greater Adept's Robe",
-  "Greater Fire Protection Potion", "Green Iron Boots", "Green Iron Gauntlets", "Green Lens", "Guardian Cloak",
-  "Gyromatic Micro-Adjuster", "Heavy Bronze Mace", "Heavy Leather Ball", "Heavy Mithril Axe", "Heavy Quiver",
-  "Heavy Scorpid Helm", "Herbalist's Gloves", "Huge Thorium Battleaxe", "Imperial Plate Chest",
-  "Inlaid Mithril Cylinder", "Iridescent Hammer", "Lesser Invisibility Potion", "Lesser Mana Potion",
-  "Lesser Stoneshield Potion", "Lesser Troll's Blood Elixir", "Lesser Wizard's Robe", "Lifelike Mechanical Toad",
-  "Limited Invulnerability Potion", "Mageweave Bag", "Major Rejuvenation Potion", "Mana Potion",
-  "Masterwork Target Dummy", "Mechanical Dragonling", "Mechanical Repair Kit", "Minor Recombobulator",
-  "Mithril Frag Bomb", "Mithril Spurs", "Moonsight Rifle", "Moonsteel Broadsword", "Nature Protection Potion",
-  "Nightscape Shoulders", "Orange Martial Shirt", "Orcish War Leggings", "Ornate Mithril Shoulders",
-  "Ornate Spyglass", "Pearl-Handled Dagger", "Phoenix Pants", "Pilferer's Gloves", "Potion of Demonslaying", "Practice Lock",
-  "Quickdraw Quiver", "Radiant Belt", "Radiant Circlet", "Red Mageweave Pants", "Red Whelp Gloves",
-  "Red Woolen Boots", "Rough Bronze Leggings", "Runecloth Bag", "Runecloth Boots", "Runic Leather Bracers",
-  "Runic Leather Headband", "Shadow Goggles", "Shadow Oil", "Shadow Protection Potion", "Shadoweave Gloves",
-  "Shadoweave Mask", "Shadoweave Robe", "Silver Skeleton Key", "Small Silk Pack", "Sniper Scope",
-  "Solid Sharpening Stone", "Soul Pouch", "Spider Silk Slippers", "Star Belt", "Steel Plate Helm",
-  "Steel Weapon Chain", "Swift Boots", "Thick Leather Ammo Pouch", "Tranquil Mechanical Yeti", "Truesilver Rod",
-  "Truesilver Transformer", "Turtle Scale Breastplate", "Unstable Trigger", "Volcanic Breastplate",
-  "White Bandit Mask", "Wicked Leather Bracers", "Wicked Leather Pants", "Wicked Mithril Blade",
-  "Wild Leather Helmet", "Wild Leather Shoulders", "Wildvine Potion", "Wizardweave Turban",
-}) do W.NAMES[n] = true end
-
-W.IDS = {
-  [2317] = true, [2865] = true, [3383] = true, [3385] = true, [3387] = true, [3388] = true, [3390] = true,
-  [3485] = true, [3491] = true, [3823] = true, [3824] = true, [3827] = true, [3837] = true, [3848] = true,
-  [3853] = true, [4252] = true, [4254] = true, [4313] = true, [4317] = true, [4329] = true, [4373] = true,
-  [4380] = true, [4381] = true, [4383] = true, [4384] = true, [4392] = true, [4393] = true, [4395] = true,
-  [4396] = true, [4623] = true, [4852] = true, [5507] = true, [5541] = true, [5633] = true, [5634] = true,
-  [5958] = true, [5965] = true, [5996] = true, [6041] = true, [6048] = true, [6049] = true, [6050] = true,
-  [6052] = true, [6263] = true, [6712] = true, [7284] = true, [7349] = true, [7358] = true, [7371] = true,
-  [7378] = true, [7391] = true, [7506] = true, [7922] = true, [7929] = true, [7941] = true, [7942] = true,
-  [7943] = true, [7947] = true, [7964] = true, [7969] = true, [8069] = true, [8174] = true, [8189] = true,
-  [8192] = true, [8200] = true, [8201] = true, [8210] = true, [8214] = true, [8217] = true, [8218] = true,
-  [8949] = true, [8951] = true, [9060] = true, [9061] = true, [9088] = true, [9144] = true, [9233] = true,
-  [10004] = true, [10009] = true, [10023] = true, [10048] = true, [10500] = true, [10501] = true, [10504] = true,
-  [10514] = true, [10548] = true, [10560] = true, [10592] = true, [11128] = true, [11144] = true, [11590] = true,
-  [12190] = true, [12416] = true, [12775] = true, [13457] = true, [13513] = true, [15053] = true, [15071] = true,
-  [15075] = true, [15084] = true, [15092] = true, [15094] = true, [15869] = true, [15872] = true, [15996] = true,
-  [16005] = true, [16023] = true, [18232] = true, [18253] = true, [18587] = true, [18631] = true, [18645] = true,
-  [18662] = true, [21340] = true, [22246] = true, [22251] = true, [246948] = true,
+-- Every writ: what it wants (the writ's own words), that item's number, the writ's number. Nothing is matched by name,
+-- since the two don't always agree: "Craftsman's Writ: Gyromatic Micro-Adjuster" wants the Gyromatic Micro-Adjustor,
+-- "Potion of Demonslaying" is the game's Potion of Demon Slaying, "Elixir of Ogre's Strength" its Elixir of Ogre
+-- Strength. Numbers from the owner's CraftRoute list (wowreputations.com, 23 Nov 2026), which agrees with every number
+-- this account's saved data has; Tuxedo Jacket from that list too (its writ, 264155, seen on the auction house).
+W.LIST = {
+  { "Advanced Target Dummy", 4392, 264081 },
+  { "Arcanite Skeleton Key", 15872, 264132 },
+  { "Azure Silk Hood", 7048, 264049 },
+  { "Barbaric Gloves", 4254, 264045 },
+  { "Big Bronze Bomb", 4380, 264036 },
+  { "Big Bronze Knife", 3848, 264027 },
+  { "Big Voodoo Mask", 8201, 264100 },
+  { "Big Voodoo Robe", 8200, 264101 },
+  { "Black Mageweave Vest", 9998, 264110 },
+  { "Blue Glittering Axe", 7942, 264072 },
+  { "Blue Overalls", 6263, 264048 },
+  { "Catseye Draught", 10592, 264060 },
+  { "Catseye Ultra Goggles", 10501, 264084 },
+  { "Cenarion Herb Bag", 22251, 264157 },
+  { "Chimeric Vest", 15075, 264148 },
+  { "Cindercloth Robe", 10042, 264114 },
+  { "Colorful Kilt", 10048, 264053 },
+  { "Comfortable Leather Hat", 8174, 264092 },
+  { "Crafted Solid Shot", 8069, 264037 },
+  { "Craftsman's Monocle", 4393, 264082 },
+  { "Crimson Silk Robe", 7063, 264106 },
+  { "Dark Iron Bomb", 16005, 264091 },
+  { "Dark Leather Shoulders", 4252, 264044 },
+  { "Dark Leather Tunic", 2317, 264041 },
+  { "Darkrune Gauntlets", 20549, 264130 },
+  { "Distilled Firewater", 246948, 264124 },
+  { "Draught of Detect Demon", 9233, 264119 },
+  { "Draught of Water Breathing", 5996, 264019 },
+  { "Dreamless Sleep Potion", 12190, 264117 },
+  { "Dusky Bracers", 7378, 264094 },
+  { "Earthen Silk Belt", 7061, 264115 },
+  { "Ebon Shiv", 7947, 264133 },
+  { "Elixir of Agility", 8949, 264066 },
+  { "Elixir of Defense", 8951, 264018 },
+  { "Elixir of Lesser Agility", 3390, 264016 },
+  { "Elixir of Ogre's Strength", 3391, 264011 },
+  { "Elixir of Wisdom", 3383, 264012 },
+  { "Enchanted Mageweave Pouch", 22246, 264108 },
+  { "Explosive Sheep", 4384, 264030 },
+  { "Felcloth Boots", 14108, 264156 },
+  { "Field Repair Bot 74A", 18232, 264139 },
+  { "Fine Leather Pants", 5958, 264039 },
+  { "Fire Goggles", 10500, 264087 },
+  { "Fire Protection Potion", 6049, 264063 },
+  { "Flash Bomb", 4852, 264086 },
+  { "Flask of Chromatic Resistance", 13513, 264121 },
+  { "Free Action Potion", 5634, 264015 },
+  { "Frost Protection Potion", 6050, 264056 },
+  { "Frostsaber Boots", 15071, 264151 },
+  { "Ghostweave Vest", 14141, 264159 },
+  { "Gift of Arthas", 9088, 264120 },
+  { "Gnomish Alarm-O-Bot", 18645, 264137 },
+  { "Gnomish Universal Remote", 7506, 264035 },
+  { "Goblin Jumper Cables XL", 18587, 264138 },
+  { "Goblin Land Mine", 4395, 264083 },
+  { "Goblin Rocket Fuel", 9061, 264065 },
+  { "Golden Rod", 11128, 264021 },
+  { "Golden Scale Coif", 3837, 264074 },
+  { "Golden Scale Gauntlets", 9366, 264078 },
+  { "Gordok Ogre Suit", 18258, 264144 },
+  { "Great Rage Potion", 5633, 264061 },
+  { "Greater Adept's Robe", 6264, 264054 },
+  { "Greater Fire Protection Potion", 13457, 264118 },
+  { "Green Iron Boots", 3484, 264028 },
+  { "Green Iron Gauntlets", 3485, 264026 },
+  { "Green Lens", 10504, 264135 },
+  { "Guardian Cloak", 5965, 264093 },
+  { "Gyromatic Micro-Adjuster", 10498, 264089 },
+  { "Heavy Bronze Mace", 3491, 264024 },
+  { "Heavy Leather Ball", 18662, 264038 },
+  { "Heavy Mithril Axe", 7941, 264079 },
+  { "Heavy Quiver", 7371, 264043 },
+  { "Heavy Scorpid Helm", 15080, 264149 },
+  { "Herbalist's Gloves", 7349, 264040 },
+  { "Huge Thorium Battleaxe", 12775, 264131 },
+  { "Imperial Plate Chest", 12422, 264129 },
+  { "Inlaid Mithril Cylinder", 9060, 264069 },
+  { "Iridescent Hammer", 5541, 264022 },
+  { "Lesser Invisibility Potion", 3823, 264057 },
+  { "Lesser Mana Potion", 3385, 264013 },
+  { "Lesser Stoneshield Potion", 4623, 264058 },
+  { "Lesser Troll's Blood Elixir", 3388, 264017 },
+  { "Lesser Wizard's Robe", 5766, 264047 },
+  { "Lifelike Mechanical Toad", 15996, 264136 },
+  { "Limited Invulnerability Potion", 3387, 264122 },
+  { "Mageweave Bag", 10050, 264104 },
+  { "Major Rejuvenation Potion", 18253, 264123 },
+  { "Mana Potion", 3827, 264062 },
+  { "Masterwork Target Dummy", 16023, 264134 },
+  { "Mechanical Dragonling", 4396, 264080 },
+  { "Mechanical Repair Kit", 11590, 264090 },
+  { "Minor Recombobulator", 4381, 264032 },
+  { "Mithril Frag Bomb", 10514, 264088 },
+  { "Mithril Spurs", 7969, 264128 },
+  { "Moonsight Rifle", 4383, 264031 },
+  { "Moonsteel Broadsword", 3853, 264073 },
+  { "Nature Protection Potion", 6052, 264059 },
+  { "Nightscape Shoulders", 8192, 264099 },
+  { "Orange Martial Shirt", 10052, 264112 },
+  { "Orcish War Leggings", 7929, 264127 },
+  { "Ornate Mithril Shoulders", 7928, 264071 },
+  { "Ornate Spyglass", 5507, 264029 },
+  { "Pearl-Handled Dagger", 5540, 264020 },
+  { "Phoenix Pants", 4317, 264051 },
+  { "Pilferer's Gloves", 7358, 264042 },
+  { "Potion of Demonslaying", 9224, 264116 },
+  { "Practice Lock", 6712, 264033 },
+  { "Quickdraw Quiver", 8217, 264097 },
+  { "Radiant Belt", 12416, 264126 },
+  { "Radiant Circlet", 12417, 264125 },
+  { "Red Mageweave Pants", 10009, 264111 },
+  { "Red Whelp Gloves", 7284, 264046 },
+  { "Red Woolen Boots", 4313, 264052 },
+  { "Rough Bronze Leggings", 2865, 264025 },
+  { "Runecloth Bag", 14046, 264153 },
+  { "Runecloth Boots", 13864, 264154 },
+  { "Runic Leather Bracers", 15092, 264150 },
+  { "Runic Leather Headband", 15094, 264146 },
+  { "Shadow Goggles", 4373, 264034 },
+  { "Shadow Oil", 3824, 264064 },
+  { "Shadow Protection Potion", 6048, 264014 },
+  { "Shadoweave Gloves", 10023, 264105 },
+  { "Shadoweave Mask", 10025, 264158 },
+  { "Shadoweave Robe", 10004, 264107 },
+  { "Silver Skeleton Key", 15869, 264023 },
+  { "Small Silk Pack", 4245, 264050 },
+  { "Sniper Scope", 10548, 264141 },
+  { "Solid Sharpening Stone", 7964, 264075 },
+  { "Soul Pouch", 21340, 264160 },
+  { "Spider Silk Slippers", 4321, 264055 },
+  { "Star Belt", 4329, 264109 },
+  { "Steel Plate Helm", 7922, 264068 },
+  { "Steel Weapon Chain", 6041, 264070 },
+  { "Swift Boots", 7391, 264098 },
+  { "Thick Leather Ammo Pouch", 8218, 264103 },
+  { "Tranquil Mechanical Yeti", 21277, 264142 },
+  { "Truesilver Rod", 11144, 264077 },
+  { "Truesilver Transformer", 18631, 264140 },
+  { "Turtle Scale Breastplate", 8189, 264102 },
+  { "Tuxedo Jacket", 10036, 264155 },
+  { "Unstable Trigger", 10560, 264085 },
+  { "Volcanic Breastplate", 15053, 264145 },
+  { "White Bandit Mask", 10008, 264113 },
+  { "Wicked Leather Bracers", 15084, 264147 },
+  { "Wicked Leather Pants", 15087, 264143 },
+  { "Wicked Mithril Blade", 7943, 264076 },
+  { "Wild Leather Helmet", 8214, 264095 },
+  { "Wild Leather Shoulders", 8210, 264096 },
+  { "Wildvine Potion", 9144, 264067 },
+  { "Wizardweave Turban", 14130, 264152 },
 }
-
--- the writ that wants each item, by the item's name
-W.WRIT = {
-  ["Advanced Target Dummy"] = 264081,
-  ["Azure Silk Hood"] = 264049,
-  ["Barbaric Gloves"] = 264045,
-  ["Big Bronze Bomb"] = 264036,
-  ["Big Bronze Knife"] = 264027,
-  ["Big Voodoo Mask"] = 264100,
-  ["Black Mageweave Vest"] = 264110,
-  ["Catseye Draught"] = 264060,
-  ["Catseye Ultra Goggles"] = 264084,
-  ["Colorful Kilt"] = 264053,
-  ["Crafted Solid Shot"] = 264037,
-  ["Draught of Detect Demon"] = 264119,
-  ["Draught of Water Breathing"] = 264019,
-  ["Dreamless Sleep Potion"] = 264117,
-  ["Dusky Bracers"] = 264094,
-  ["Elixir of Agility"] = 264066,
-  ["Elixir of Defense"] = 264018,
-  ["Elixir of Lesser Agility"] = 264016,
-  ["Elixir of Ogre's Strength"] = 264011,
-  ["Elixir of Wisdom"] = 264012,
-  ["Explosive Sheep"] = 264030,
-  ["Fire Protection Potion"] = 264063,
-  ["Flash Bomb"] = 264086,
-  ["Free Action Potion"] = 264015,
-  ["Frost Protection Potion"] = 264056,
-  ["Gift of Arthas"] = 264120,
-  ["Goblin Rocket Fuel"] = 264065,
-  ["Golden Rod"] = 264021,
-  ["Great Rage Potion"] = 264061,
-  ["Greater Adept's Robe"] = 264054,
-  ["Greater Fire Protection Potion"] = 264118,
-  ["Gyromatic Micro-Adjuster"] = 264089,
-  ["Heavy Leather Ball"] = 264038,
-  ["Heavy Quiver"] = 264043,
-  ["Lesser Invisibility Potion"] = 264057,
-  ["Lesser Mana Potion"] = 264013,
-  ["Lesser Troll's Blood Elixir"] = 264017,
-  ["Mageweave Bag"] = 264104,
-  ["Mana Potion"] = 264062,
-  ["Mechanical Repair Kit"] = 264090,
-  ["Mithril Frag Bomb"] = 264088,
-  ["Mithril Spurs"] = 264128,
-  ["Nature Protection Potion"] = 264059,
-  ["Ornate Spyglass"] = 264029,
-  ["Potion of Demonslaying"] = 264116,
-  ["Practice Lock"] = 264033,
-  ["Quickdraw Quiver"] = 264097,
-  ["Red Woolen Boots"] = 264052,
-  ["Rough Bronze Leggings"] = 264025,
-  ["Runic Leather Bracers"] = 264150,
-  ["Runic Leather Headband"] = 264146,
-  ["Shadow Goggles"] = 264034,
-  ["Shadow Oil"] = 264064,
-  ["Shadow Protection Potion"] = 264014,
-  ["Silver Skeleton Key"] = 264023,
-  ["Small Silk Pack"] = 264050,
-  ["Solid Sharpening Stone"] = 264075,
-  ["Thick Leather Ammo Pouch"] = 264103,
-  ["Truesilver Rod"] = 264077,
-  ["Unstable Trigger"] = 264085,
-  ["White Bandit Mask"] = 264113,
-  ["Wicked Leather Bracers"] = 264147,
-  ["Wildvine Potion"] = 264067,
-}
+W.NAMES, W.IDS, W.WRIT, W.ITEM, W.BYWRIT, W.WRITOF = {}, {}, {}, {}, {}, {}
+for _, e in ipairs(W.LIST) do
+  local want, item, writ = e[1], e[2], e[3]
+  W.NAMES[want], W.IDS[item], W.WRIT[want], W.ITEM[want] = true, true, writ, item
+  W.BYWRIT[writ], W.WRITOF[item] = want, writ
+end
 
 local PREFIX = "Craftsman's Writ: "
 local function NameOf(id)
@@ -157,16 +196,6 @@ local function NameOf(id)
   return n
 end
 
--- more writs as the game names them: the names Marketwright keeps (Flips' names), once a session
-function W.Learn()
-  local d = MW.Flips and MW.Flips.DB and MW.Flips.DB()
-  for id, n in pairs(d and d.names or {}) do
-    local want = type(n) == "string" and n:sub(1, #PREFIX) == PREFIX and n:sub(#PREFIX + 1)
-    if want and W.NAMES[want] and not W.WRIT[want] then W.WRIT[want] = tonumber(id) end
-  end
-  W.learned = true
-end
-
 function W.Has(id)
   id = tonumber(id)
   if not id then return nil end
@@ -176,31 +205,26 @@ function W.Has(id)
 end
 
 function W.WritFor(id)
-  if not W.learned then W.Learn() end
-  local name = NameOf(tonumber(id))
-  return name and W.WRIT[name]
+  id = tonumber(id)
+  return id and W.WRITOF[id]
 end
 
 function W.Wants(id)
-  local name = NameOf(tonumber(id))
-  local want = name and name:sub(1, #PREFIX) == PREFIX and name:sub(#PREFIX + 1)
-  if not (want and W.NAMES[want]) then return nil end
-  for i in pairs(W.IDS) do if NameOf(i) == want then return want, i end end
-  local d = MW.Flips and MW.Flips.DB and MW.Flips.DB()
-  for i, n in pairs(d and d.names or {}) do if n == want then return want, tonumber(i) end end
-  return want
+  id = tonumber(id)
+  local want = id and W.BYWRIT[id]
+  if not want then
+    local name = NameOf(id)
+    want = name and name:sub(1, #PREFIX) == PREFIX and name:sub(#PREFIX + 1)
+    if not (want and W.NAMES[want]) then return nil end
+  end
+  return want, W.ITEM[want]
 end
 
--- Every writ: { want = the item's name, item = its number, writ = the writ's number } (either number nil when not
--- known), by the item's name. Craftwright's writ list.
+-- Every writ: { want = what it wants, item = that item's number, writ = the writ's number }, by what it wants.
+-- Craftwright's writ list.
 function W.All()
-  if not W.learned then W.Learn() end
-  local byName = {}
-  for i in pairs(W.IDS) do local n = NameOf(i) if n then byName[n] = i end end
-  local d = MW.Flips and MW.Flips.DB and MW.Flips.DB()
-  for i, n in pairs(d and d.names or {}) do if W.NAMES[n] and not byName[n] then byName[n] = tonumber(i) end end
   local out = {}
-  for name in pairs(W.NAMES) do out[#out + 1] = { want = name, item = byName[name], writ = W.WRIT[name] } end
+  for _, e in ipairs(W.LIST) do out[#out + 1] = { want = e[1], item = e[2], writ = e[3] } end
   table.sort(out, function(a, b) return a.want < b.want end)
   return out
 end
