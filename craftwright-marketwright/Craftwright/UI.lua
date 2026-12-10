@@ -236,7 +236,7 @@ function UI.Breakdown(st)
     if how == "market" then
       text = b.backMade .. " at the lowest listing, " .. CW.Money(m.lowest) .. " (" .. sells .. m.listed .. " listed)"
       if CW.DB().listAll and b.backPerDay and b.backPerDay > 0 and b.backMade / b.backPerDay >= 1.5 then
-        text = text .. ", about " .. math.floor(b.backMade / b.backPerDay + 0.5) .. " days to sell"
+        text = text .. ", est. " .. math.floor(b.backMade / b.backPerDay + 0.5) .. " days to sell"
       end
     elseif how == "partial" then
       local limit = (b.backPerDay and b.backPerDay < m.listed) and (sells .. m.listed .. " listed") or ("only " .. m.listed .. " listed")
@@ -388,12 +388,12 @@ local function StepTip(self)
     GameTooltip:Show()
     return
   end
-  Line("Skill " .. st.from .. " to " .. st.to .. ", about " .. math.ceil(st.crafts - 1e-9) .. " crafts", T.text)
+  Line("Skill " .. st.from .. " to " .. st.to .. ", est. " .. math.ceil(st.crafts - 1e-9) .. " crafts", T.text)
   local made = UI.MakesText(CW.K.Known.Recipe(st.spell))
   if made then Line(made, T.text) end
   local sec, measured = CW.Time.StepCraft(st)
   if sec then
-    Double("Crafting them", (measured and "" or "about ") .. CW.Time.Text(sec), T.text, T.text)
+    Double("Crafting them", (measured and "" or "est. ") .. CW.Time.Text(sec), T.text, T.text)
     if not measured then Line("From the game's cast time until Craftwright has timed you crafting it.", T.faint) end
   end
   -- its money is worked out once, at the bottom (UI.Breakdown), the same as its row and the totals show
@@ -403,7 +403,7 @@ local function StepTip(self)
     Line("Makes its own " .. CW.RecipeName(m.spell) .. ": " .. (st.subCrafts or 0) .. " crafts, which count for skill", T.accent)
   end
   for _, l in ipairs(CW.StepLearns(st)) do
-    if l.src.kind == "item" then Line("Learn first: " .. CW.ItemName(l.src.item) .. (l.src.price and (", about " .. CW.Money(l.src.price)) or ""), T.warn)
+    if l.src.kind == "item" then Line("Learn first: " .. CW.ItemName(l.src.item) .. (l.src.price and (", est. " .. CW.Money(l.src.price)) or ""), T.warn)
     else Line("Learn first: " .. CW.RecipeName(l.spell) .. ", from a trainer", T.warn) end
   end
   UI.Breakdown(st)
@@ -755,7 +755,7 @@ local function BuildOpts()
   -- your share of each market: worked out from who else sells it (Auto), or set
   local sl = label(1, "Your share of sales", 120)
   opts.share = buttons(1, {
-    { false, "Auto", 40, "Your share: worked out", "About 1 in (others selling near the lowest + 1), from your latest full scan. A quarter when it doesn't say who sells." },
+    { false, "Auto", 40, "Your share: worked out", "1 in (others selling near the lowest + 1), from your latest full scan. A quarter when it doesn't say who sells." },
     { 0.25, "1/4", 34, "Count on a quarter of each market", "However many others sell it." },
     { 0.5, "1/2", 34, "Count on half of each market", "However many others sell it." },
     { 1, "All", 34, "Count on all of each market's sales", "As if every sale were yours." },
@@ -2284,7 +2284,7 @@ function UI.TimeLines(row)
   if not (Tm and row.slice) then return end
   if row.hands then
     Double("Your time for a day's " .. t.crafts .. (t.crafts == 1 and " craft" or " crafts"),
-      (row.handsAbout and "about " or "") .. Tm.Text(row.hands), T.text, T.text)
+      (row.handsAbout and "est. " or "") .. Tm.Text(row.hands), T.text, T.text)
     local parts = { "crafting " .. Tm.Text(t.craft) .. (t.craftMeasured and "" or " (the game's cast time)") }
     if t.buy then parts[#parts + 1] = t.buys .. (t.buys == 1 and " purchase " or " purchases ") .. Tm.Text(t.buy) end
     if t.list then parts[#parts + 1] = "listing " .. Tm.Text(t.list) end
@@ -2298,7 +2298,7 @@ function UI.TimeLines(row)
     Line("Your time for it isn't known yet: the game doesn't say this recipe's cast time. Craft a few and it's timed.", T.dim)
   end
   if row.wait then
-    Line("What you'd list and have up (" .. row.waitUnits .. ") sells in about " .. UI.WaitWords(row.wait)
+    Line("What you'd list and have up (" .. row.waitUnits .. ") sells in est. " .. UI.WaitWords(row.wait)
       .. " at your share. Waiting isn't counted as your time.", row.wait > 3 and T.warn or T.dim)
   end
 end
@@ -2443,7 +2443,7 @@ local function MoneyTip(self)
     end
     local a = math.floor(spike.atUsual + 0.5)
     Line("  At " .. CW.Money(spike.usual) .. ", each " .. (a >= 0 and ("makes " .. CW.Money(a)) or ("loses " .. CW.Money(-a))) .. "."
-      .. (spike.test and (" Try " .. spike.test .. (spike.test == 1 and " craft" or " crafts") .. " first: about "
+      .. (spike.test and (" Try " .. spike.test .. (spike.test == 1 and " craft" or " crafts") .. " first: est. "
         .. CW.Profit.TEST_HOURS .. " hours of sales.") or ""), T.warn)
   end
   -- whether it holds if the price falls back to its usual (the spike lines above say it when it's far over)
@@ -2476,7 +2476,7 @@ local function MoneyTip(self)
   if row.blocked then
     Line(CW.Profit.BlockedText(row.blocked) .. ".", T.bad)
     if row.blocked.noSource then Line("Nobody you know of sells it either: a drop or a quest.", T.dim) end
-    if row.day then Line("If you had it: about " .. CW.Money(row.day) .. " a day.", T.dim) end
+    if row.day then Line("If you had it: est. " .. CW.Money(row.day) .. " a day.", T.dim) end
   end
   if row.learn and not row.blocked then
     local src, how = row.learn.src or {}, nil
@@ -2507,7 +2507,7 @@ local function MoneyTip(self)
   end
   if (row.makeN or 0) > 0 and row.batch then
     local b = row.batch
-    Line("Making " .. row.makeN .. (row.haveUnknown and " costs about " or " costs you ") .. CW.Money(b.spend) .. ":", T.text)
+    Line("Making " .. row.makeN .. (row.haveUnknown and " costs est. " or " costs you ") .. CW.Money(b.spend) .. ":", T.text)
     local shown = 0
     for id, n in pairs(b.makes) do
       if shown < 6 then Line("  make " .. n .. " " .. CW.ItemName(id) .. " from your materials", T.dim) shown = shown + 1 end
@@ -2524,20 +2524,20 @@ local function MoneyTip(self)
   GameTooltip:AddLine(" ")
   if row.perDay then
     local function num(x) return x >= 10 and tostring(math.floor(x + 0.5)) or tostring(math.floor(x * 10 + 0.5) / 10) end
-    Line("About " .. num(row.perDay) .. " sell a day" .. (row.hours and (", from " .. math.floor(row.hours + 0.5) .. " hours of scans") or "") .. ".", T.text)
+    Line("Est: " .. num(row.perDay) .. " sell a day" .. (row.hours and (", from " .. math.floor(row.hours + 0.5) .. " hours of scans") or "") .. ".", T.text)
     UI.EvidenceLines(row)
     local why = row.shareSet and ("Your share, set to " .. (row.share >= 1 and "all" or (row.share >= 0.5 and "half" or "a quarter")))
-      or (row.shareMine and ("You sold " .. row.shareMine .. " of about " .. math.floor(row.shareMarket + 0.5)
+      or (row.shareMine and ("You sold " .. row.shareMine .. " of est. " .. math.floor(row.shareMarket + 0.5)
           .. " while you were selling it: your share " .. math.floor(row.share * 100 + 0.5) .. "%"))
       or ((row.near and (row.near .. (row.near == 1 and " other sells" or " others sell") .. " near the lowest")
           or "Who else sells isn't known (Forever's scans don't say): a quarter") .. ": your share")
-    Line(why .. ", about " .. num(row.slice or 0) .. " a day, brings " .. CW.Money(row.day) .. ".", T.text)
+    Line(why .. ", est. " .. num(row.slice or 0) .. " a day, brings " .. CW.Money(row.day) .. ".", T.text)
   else
     Line("How many sell a day isn't known yet: that takes two scans a few hours apart.", T.warn)
   end
   if row.days then
     Line(row.listed .. " up now: " .. (row.days < 1 and "less than a day"
-      or ("about " .. math.floor(row.days + 0.5) .. (math.floor(row.days + 0.5) == 1 and " day" or " days")))
+      or ("est. " .. math.floor(row.days + 0.5) .. (math.floor(row.days + 0.5) == 1 and " day" or " days")))
       .. " of sales.", row.days > 3 and T.warn or T.dim)
   end
   UI.MoveLines(row)
@@ -2733,7 +2733,7 @@ local function BuildMoney()
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     GameTooltip:SetText("Turn what you hold into money", 1, 1, 1)
     Line("The crafts to make from what you hold (You: bags, bank and mailbox; Your characters: theirs too; Guild: the guild bank as well), buying nothing but vendor materials, and what's left of their materials to sell as it is.", T.dim)
-    Line("Only crafts that bring more than their materials would, each up to about " .. CW.Profit.ONHAND_DAYS .. " days of your share of its sales.", T.dim)
+    Line("Only crafts that bring more than their materials would, each up to " .. CW.Profit.ONHAND_DAYS .. " days of your share of its sales.", T.dim)
     Line("Click a craft to make it.", T.accent)
     GameTooltip:Show()
   end)
@@ -2767,7 +2767,7 @@ local function BuildMoney()
     time = { "Time to craft", "How long crafting your share of a day's sales takes you: the game's cast time, then your own once Craftwright has timed you. Buying, listing and the trip are in G/HR." },
     gph = { "Gold an hour", "A DAY over your hands-on time for it: crafting, buying, listing and the trip to the auction house. Grey: partly an estimate until Craftwright has timed you." },
     dayCost = { "Spend for a day's sales", "What making your share of a day's sales costs in materials: the gold behind A DAY. Materials you have count as paid for." },
-    day = { "Your day's sales", "Profit each times your share of a day's sales: about 1 in (others selling near the lowest + 1). Profit, after SPEND comes back." },
+    day = { "Your day's sales", "Profit each times your share of a day's sales: 1 in (others selling near the lowest + 1). Profit, after SPEND comes back." },
   }
   mf.heads = {}
   for _, h in ipairs(heads) do
@@ -2868,7 +2868,7 @@ local function BuildMoney()
       Double("Crafting these first, then selling the rest", CW.Money(t.after), T.text, T.good)
       Double("Crafting adds", CW.Money(t.adds), T.text, T.good)
       if t.hands > 0 then
-        Double("Your time for it", (t.about and "about " or "") .. CW.Time.Text(t.hands), T.text, T.text)
+        Double("Your time for it", (t.about and "est. " or "") .. CW.Time.Text(t.hands), T.text, T.text)
         Double("Gold an hour of that", CW.Money(t.adds / (t.hands / 3600)), T.text, T.good)
       end
       Line("At the lowest listings, less the 5% cut. The trip to the auction house isn't counted.", T.dim)
@@ -2881,7 +2881,7 @@ local function BuildMoney()
     Double("Sales come to", CW.Money(t.cost + t.day))
     if t.learn and t.learn > 0 then Double("Learning them first, once", CW.Money(t.learn)) end
     if t.hands > 0 then
-      Double("Your time for it", (t.about and "about " or "") .. CW.Time.Text(t.hands), T.text, T.text)
+      Double("Your time for it", (t.about and "est. " or "") .. CW.Time.Text(t.hands), T.text, T.text)
       Double("Gold an hour of that", CW.Money(t.dayTimed / (t.hands / 3600)), T.text, T.good)
       if t.untimed > 0 then Line(t.untimed .. (t.untimed == 1 and " row isn't" or " rows aren't") .. " timed: its recipe's cast time isn't known yet.", T.dim) end
       if t.about then Line("About: part of it is the game's cast time or a straight line on the map until Craftwright has timed you.", T.dim) end
@@ -3104,7 +3104,7 @@ function UI.RenderMoney()
   mf.total.sum = sum
   mf.total:SetShown(sum.n > 0)
   UI.Fit(mf.total.name, (learn and "All " .. sum.n .. " to learn now" or ("All " .. sum.n)) .. ", a day"
-    .. (sum.hands > 0 and (": " .. (sum.about and "~" or "") .. CW.Time.Short(sum.hands) .. " of your time") or ""))
+    .. (sum.hands > 0 and (": " .. (sum.about and "est. " or "") .. CW.Time.Short(sum.hands) .. " of your time") or ""))
   UI.Fit(mf.total.margin, sum.cost > 0 and (math.floor(sum.day / sum.cost * 100 + 0.5) .. "%") or "")
   SetColor(mf.total.gph, sum.about and T.dim or T.text)
   UI.Fit(mf.total.gph, sum.hands > 0 and UI.ShortMoney(sum.dayTimed / (sum.hands / 3600)) or "")
@@ -3248,7 +3248,7 @@ function UI.RenderOnHand(scope)
   for i = 1, nCrafts do adds, mats = adds + rows[i].onAdds, mats + rows[i].onMats end
   mf.total.sum = { onHand = true, before = plan.before, adds = adds, after = plan.before + adds, hands = hands, about = about, n = nCrafts }
   mf.total:SetShown(nCrafts > 0)
-  UI.Fit(mf.total.name, "All " .. nCrafts .. (hands > 0 and (": " .. (about and "~" or "") .. CW.Time.Short(hands) .. " of your time") or ""))
+  UI.Fit(mf.total.name, "All " .. nCrafts .. (hands > 0 and (": " .. (about and "est. " or "") .. CW.Time.Short(hands) .. " of your time") or ""))
   UI.Fit(mf.total.margin, "")
   SetColor(mf.total.gph, about and T.dim or T.text)
   UI.Fit(mf.total.gph, hands > 0 and UI.ShortMoney(adds / (hands / 3600)) or "")
@@ -3443,7 +3443,7 @@ function UI.ShowChart(row, mode)
   C.Show(row.item, {
     anchor = mf, ids = ids, cost = UI.CostFn(row),
     line1 = "Profit each " .. CW.Money(row.shown or row.profit) .. "  ·  "
-      .. (row.perDay and ("about " .. Num(row.perDay) .. " sell a day, your share about " .. Num(row.slice or 0)) or "how many sell isn't known yet"),
+      .. (row.perDay and ("est. " .. Num(row.perDay) .. " sell a day, your share est. " .. Num(row.slice or 0)) or "how many sell isn't known yet"),
   }, mode)
 end
 
@@ -3739,7 +3739,7 @@ function UI.RenderShop()
     end
   end
   if L and #L.rows > 0 then
-    UI.Fit(sf.sum, todo == 0 and "All done here" or (todo .. " to do" .. (cost > 0 and ("  ·  about " .. CW.Money(cost)) or "")))
+    UI.Fit(sf.sum, todo == 0 and "All done here" or (todo .. " to do" .. (cost > 0 and ("  ·  est. " .. CW.Money(cost)) or "")))
   else
     UI.Fit(sf.sum, "Nothing to buy right now")
   end

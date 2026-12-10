@@ -112,7 +112,7 @@ check(pt.total == 37.5 + 5 + 30 and not pt.about, "all yours: 72.5 seconds, no \
 check(Tm.PlanText(pt) == "1 min", "said as a minute (got " .. tostring(Tm.PlanText(pt)) .. ")")
 CraftwrightDB.times.craft[2963] = nil
 pt = Tm.Plan(plan)
-check(pt.about and Tm.PlanText(pt) == "about 1 min", "the game's cast time, 15 x 2 + 5 + 30 seconds: about (got " .. tostring(Tm.PlanText(pt)) .. ")")
+check(pt.about and Tm.PlanText(pt) == "est. 1 min", "the game's cast time, 15 x 2 + 5 + 30 seconds: about (got " .. tostring(Tm.PlanText(pt)) .. ")")
 pt = Tm.Plan({ steps = { { spell = 3914, crafts = 5, fake = true } } })
 check(pt.unknown.craft and pt.craft == 0, "no cast time: crafting left out, and said so")
 CraftwrightDB.times.craft[2963] = { 2.5, 2.5, 2.5 }

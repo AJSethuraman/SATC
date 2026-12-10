@@ -95,7 +95,7 @@ local function Tip(self)
   elseif r.recipe then
     Line("Craft: materials not all priced.", T.faint)
   end
-  if r.writPrice then Line("The writ sells for " .. Money(r.writPrice) .. (r.writSold and (", about " .. math.floor(r.writSold + 0.5) .. " a day.") or "."), T.dim) end
+  if r.writPrice then Line("The writ sells for " .. Money(r.writPrice) .. (r.writSold and (", est. " .. math.floor(r.writSold + 0.5) .. " a day.") or "."), T.dim) end
   Line("Click: its page, on the Writ tab.", T.accent)
   GameTooltip:Show()
 end

@@ -145,7 +145,7 @@ hv.scripts.OnClick(hv, "LeftButton")
 check(not CW.Job() and tostring(ERRMSG):find("Needs skill 70", 1, true), "a click says why, starts nothing")
 hv.scripts.OnEnter(hv)
 local htip = table.concat(TIP, " | ")
-check(htip:find("If you had it: about", 1, true), "its tooltip: what it would make (got " .. htip .. ")")
+check(htip:find("If you had it: est.", 1, true), "its tooltip: what it would make (got " .. htip .. ")")
 -- the total: the three you can learn now
 local tsum = { cost = 0, day = 0 }
 for _, r in ipairs(rows) do if not r.blocked and r.day then tsum.cost, tsum.day = tsum.cost + r.dayCost, tsum.day + r.day end end

@@ -299,7 +299,7 @@ end
 -- "about 1 hr 20 min" (or without "about" when every part of it is your own measurement).
 function Tm.PlanText(t)
   if not t or t.total <= 0 then return nil end
-  return (t.about and "about " or "") .. Tm.Text(t.total)
+  return (t.about and "est. " or "") .. Tm.Text(t.total)
 end
 
 -- The same, worked out no more than every few seconds for one plan (the main window draws often).

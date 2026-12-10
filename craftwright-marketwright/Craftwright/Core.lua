@@ -2315,7 +2315,7 @@ local function Info(label, sub, icon) return { kind = "info", label = label, sub
 function CW.ListRowAction(t)
   local name, icon = CW.ItemName(t.id), CW.ItemIcon(t.id)
   local days = t.perDay and t.perDay > 0 and (t.have / t.perDay) or nil
-  local pace = t.perDay and t.perDay > 0 and ("about " .. math.max(1, math.floor(t.perDay + 0.5)) .. " of yours sell a day") or "sales not known yet"
+  local pace = t.perDay and t.perDay > 0 and ("est. " .. math.max(1, math.floor(t.perDay + 0.5)) .. " of yours sell a day") or "sales not known yet"
   if DB.listAll and days and days >= 1.5 then pace = pace .. ", " .. math.floor(days + 0.5) .. " days for these" end
   local unit = CW.ListPrice(t)
   if unit == nil then
@@ -2607,12 +2607,12 @@ function CW.AHRowAction(row)
     return a
   elseif row.kind == "recipe" then
     return { kind = "primary", label = "Find " .. name, icon = icon, row = row,
-             sub = "To learn " .. CW.RecipeName(row.spell) .. (row.cost and (". About " .. CW.Money(row.cost)) or ""),
+             sub = "To learn " .. CW.RecipeName(row.spell) .. (row.cost and (". Est: " .. CW.Money(row.cost)) or ""),
              run = function() CW.FindRecipe(row.id) end }
   end
   local left = row.n - (row.got or 0)
   return { kind = "primary", label = "Buy " .. left .. " " .. name, icon = icon, row = row,
-           sub = (row.cost and ("About " .. CW.Money(row.cost * left / row.n)) or "The price shows before you pay")
+           sub = (row.cost and ("Est: " .. CW.Money(row.cost * left / row.n)) or "The price shows before you pay")
                  .. (row.few and (". Only " .. row.n .. " listed") or ((row.first or 1) > 1 and ". For later steps" or "")),
            run = function()
              CW.BuyNext({ id = row.id, n = left, cost = row.cost and row.cost * left / row.n }, 1)
@@ -2954,7 +2954,7 @@ function CW.Action()
                  run = function() CW.BuyFromMerchant(item, 1) end }
       end
       if S.ctx.ah then
-        return { kind = "primary", label = "Find " .. iname, sub = "On the auction house" .. (src.price and (", about " .. CW.Money(src.price)) or ""),
+        return { kind = "primary", label = "Find " .. iname, sub = "On the auction house" .. (src.price and (", est. " .. CW.Money(src.price)) or ""),
                  icon = CW.ItemIcon(item), run = function() CW.FindRecipe(item) end }
       end
       if src.from ~= "vendor" then
@@ -2965,7 +2965,7 @@ function CW.Action()
         if v then return GoAction(v, "vendor", "sells " .. iname, CW.ItemIcon(item)) end
       end
       return Info("Get " .. iname, ((src.from == "vendor") and "Sold by a vendor" or "On the auction house")
-        .. (src.price and (", about " .. CW.Money(src.price)) or "") .. ". Or skip it.", CW.ItemIcon(item))
+        .. (src.price and (", est. " .. CW.Money(src.price)) or "") .. ". Or skip it.", CW.ItemIcon(item))
     end
     if CW.TrainerLoading() then return { kind = "busy", label = "Reading the trainer's list", sub = "One moment", icon = CW.RecipeIcon(lspell) } end
     if S.ctx.trainer then
@@ -3041,12 +3041,12 @@ function CW.Action()
       local what = b.n .. " " .. CW.ItemName(b.id)
       local sub
       if #list == 1 then
-        sub = b.cost and ("About " .. CW.Money(b.cost) .. " (" .. CW.Money(b.cost / b.n) .. " each)") or "The price shows before you pay"
+        sub = b.cost and ("Est: " .. CW.Money(b.cost) .. " (" .. CW.Money(b.cost / b.n) .. " each)") or "The price shows before you pay"
         if b.few then sub = "Only " .. b.n .. " listed. " .. sub
         elseif b.ahead then sub = sub .. ". For the next steps"
         elseif (b.spare or 0) > 0 then sub = sub .. ". " .. b.spare .. " spare" end
       else
-        sub = "Next: " .. what .. (b.ahead and " (next steps)" or "") .. ". About " .. CW.Money(sum) .. " in all, a click each"
+        sub = "Next: " .. what .. (b.ahead and " (next steps)" or "") .. ". Est: " .. CW.Money(sum) .. " in all, a click each"
       end
       return { kind = "primary", label = ShopLabel() or (#list > 1 and ("Buy all " .. #list .. " items") or ("Buy " .. what)),
                sub = sub, icon = CW.ItemIcon(b.id), run = function() CW.BuyNext(b, #list) end }

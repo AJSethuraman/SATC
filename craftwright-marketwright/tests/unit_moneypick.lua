@@ -126,7 +126,7 @@ check(rb.each.color ~= plainColor, "the profit in a warning colour")
 rb.scripts.OnEnter(rb)
 tip = table.concat(TIP, "\n")
 check(tip:find("Lowest is 3 times its usual " .. CW.Money(100) .. " (5 days of prices): it may fall back.", 1, true), "the tooltip warns (got " .. tip .. ")")
-check(tip:find("At " .. CW.Money(100) .. ", each makes 15c. Try 5 crafts first: about 3 hours of sales.", 1, true), "and says what falling back means")
+check(tip:find("At " .. CW.Money(100) .. ", each makes 15c. Try 5 crafts first: est. 3 hours of sales.", 1, true), "and says what falling back means")
 rb.scripts.OnClick(rb, "LeftButton")
 check(K.eb:GetText() == "5" and K.hint.text == "3 times its usual price: try 5" and K.hint.color ~= plainHint,
   "the box: 5 to test (got " .. tostring(K.eb:GetText()) .. ", " .. tostring(K.hint.text) .. ")")
