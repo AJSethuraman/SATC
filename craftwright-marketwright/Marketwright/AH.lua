@@ -10,7 +10,9 @@
 --   Marketwright.AH.OnBought(fn)               fn(auctionID) when an item auction is bought
 --   Marketwright.AH.Busy()                     a search of ours is waiting for its answer
 --   Marketwright.AH.UserQuiet()                seconds before background searches may go again after you searched or
---                                              browsed yourself in the auction house window (nil: they may now)
+--                                              browsed yourself in the auction house window, or another add-on
+--                                              searched (nil: they may now)
+--   Marketwright.AH.OtherQuiet()               the seconds of that for another add-on's searching, and its name
 -- A stack bought here (a commodity, by anyone: you in the auction house window, Craftwright) comes straight to your
 -- bags and sends no mail to say what it cost, so it's noted as it goes through (Marketwright.Inventory.NoteBuy): the
 -- game is asked for a price for n (StartCommoditiesPurchase), says the total (COMMODITY_PRICE_UPDATED), and says when
@@ -109,6 +111,32 @@ end
 
 local ours = false   -- a search query going out is one of ours (AH.Search), not the auction house window's
 local userSearch     -- when you last searched an item yourself in the auction house window (GetTime())
+local sweep          -- a sweep under way (see AH.Sweep)
+
+-- Another add-on searching the house (Auctionator's searches, say): sweeps and background searches wait for it as
+-- they do for you (AH.OtherQuiet), so the two don't share the house's turns and slow it. The owner, 10 Dec 2026: "i
+-- need MW to not scan when there is any item search going on outside of itself - for at least active time rules",
+-- "i suspect that MW is why their "AH is lagging"", and of a wait past that: "why disable it altogether???".
+-- Whose it is: the first add-on folder in the call's stack that isn't the game's own (Blizzard_, the auction house
+-- window: that's you), Marketwright or Craftwright. nil without one, or without debugstack: taken to be you.
+local otherAt, otherWho
+local function Caller()
+  if type(debugstack) ~= "function" then return nil end
+  local ok, st = pcall(debugstack, 2, 30, 0)
+  if not (ok and type(st) == "string") then return nil end
+  for name in st:gmatch("[Aa][Dd][Dd][Oo][Nn][Ss][/\\]([^/\\\"'%]:]+)[/\\]") do
+    if not (name:find("^Blizzard_") or name:find("^Marketwright") or name:find("^Craftwright")) then return name end
+  end
+  return nil
+end
+-- a query that isn't ours went out: true when it's another add-on's (noted, and a sweep under way stops)
+local function Other()
+  local who = Caller()
+  if not who then return false end
+  otherAt, otherWho = GetTime(), who
+  if sweep and AH.SweepEnd then AH.SweepEnd(false) end
+  return true
+end
 
 function AH.Search(itemID)
   if not (MW.S.ahOpen and C_AuctionHouse and C_AuctionHouse.SendSearchQuery) then return false end
@@ -127,7 +155,11 @@ function AH.Busy() return cur ~= nil end
 
 -- a search that isn't ours: you, opening an item in the auction house window
 if hooksecurefunc and C_AuctionHouse and C_AuctionHouse.SendSearchQuery then
-  pcall(hooksecurefunc, C_AuctionHouse, "SendSearchQuery", function() if not ours then userSearch = GetTime() end end)
+  pcall(hooksecurefunc, C_AuctionHouse, "SendSearchQuery", function() if not ours and not Other() then userSearch = GetTime() end end)
+end
+-- another add-on's other asks: more of a search or of the list, or a full scan
+for _, fn in ipairs({ "RequestMoreCommoditySearchResults", "RequestMoreItemSearchResults", "RequestMoreBrowseResults", "ReplicateItems" }) do
+  if hooksecurefunc and C_AuctionHouse and C_AuctionHouse[fn] then pcall(hooksecurefunc, C_AuctionHouse, fn, Other) end
 end
 
 local function AskMore()
@@ -224,7 +256,7 @@ AH.Deliver = Deliver   -- for tests
 AH.SWEEP_QUIET = 120     -- seconds after you last browsed yourself before a sweep may use the list again
 AH.SWEEP_YIELD = 20     -- seconds the next page waits at most for flips (MW.Flips.SweepHold)
 AH.SWEEP_PAGE_WAIT = 10  -- seconds a page may take before the sweep counts as done with what came
-local sweep, lastSweep, userBrowse, sending = nil, nil, nil, false
+local lastSweep, userBrowse, sending = nil, nil, false
 local swept = {}
 function AH.OnSwept(fn) swept[#swept + 1] = fn end
 function AH.Sweeping() if sweep then return sweep.at, sweep.pages, not sweep.more end end   -- 3rd: a page asked for, not in yet
@@ -256,17 +288,26 @@ local function Quiet(last, item)
   return left > 0 and left or nil
 end
 
--- seconds before a sweep may use the list again after you browsed yourself, or nil
+-- seconds left of the wait after another add-on's last search, and its name; nil when there's none. The same wait
+-- as yours: they search while you stand at the house.
+function AH.OtherQuiet()
+  if not otherAt then return nil end
+  local left = Quiet(otherAt)
+  if left then return left, otherWho end
+  return nil
+end
+local function Longer(a, b) if a and b then return math.max(a, b) end return a or b end
+
+-- seconds before a sweep may use the list again after you browsed yourself or another add-on searched, or nil
 function AH.BrowseQuiet()
-  if not userBrowse then return nil end
-  return Quiet(userBrowse, userSearch)
+  return Longer(userBrowse and Quiet(userBrowse, userSearch) or nil, (AH.OtherQuiet()))
 end
 
 -- the same after you browsed or searched yourself: what background searches wait for (MW.Demand)
 function AH.UserQuiet()
   local last = math.max(userBrowse or -math.huge, userSearch or -math.huge)
-  if last == -math.huge then return nil end
-  return Quiet(last, userSearch)
+  local mine = last ~= -math.huge and Quiet(last, userSearch) or nil
+  return Longer(mine, (AH.OtherQuiet()))
 end
 
 -- a stack being bought (see the top): whoever asks the game for its price
@@ -281,11 +322,11 @@ if hooksecurefunc and C_AuctionHouse and C_AuctionHouse.ConfirmCommoditiesPurcha
   end)
 end
 
--- a browse that isn't ours: you, in the auction house window
+-- a browse that isn't ours: you, in the auction house window, or another add-on
 if hooksecurefunc and C_AuctionHouse and C_AuctionHouse.SendBrowseQuery then
   pcall(hooksecurefunc, C_AuctionHouse, "SendBrowseQuery", function()
     if not sending then
-      userBrowse = GetTime()
+      if not Other() then userBrowse = GetTime() end
       if sweep then AH.SweepEnd(false) end
     end
   end)

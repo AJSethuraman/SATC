@@ -50,6 +50,9 @@ function U.WatchStatus()
   elseif MW.ScanFirst and MW.ScanFirst() then what = "Full scan first"
   elseif okW and sweepAt then
     what = "Sweeping, page " .. (page or 1) .. (lastPages and lastPages >= (page or 1) and (" of " .. lastPages) or "")
+  elseif A and A.OtherQuiet and A.OtherQuiet() then
+    local oq, who = A.OtherQuiet()
+    what = tostring(who) .. " searching: next sweep in " .. math.max(math.ceil(oq), nextIn or 0) .. "s"
   elseif quiet then what = "You searched: next sweep in " .. math.max(math.ceil(quiet), nextIn or 0) .. "s"
   elseif F.Held(true) then what = "Watching " .. items .. ", waiting for " .. F.Held(true)
   elseif items == 0 then

@@ -117,3 +117,4 @@ unit_cwwrits.lua
 unit_tipstack.lua
 unit_tipcraft.lua
 unit_mwsupply.lua
+unit_otherquiet.lua

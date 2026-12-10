@@ -1754,6 +1754,8 @@ function MW.Scan(byHand)
     return
   end
   if not byHand and not ScanClear() then return end   -- asked again in a moment (MW.ScanBarUpdate)
+  -- another add-on searching: an auto scan waits for it as for a search of yours (MW.AH.OtherQuiet)
+  if not byHand and MW.AH and MW.AH.OtherQuiet and MW.AH.OtherQuiet() then return end
   S.askedBefore = DB.lastRequest or 0
   DB.lastRequest = Now()
   S.asked = GetTime()

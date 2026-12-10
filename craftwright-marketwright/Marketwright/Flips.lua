@@ -700,6 +700,9 @@ function F.CheckBlocked(w)
   if F.Busy() then return "a press or a buy still out" end
   local h = F.Held(true)
   if h then return h .. " is using the auction house" end
+  local oq, who
+  if MW.AH.OtherQuiet then oq, who = MW.AH.OtherQuiet() end   -- both answers: "a and f()" keeps only the first
+  if oq then return tostring(who) .. " is searching" end
   if F.BgWait() then return F.Selling() and "you're selling" or "the game said too fast" end
   if MW.ScanFirst and MW.ScanFirst() then return "the full scan goes first" end
   if not AHReady() then return "the auction house not ready (a sweep page, or the server)" end
@@ -751,6 +754,7 @@ function F.PumpFlipWatch()
   if not hot and not rowNext and not resell and #w.list == 0 then return end
   -- a press, or another add-on's, goes first; the full scan before anything in the background
   if F.Busy() or F.Held(true) then return end
+  if MW.AH.OtherQuiet and MW.AH.OtherQuiet() then return end   -- another add-on searching: as after a search of yours
   if GetTime() < (S.bgNext or 0) or F.BgWait() then return end
   if MW.ScanFirst and MW.ScanFirst() then return end
   if not AHReady() or (MW.AH.Busy and MW.AH.Busy()) then return end
