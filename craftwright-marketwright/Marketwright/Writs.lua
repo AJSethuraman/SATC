@@ -8,6 +8,7 @@
 --   Marketwright.Writs.Has(id)       true when a writ wants the item
 --   Marketwright.Writs.WritFor(id)   the item number of the writ that wants it, when known
 --   Marketwright.Writs.Wants(id)     for a writ: the name of the item it wants, and that item's number when known
+--   Marketwright.Writs.All()         every writ: the item's name and number, the writ's number (Craftwright's list)
 --   Marketwright.Writs.Pair(id)      item id, writ id: an item and its writ from either one (the page's Writ view)
 --   Marketwright.Writs.Share(a, b)   how much of an item's sales (a a day) its writ's (b a day) take, in words
 --
@@ -188,6 +189,20 @@ function W.Wants(id)
   local d = MW.Flips and MW.Flips.DB and MW.Flips.DB()
   for i, n in pairs(d and d.names or {}) do if n == want then return want, tonumber(i) end end
   return want
+end
+
+-- Every writ: { want = the item's name, item = its number, writ = the writ's number } (either number nil when not
+-- known), by the item's name. Craftwright's writ list.
+function W.All()
+  if not W.learned then W.Learn() end
+  local byName = {}
+  for i in pairs(W.IDS) do local n = NameOf(i) if n then byName[n] = i end end
+  local d = MW.Flips and MW.Flips.DB and MW.Flips.DB()
+  for i, n in pairs(d and d.names or {}) do if W.NAMES[n] and not byName[n] then byName[n] = tonumber(i) end end
+  local out = {}
+  for name in pairs(W.NAMES) do out[#out + 1] = { want = name, item = byName[name], writ = W.WRIT[name] } end
+  table.sort(out, function(a, b) return a.want < b.want end)
+  return out
 end
 
 -- An item and its writ, from either side's id: item id, writ id (either nil when not known). nil without a writ.
