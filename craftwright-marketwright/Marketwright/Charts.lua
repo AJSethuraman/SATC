@@ -31,6 +31,13 @@ local function ItemName(id)
   local name
   if C_Item and C_Item.GetItemNameByID then name = C_Item.GetItemNameByID(id) end
   if not name and GetItemInfo then name = GetItemInfo(id) end
+  -- not loaded yet this session (the owner's page said "Item 11590", 10 Dec 2026): the name Marketwright kept, and
+  -- the game asked for it
+  if not name and id then
+    local d = MW.Flips and MW.Flips.DB and MW.Flips.DB()
+    name = d and d.names and d.names[id]
+    if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+  end
   return name
 end
 C.ItemName = ItemName
@@ -2000,6 +2007,8 @@ local function BuildWrit()
   wv.share = Text(wv, "GameFontHighlight", CIW, "LEFT", T.text)
   wv.note = Text(wv, "GameFontHighlightSmall", CIW, "LEFT", T.faint)
   wv.bars = { MakeChart(wv, 0, THREE_H, 0), MakeChart(wv, 0, THREE_H, 0) }
+  wv.h4 = Head(wv)
+  wv.mats = {}   -- rows: { cell per C.MAT_COLS }
   wv.empty = { Empty(wv, CIW, THREE_H), Empty(wv, CIW, THREE_H) }
 end
 
@@ -2015,6 +2024,42 @@ function C.WritSide(id)
   local sold = MW.ForgeSold and MW.ForgeSold(id)
   return { id = id, sold = sold, typ = type(e) == "table" and tonumber(e.typ) or nil,
     listed = type(e) == "table" and tonumber(e.listed) or nil }
+end
+
+-- The materials table: heading, width, justify.
+C.MAT_COLS = { { "MATERIAL", 170, "LEFT" }, { "EACH", 44, "RIGHT" }, { "FOR WRITS", 70, "RIGHT" },
+               { "FOR ITS SALES", 84, "RIGHT" }, { "IT SELLS", 70, "RIGHT" }, { "SHARE", 56, "RIGHT" } }
+
+-- What an item is made from (Craftwright's book: its first recipe), each material with how many a craft takes and
+-- how many the writ's sales (writSold a day) and the item's (itemSold) use a day: sold times what a craft takes, over
+-- what a craft makes. A guide, not a count: crafters use what they gathered, and some sales are resellers'. share:
+-- the item's use over the material's own sales a day. nil without Craftwright or a recipe.
+function C.WritMats(item, itemSold, writSold)
+  local CW = rawget(_G, "Craftwright")
+  local K = item and type(CW) == "table" and CW.Book and CW.Book.Known
+  if not (K and K.Makers and K.Recipe) then return nil end
+  local spells = K.Makers(item) or {}
+  local r = spells[1] and K.Recipe(spells[1])
+  if not (r and r.reagents and #r.reagents > 0) then return nil end
+  local makes = r.makes or 1
+  local function Many(n) return n and MW.Commas(math.floor(n + 0.5)) or "-" end
+  local out = {}
+  for i = 1, #r.reagents, 2 do
+    local mid, n = r.reagents[i], r.reagents[i + 1]
+    local m = { id = mid, n = n }
+    m.writs = writSold and writSold * n / makes
+    m.sales = itemSold and itemSold * n / makes
+    m.sold = MW.ForgeSold and MW.ForgeSold(mid) or nil
+    m.share = m.sales and m.sold and m.sold > 0 and m.sales / m.sold or nil
+    m.over = m.share and m.share > 1
+    local share = "-"
+    if m.share then share = m.over and "over all" or (m.share < 0.01 and "under 1%" or (math.floor(m.share * 100 + 0.5) .. "%")) end
+    local icon = C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(mid)
+    m.cells = { (icon and ("|T" .. icon .. ":12|t ") or "") .. (ItemName(mid) or ("Item " .. mid)), MW.Commas(n),
+                Many(m.writs), Many(m.sales), Many(m.sold), share }
+    out[#out + 1] = m
+  end
+  return out
 end
 
 function C.ShowWrit(id, item, writ, y)
@@ -2049,6 +2094,41 @@ function C.ShowWrit(id, item, writ, y)
   wv.note:ClearAllPoints() wv.note:SetPoint("TOPLEFT", P, y)
   Fit(wv.note, "Each writ wants 1. Writs opened from Sealed Writs never sell here, so writs take more than this.")
   y = y - 22
+  -- what it's made from, and how many of each the writ's and the item's sales use. The owner, 10 Dec 2026: "if it takes
+  -- 8 to make and 4 were bought maybe 32 were for that. it is not perfect, it's just quick"
+  local mats = C.WritMats(sides[1] and sides[1].id, sides[1] and sides[1].sold, sides[2] and sides[2].sold)
+  local cols = C.MAT_COLS
+  if mats and #mats > 0 then
+    wv.h4.At(y, "WHAT IT'S MADE FROM", "a day, from the Forge")
+    y = y - 16
+    for k = 0, #mats do
+      local row = wv.mats[k + 1]
+      if not row then
+        row = {}
+        local x = P
+        for c, col in ipairs(cols) do
+          row[c] = Text(wv, k == 0 and "GameFontNormalSmall" or "GameFontHighlightSmall", col[2], col[3], k == 0 and T.faint or T.text)
+          row[c].x = x
+          x = x + col[2] + 6
+        end
+        wv.mats[k + 1] = row
+      end
+      local m = mats[k]
+      for c, col in ipairs(cols) do
+        local fs = row[c]
+        fs:ClearAllPoints() fs:SetPoint("TOPLEFT", fs.x, y)
+        Fit(fs, k == 0 and col[1] or m.cells[c])
+        if k > 0 then fs.color = (c == #cols and m.over) and T.warn or (m.cells[c] == "-" and T.faint or T.text) Kit.Ink(fs, fs.color) end
+        fs:Show()
+      end
+      y = y - 15
+    end
+    for k = #mats + 2, #wv.mats do for _, fs in ipairs(wv.mats[k]) do fs:Hide() end end
+    y = y - 8
+  else
+    wv.h4.l:Hide() wv.h4.r:Hide()
+    for _, row in ipairs(wv.mats) do for _, fs in ipairs(row) do fs:Hide() end end
+  end
   -- their sales each 3 hours, the last 2 days, one over the other
   for i, h in ipairs({ wv.h2, wv.h3 }) do
     h.At(y, (i == 1 and "ITEM" or "WRIT") .. " SOLD EACH 3 HOURS, LAST 2 DAYS")

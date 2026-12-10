@@ -228,6 +228,39 @@ check(not cf.writBtn:IsShown() and not wv:IsShown() and MW.Charts.pg:IsShown(), 
 check(cf.title.boxW == 560 - 208, "the title its full width again")
 MW.Charts.Show(11590)
 check(wv:IsShown(), "the next writ's page: the Writ view again")
+-- what it's made from: 8 Gold Bars a craft (the owner: "if it takes 8 to make and 4 were bought maybe 32 were for that")
+Item(3577, "Gold Bar", 7, "Trade Goods", "Metal & Stone")
+Item(3860, "Mithril Bar", 7, "Trade Goods", "Metal & Stone")
+FORGE[3577] = { typ = 600, sold = 480, hrs = 20, listed = 300 }
+FORGE[3860] = { typ = 900, sold = 20, hrs = 20, listed = 40 }
+_G.Craftwright = { Book = { Known = {
+  Makers = function(id) return id == 11590 and { 9001 } or {} end,
+  Recipe = function(sp) return sp == 9001 and { item = 11590, makes = 2, reagents = { 3577, 8, 3860, 4 } } or nil end,
+} } }
+FORGE[11590].sold, FORGE[264090].sold = 30, 4
+MW.Charts.Show(11590, nil, "writ")
+local mats = MW.Charts.WritMats(11590, 30, 4)
+check(mats and #mats == 2 and mats[1].writs == 16 and mats[1].sales == 120, "4 writs, 8 each, a craft makes 2: 16; its 30 sales: 120")
+check(math.abs(mats[1].share - 0.25) < 1e-9 and mats[1].cells[6] == "25%", "a quarter of Gold Bar's 480 a day")
+check(mats[2].over and mats[2].cells[6] == "over all", "Mithril: 60 a day against 20 sold: over all of it")
+local rows = wv.mats
+check(rows[1][1]:GetText() == "MATERIAL" and rows[2][1]:GetText():find("Gold Bar", 1, true) and rows[2][2]:GetText() == "8"
+  and rows[2][3]:GetText() == "16" and rows[2][4]:GetText() == "120" and rows[2][5]:GetText() == "480" and rows[2][6]:GetText() == "25%",
+  "the table's row (got " .. tostring(rows[2][3]:GetText()) .. " / " .. tostring(rows[2][4]:GetText()) .. ")")
+check(rows[3][6].color == Marketwright.Kit.T.warn, "over all: orange")
+check(rows[2][1].points[1][3] > wv.h2.l.points[1][3], "above the 3-hour bars")
+check(MW.Charts.WritMats(11590, nil, nil)[1].cells[3] == "-", "no sales figure: a dash")
+local recipe = _G.Craftwright.Book.Known.Recipe
+_G.Craftwright.Book.Known.Recipe = function(sp) return sp == 9001 and { item = 11590, makes = 2, reagents = { 3577, 8 } } or nil end
+MW.Charts.Show(11590, nil, "writ")
+check(rows[2][1]:IsShown() and not rows[3][1]:IsShown(), "one material: the second row gone")
+_G.Craftwright = nil
+MW.Charts.Show(11590, nil, "writ")
+check(not wv.h4.l:IsShown() and not rows[2][1]:IsShown(), "without Craftwright: no table")
+FORGE[11590].sold, FORGE[264090].sold = 30, 3.2
+-- a name not loaded this session: the one kept
+MW.Flips.DB().names[555001] = "Kept Name"
+check(MW.Charts.ItemName(555001) == "Kept Name", "the kept name, not Item 555001")
 cf.weekBtn:Click()
 check(not wv:IsShown() and MW.Charts.pg:IsShown() and not cf.writBtn.on, "Week: back to the page")
 FORGE[11590].hrs = 1
