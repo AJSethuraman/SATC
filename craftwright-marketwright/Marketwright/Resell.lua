@@ -378,8 +378,11 @@ function R.Opts(id)
   return { step = step, budget = budget, min = R.Least(), vendor = R.Vendor(id) }
 end
 
--- What a vendor that keeps it in stock charges for one, as Craftwright knows it (its CW.Vendor), or nil.
+-- What a vendor that keeps it in stock charges for one: a merchant you opened (MW.Vendor), else as Craftwright knows
+-- it (its CW.Vendor: the game's own price for a supply), or nil.
 function R.Vendor(id)
+  local mine = MW.Vendor and MW.Vendor.Price(id)   -- a merchant you opened, with no limit
+  if mine then return mine end
   local cw = rawget(_G, "Craftwright")
   if not (type(cw) == "table" and cw.Vendor) then return nil end
   local ok, v = pcall(cw.Vendor, id)
