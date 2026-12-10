@@ -139,6 +139,9 @@ function P.TipRows(id)
     local higher = ok and low and (listed or 0) > 0 and low > v
     rows[#rows + 1] = { "Vendor", M(v) .. (higher and ", under the auction house" or ""), higher and "warn" or nil }
   end
+  -- what it costs to make and what that leaves: with Shift held, beside what it's made from. The owner, 10 Dec 2026:
+  -- "the craft part of the tooltip that shows profit and mat costs should be on that shift key as well"
+  if not (IsShiftKeyDown and IsShiftKeyDown()) then return rows[1] and rows or nil end
   local each, made = P.CraftCost(id)
   if not made then return rows[1] and rows or nil end
   if not each then rows[#rows + 1] = { "Craft", "materials not all priced", "dim" } return rows end
