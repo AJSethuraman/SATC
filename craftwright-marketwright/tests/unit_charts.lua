@@ -367,11 +367,60 @@ check(math.abs(MC.Pace(MC.ForgeSeries(2853, now))[#pc - 1].pace - 2 * ySold) < 1
 MW.ForgeBusy = function() return flat end
 -- a day watched under a quarter: pale; under 15 minutes: no row; none: no ladder
 local fq = MC.ForgeSeries(2853, now)
-fq.days[#fq.days - 1].watched, fq.days[#fq.days - 1].w = 3 * 3600, 3 * 3600
+fq.days[#fq.days - 1].watched, fq.days[#fq.days - 1].pw = 3 * 3600, 3 * 3600
 check(MC.Pace(fq)[#pc - 1].thin, "3 of 24 hours watched: pale")
 fq.days[#fq.days - 1].watched = 899
 local nq = MC.Pace(fq)
 check(#nq == #pc - 1 and nq[#nq].today, "14 minutes 59 watched: no row (got " .. #nq .. " rows)")
+-- an hour that sold over a third of what was listed that day went all at once: apart from the pace, as counted, and
+-- still in the day's figure
+-- (9 Dec 2026, Black Diamond: two hours of 2,000 in a market of 4,000 made Wednesday 24k a day)
+local realFD = MW.ForgeDays
+local ld = {}
+for k = -3, 3 do ld[#ld + 1] = { math.floor(now / 86400) + k, 100, 60 } end   -- 60 listed: over 20 in an hour is a lump
+MW.ForgeDays = function(id) if id == 2853 then return ld end end
+local yKeep, yKept = 0, 0
+for h = 1, 49 do if MW.DayOf(T0 + (h - 1) * 3600) == yDay and h <= 20 then yKeep, yKept = yKeep + h, yKept + 1 end end
+local fl = MC.ForgeSeries(2853, now)
+local ly = MC.Pace(fl)[#pc - 1]
+check(math.abs(fl.days[#fl.days - 1].sold - 2 * ySold) < 1e-6, "the day's figure keeps its lumps")
+if yKept > 0 then
+  check(math.abs(ly.pace - yKeep * 86400 / (yKept * 1800)) < 1e-6, "its pace leaves them out (got " .. tostring(ly.pace) .. ")")
+  check(ly.lumps == ySold - yKeep, "and has them apart, as counted (got " .. tostring(ly.lumps) .. " for " .. ySold - yKeep .. ")")
+  -- on the page: one bar in two colours, the key says which is which
+  CW.UI.ShowChart(rows[1], "week")
+  local lr2, keyT = PG.paceRows[#pc - 1], {}
+  for _, fs in ipairs(FONTSTRINGS) do if fs:IsVisible() then keyT[fs.text] = true end end
+  check(lr2.bar:IsShown() and lr2.lump:IsShown() and math.abs(lr2.lump.w / lr2.bar.w - ly.lumps / ly.pace) < 1e-6
+    and lr2.lv.text == "+" .. MC.Short(ly.lumps) and keyT["A day's pace"] and keyT["All at once"],
+    "one bar, two colours, and the key (got " .. tostring(lr2.lv.text) .. ")")
+  local longest = 0
+  for k = 1, #pc do
+    local r = PG.paceRows[k]
+    longest = math.max(longest, (r.bar:IsShown() and r.bar.w or 0) + (r.lump:IsShown() and r.lump.w or 0))
+  end
+  check(math.abs(longest - MC.PACE_W) < 1e-6, "the longest bar, both colours, fills its room and no more (got " .. longest .. ")")
+  overflow("the ladder, all at once")
+else
+  check(ly == nil or not ly.today, "every hour a lump: no pace")
+end
+-- one at the start of the day: its watched time left out of the pace too, not only its count
+local yFirst
+for h = 1, 49 do if not yFirst and MW.DayOf(T0 + (h - 1) * 3600) == yDay then yFirst = h end end
+for _, x in ipairs(ld) do x[3] = 3 * 49 end
+c3[yFirst] = 999
+local lf = MC.Pace(MC.ForgeSeries(2853, now))[#pc - 1]
+check(math.abs(lf.pace - (ySold - yFirst) * 86400 / (23 * 1800)) < 1e-6 and lf.lumps == 999,
+  "an early hour all at once: the pace from the other 23 (got " .. tostring(lf.pace) .. ")")
+c3[yFirst] = yFirst
+-- the edge, on yesterday's busiest hour: exactly a third of what's listed isn't a lump, a unit over it is
+local yMax = 0
+for h = 1, 49 do if MW.DayOf(T0 + (h - 1) * 3600) == yDay then yMax = math.max(yMax, h) end end
+for _, x in ipairs(ld) do x[3] = 3 * yMax end
+check(math.abs(MC.Pace(MC.ForgeSeries(2853, now))[#pc - 1].pace - 2 * ySold) < 1e-6, "a third exactly: the pace as it was")
+for _, x in ipairs(ld) do x[3] = 3 * yMax - 1 end
+check(MC.Pace(MC.ForgeSeries(2853, now))[#pc - 1].pace < 2 * ySold - 1e-6, "just over a third: a lump, left out")
+MW.ForgeDays = realFD
 check(MC.Pace({ days = {}, whole = true, dayW = 24 }) == nil and MC.Pace({ days = fd2.days }) == nil, "nothing watched, or no seconds: no ladder")
 -- on the page: a row a day, oldest first, today last
 CW.UI.ShowChart(rows[1], "week")

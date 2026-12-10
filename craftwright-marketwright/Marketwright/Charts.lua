@@ -1163,7 +1163,13 @@ local pg                -- the page's own frame: hidden as one with the table's 
 -- it (C.WATCH_SHARE), or under C.WATCH_MIN seconds: `guess`, the page's "?", not a figure from too little.
 C.WATCH_SHARE = 0.25
 C.WATCH_MIN = 900
-local function WholeSeries(t0, counts, ct0, marks, wt0, secs, busy, now)
+-- An hour that sold more than this share of what was listed that day (the Forge's d, a UTC day's middle) went all at
+-- once: in the day's and block's figures; in the ladder (C.Pace) beside the day's pace in its own colour, as counted,
+-- not worked out to a day. 9 Dec 2026, Black Diamond: two hours of about 2,000 each in a market of 4,000 made
+-- Wednesday's pace 24k a day. The owner: "one bar multiple colors".
+C.LUMP = 1 / 3
+C.PACE_W = CIW - 250   -- the ladder's longest bar: room after it for its figures and the hours watched
+local function WholeSeries(t0, counts, ct0, marks, wt0, secs, busy, now, listedOn)
   local today = I.DayOf(now)
   local days = {}
   for d = today - C.WEEK + 1, today do days[#days + 1] = { day = d } end
@@ -1173,10 +1179,12 @@ local function WholeSeries(t0, counts, ct0, marks, wt0, secs, busy, now)
   for k = 2, C.BLOCKS3 do starts[k] = BlockStart(starts[k - 1] - 1, C.BLOCK3) end
   local blocks = {}
   for k = C.BLOCKS3, 1, -1 do blocks[#blocks + 1] = { t = starts[k] } end
-  local function add(x, el, wh, s, n, mark)
+  local function add(x, el, wh, s, n, mark, lump)
     x.span, x.full = (x.span or 0) + el, (x.full or 0) + el * wh
     x.watched, x.w = (x.watched or 0) + s, (x.w or 0) + s * wh
     if s > 0 then x.n = (x.n or 0) + n end     -- a count with no watched seconds beside it is not one to scale up
+    if s > 0 and not lump then x.pn, x.pw = (x.pn or 0) + n, (x.pw or 0) + s * wh end   -- the pace's, lumps left out
+    if s > 0 and lump then x.ln = (x.ln or 0) + n end                                   -- what went all at once
     if mark == 1 then x.gap = true end
   end
   -- every hour of the week's days as far as the Forge's hours go: the ones before its first hour too, as not watched
@@ -1190,7 +1198,8 @@ local function WholeSeries(t0, counts, ct0, marks, wt0, secs, busy, now)
     local s = math.max(0, math.min(el, tonumber(secs[(t - wt0) / 3600 + 1]) or 0))
     local mark = marks[(t - ct0) / 3600 + 1] or 0
     local d = days[I.DayOf(t) - (today - C.WEEK + 1) + 1]
-    if d then add(d, el, wh, s, n, mark) end
+    local listed = listedOn[math.floor(t / 86400)]
+    if d then add(d, el, wh, s, n, mark, listed and n > listed * C.LUMP) end
     if t >= blocks[1].t then
       local b = #blocks
       while b > 1 and t < blocks[b].t do b = b - 1 end
@@ -1213,7 +1222,7 @@ end
 
 -- Each day's pace, for the page's ladder: what sold while the Forge watched it closely, as a whole day's worth (the
 -- hours weighed by how busy they usually are, so a quiet night watched isn't read as a slow day), one row for each day
--- watched C.WATCH_MIN or more, oldest first. Today's is a day's worth too, not so far. thin: under C.WATCH_SHARE of
+-- watched C.WATCH_MIN or more, oldest first, its lumps (C.LUMP) apart: `lumps`, as counted. Today's is a day's worth too, not so far. thin: under C.WATCH_SHARE of
 -- the day (of today, so far) watched, drawn pale. nil without the Forge's watched seconds. The owner, 9 Dec 2026, of
 -- Advanced Target Dummy's "About 660 a day" leaning on a Sunday at 27 an hour beside weekdays at 6 to 11: "ladder it
 -- with some sideways bar graphs. not a ton of info but enough to see if demand has been slipping or rising".
@@ -1222,8 +1231,9 @@ function C.Pace(fs)
   local rows = {}
   for i, d in ipairs(fs.days) do
     local w = d.watched or 0
-    if w >= C.WATCH_MIN and (d.w or 0) > 0 then
-      rows[#rows + 1] = { day = d.day, today = i == #fs.days, watched = w, pace = (d.n or 0) * fs.dayW * 3600 / d.w,
+    if w >= C.WATCH_MIN and ((d.pw or 0) > 0 or (d.ln or 0) > 0) then
+      rows[#rows + 1] = { day = d.day, today = i == #fs.days, watched = w, lumps = d.ln or 0,
+                          pace = (d.pw or 0) > 0 and (d.pn or 0) * fs.dayW * 3600 / d.pw or 0,
                           thin = w < (d.span or 0) * C.WATCH_SHARE }
     end
   end
@@ -1239,7 +1249,11 @@ function C.ForgeSeries(id, now)
   if marks and MW.ForgeWatched and MW.ForgeBusy then
     local wt0, secs = MW.ForgeWatched(id)
     local busy = MW.ForgeBusy()
-    if wt0 and secs and busy then return WholeSeries(t0, counts, ct0, marks, wt0, secs, busy, now or I.Now()) end
+    local listedOn = {}   -- what was listed each UTC day, the Forge's middle: what makes an hour a lump
+    for _, d in ipairs(MW.ForgeDays and MW.ForgeDays(id) or {}) do
+      if d[1] and (d[3] or 0) > 0 then listedOn[d[1]] = d[3] end
+    end
+    if wt0 and secs and busy then return WholeSeries(t0, counts, ct0, marks, wt0, secs, busy, now or I.Now(), listedOn) end
   end
   local from = t0
   hrs = tonumber(hrs)
@@ -1459,7 +1473,7 @@ local function BuildPage()
   for i = 1, 3 do pg.cards[i] = Card(pg, cw, CARD_H) end
   pg.warn = { Text(pg, "GameFontHighlightSmall", CIW, "LEFT", T.warn), Text(pg, "GameFontHighlightSmall", CIW, "LEFT", T.warn) }
   pg.h1, pg.h2, pg.h3, pg.h4, pg.h5, pg.h6 = Head(pg), Head(pg), Head(pg), Head(pg), Head(pg), Head(pg)
-  pg.paceRows = {}
+  pg.paceRows, pg.paceKey = {}, {}
   -- the price line
   local ln = CreateFrame("Frame", nil, pg)
   ln:SetSize(CIW, LINE_H)
@@ -1783,33 +1797,45 @@ function C.ShowPage(id, opts, mode, p, y)
   C.pace = pace
   local rows = pg.paceRows
   if pace then
-    pg.h6.At(y, "PACE EACH DAY", "a day's sales at the pace seen")
+    local key = { { T.accentD, "A day's pace" } }
+    for _, r in ipairs(pace) do if r.lumps > 0 then key[2] = { T.blue, "All at once" } end end
+    Legend(pg.h6.l, pg.paceKey, y, "PACE EACH DAY", key)
+    pg.h6.l:Show() pg.h6.r:Hide()
     y = y - 16
     local max = 0
-    for _, r in ipairs(pace) do max = math.max(max, r.pace) end
-    local barX, barW = 40, CIW - 200
+    for _, r in ipairs(pace) do max = math.max(max, r.pace + r.lumps) end
+    local barX, barW = 40, C.PACE_W
     for i, r in ipairs(pace) do
       local row = rows[i]
       if not row then
         row = { day = Text(pg, "GameFontHighlightSmall", 36, "LEFT", T.dim), bar = Tex(pg, "ARTWORK", T.accentD),
-                val = Text(pg, "GameFontHighlightSmall", 80, "LEFT", T.text), hrs = Text(pg, "GameFontHighlightSmall", 70, "RIGHT", T.faint) }
+                lump = Tex(pg, "ARTWORK", T.blue), val = Text(pg, "GameFontHighlightSmall", 80, "LEFT", T.text),
+                lv = Text(pg, "GameFontHighlightSmall", 50, "LEFT", T.blue), hrs = Text(pg, "GameFontHighlightSmall", 70, "RIGHT", T.faint) }
         rows[i] = row
       end
-      local len = max > 0 and math.max(1, barW * r.pace / max) or 1
+      local len = r.pace > 0 and math.max(1, barW * r.pace / max) or 0
+      local llen = r.lumps > 0 and math.max(1, barW * r.lumps / max) or 0
       row.day:ClearAllPoints() row.day:SetPoint("TOPLEFT", P, y) Fit(row.day, r.today and "today" or DayName(r.day))
       row.bar:ClearAllPoints() row.bar:SetPoint("TOPLEFT", P + barX, y - 2) row.bar:SetSize(len, 9)
       row.bar.pale = r.thin
       Kit.Paint(row.bar, T.accentD, r.thin and FAINT_A or 1)
-      row.val:ClearAllPoints() row.val:SetPoint("TOPLEFT", P + barX + len + 4, y) Fit(row.val, Short(r.pace) .. " a day")
+      row.lump:ClearAllPoints() row.lump:SetPoint("TOPLEFT", P + barX + len, y - 2) row.lump:SetSize(llen, 9)
+      local vw = math.ceil(Width(row.val, Short(r.pace) .. " a day")) + 2
+      row.val:SetWidth(vw) row.val.boxW = vw
+      row.val:ClearAllPoints() row.val:SetPoint("TOPLEFT", P + barX + len + llen + 4, y) Fit(row.val, Short(r.pace) .. " a day")
       Color(row.val, r.thin and T.faint or T.text)
+      row.lv:ClearAllPoints() row.lv:SetPoint("TOPLEFT", P + barX + len + llen + 4 + vw + 3, y) Fit(row.lv, "+" .. Short(r.lumps))
       local h = math.floor(r.watched / 3600 + 0.5)
       row.hrs:ClearAllPoints() row.hrs:SetPoint("TOPRIGHT", -P, y) Fit(row.hrs, (h == 0 and "<1" or h) .. "h watched")
       for _, x in pairs(row) do x:Show() end
+      row.bar:SetShown(len > 0)
+      row.lump:SetShown(llen > 0) row.lv:SetShown(r.lumps > 0)
       y = y - 13
     end
     y = y - 10
   else
     pg.h6.l:Hide() pg.h6.r:Hide()
+    for _, e in ipairs(pg.paceKey) do e.sq:Hide() e.fs:Hide() end
   end
   for i = (pace and #pace or 0) + 1, #rows do for _, x in pairs(rows[i]) do x:Hide() end end
   -- the price: the week by day, or the last 3 days at each scan
