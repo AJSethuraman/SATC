@@ -22,8 +22,8 @@ Install folder: `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\Ad
     after 3 runs (running median of the last 15, `CraftwrightDB.times`); auction house purchases and listings, and
     trips by kind, timed the same way. Nothing is guessed: what isn't timed yet is left out and the tooltip says so.
     Also a route's total (`Tm.Plan`) and the optional "My time is worth N gold an hour" (`DB.timeRate`, off by default).
-  - `Movement.lua`: how a money list item's market moves (`CW.Move`): listed and lowest at each look, kept 3 days in
-    `CraftwrightDB.supply`; draining, piling up, price direction, and listed on average for the TURN column.
+  - `Movement.lua`: how a money list item's market moves (`CW.Move`): listed and lowest at each look, kept 3 days by
+    Marketwright (`Marketwright.Supply`, by auction house; Craftwright's own `CraftwrightDB.supply` handed over once); draining, piling up, price direction, and listed on average for the TURN column.
   - `Profit.lua`: the "Crafts that make money" figures, including recipes to learn (for any crafter picked, a guildmate
     or the whole guild too, from the recipes their copy sent; a click on a guildmate's says who to tell), each row's time, gold an hour,
     time to craft, wait to sell (in the tooltip) and turn (`P.Timing`), and the cost of each craft you make, for Marketwright's sales profit.

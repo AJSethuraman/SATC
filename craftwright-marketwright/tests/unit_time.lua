@@ -14,6 +14,7 @@ C_SpellBook = { IsSpellKnown = function(spell) return spell == 2963 or spell == 
 -- the game's cast times: the bolt 2 seconds; the pants' isn't given
 C_Spell.GetSpellInfo = function(spell) if spell == 2963 then return { castTime = 2000 } end return nil end
 local CW = LoadAddon()
+assert(loadfile(MW_ROOT .. "/Supply.lua"))("Marketwright", {})   -- the looks: Marketwright keeps them
 CW.DEFAULT_SHARE = 1
 local MW = Marketwright
 -- your other characters as Hammerprice last read them: Marketwright still reads that record while it's installed
@@ -152,8 +153,8 @@ mv = Mv.Of(7779)
 check(mv == nil, "never looked at: nothing")
 -- old looks go
 Mv.Note(7780, 5, 100, t - 4 * 86400)
-Mv.Prune(SERVER)
-check(CraftwrightDB.supply[7780] == nil, "a look 4 days old is dropped")
+Marketwright.Supply.Prune(SERVER)
+check(Marketwright.Supply.Of(7780) == nil and CraftwrightDB.supply == nil, "a look 4 days old is dropped, kept by Marketwright")
 
 -- the money list: each row's time, gold an hour, the wait, the turn. The pants' looks before: piling up
 PRICES[4343] = { 4000, 6, 4100 }

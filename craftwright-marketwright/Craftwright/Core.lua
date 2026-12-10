@@ -609,17 +609,6 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- Prices: our own fresh searches first, then Marketwright's latest look, then its typical price.
 
--- Items our searches found none of, by auction house: { [id] = when }. Kept across reloads.
-local function GoneList()
-  if not DB then return {} end
-  local mw = rawget(_G, "Marketwright")
-  local key = (mw and mw.MarketKey) and mw.MarketKey()
-    or ((GetRealmName and GetRealmName() or "") .. "-" .. (UnitFactionGroup and UnitFactionGroup("player") or ""))
-  DB.gone = DB.gone or {}
-  DB.gone[key] = DB.gone[key] or {}
-  return DB.gone[key]
-end
-
 local function SetBook(id, listings, commodity)
   local list, total = {}, 0
   for _, l in ipairs(listings or {}) do
@@ -638,7 +627,6 @@ local function SetBook(id, listings, commodity)
   local old = S.books[id]
   if commodity == nil and old then commodity = old.commodity end
   S.books[id] = { t = CW.Now(), list = list, total = total, unit = units > 0 and cost / units or nil, commodity = commodity }
-  GoneList()[id] = total == 0 and CW.Now() or nil
 end
 
 -- An item in Marketwright's latest full scan (when Marketwright is installed): lowest each, how many listed, when.
@@ -661,17 +649,16 @@ function CW.LiveUnit(id)
     if b.unit then return b.unit, "live", b.t end
     return nil, "gone", b.t
   end
-  -- Marketwright's latest look (a full scan sees what's missing too), when it's newer than our own "none found"
-  local g = GoneList()[id]
+  -- Marketwright's latest look: a search, or a full scan (which sees what's missing too). Marketwright records a
+  -- search that found none; Craftwright kept its own list of those (CraftwrightDB.gone) until 10 Dec 2026.
   local mwLow, mwListed, mwAt = CW.MarketwrightItem(id)
-  if mwAt and mwAt >= (g or 0) then
+  if mwAt then
     if mwLow and (mwListed or 0) > 0 then
       if now - mwAt < RECENT then return mwLow, "recent", mwAt end
     elseif now - mwAt < GONE then
       return nil, "gone", mwAt
     end
   end
-  if g and now - g < GONE then return nil, "gone", g end
   if mwLow and (mwListed or 0) > 0 then return nil, "old", mwAt end
   return nil, "none"
 end
@@ -4005,11 +3992,7 @@ On("PLAYER_LOGIN", function()
   -- another auction house in use (a neutral one, or back): this one's searches don't price that one
   local mwM = rawget(_G, "Marketwright")
   if mwM and mwM.OnMarket then mwM.OnMarket(function() S.books = {} CW.Changed() end) end
-  -- searches that found none at a neutral auction house, from before Marketwright told them apart: not your faction's
-  if mwM and mwM.NeutralVisit and mwM.HomeKey and DB.gone then
-    local g = DB.gone[mwM.HomeKey()] or {}
-    for id, t in pairs(g) do if mwM.NeutralVisit(t) then g[id] = nil end end
-  end
+  DB.gone = nil   -- searches that found none: Marketwright records them (CW.LiveUnit)
   -- Craftwright's own book of recipes (Book.lua). What Hammerprice had kept of yours (trainers' fees, your other
   -- characters' levels) is carried over once while it's still installed.
   pcall(CW.Book.CarryOver)
