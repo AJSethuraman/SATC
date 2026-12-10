@@ -2004,17 +2004,27 @@ function C.Show(id, opts, mode)
   cf.weekBtn:SetOn(mode == "week") cf.dayBtn:SetOn(mode == "days") cf.tableBtn:SetOn(mode == "table")
   Fit(cf.title, (MW.Flags and MW.Flags.Mark(id) or "") .. (ItemName(id) or ("Item " .. id)))
   local y = -42
-  -- its flags (MW.Flags): the Darkmoon Faire takes it, a Craftsman's Writ asks for it
-  local line1 = opts.line1
-  local flags = MW.Flags and MW.Flags.Line(id)
-  if flags then line1 = line1 and (line1 .. " · " .. flags) or flags end
-  if line1 then
+  if opts.line1 then
     cf.line1:Show()
-    Fit(cf.line1, line1)
+    Fit(cf.line1, opts.line1)
     y = y - 20
   else
     cf.line1:Hide()
   end
+  -- its flags (MW.Flags), a line each: the Darkmoon Faire takes it, what a writ wants and its writ sells for
+  cf.flagLines = cf.flagLines or {}
+  local flags = MW.Flags and MW.Flags.Lines(id) or {}
+  for i = 1, math.max(#flags, #cf.flagLines) do
+    local fs = cf.flagLines[i]
+    if flags[i] then
+      if not fs then fs = Text(cf, "GameFontHighlightSmall", CIW, "LEFT", T.dim) cf.flagLines[i] = fs end
+      fs:ClearAllPoints() fs:SetPoint("TOPLEFT", P, y) Fit(fs, flags[i]) fs:Show()
+      y = y - 16
+    elseif fs then
+      fs:Hide()
+    end
+  end
+  if #flags > 0 then y = y - 4 end
   local p = C.Panel(id, opts)
   C.shown = p
   if mode ~= "table" then

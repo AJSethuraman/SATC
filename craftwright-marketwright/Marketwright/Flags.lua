@@ -7,10 +7,10 @@
 --                                 Tip(id) -> the tooltip's right side, Line(id) -> the page's line, hot = function()
 --                                 true while it's on (the tooltip row goes orange; given the item), Head() -> its
 --                                 list's line in the market window, and for a flag whose items differ (holidays)
---                                 IconFor(id) and NameFor(id) }
+--                                 IconFor(id) and NameFor(id); More(id) -> { { left, right } } rows under its own }
 --   Marketwright.Flags.Of(id)     the flags an item has, in the order added
 --   Marketwright.Flags.Icon(f)    "|T...|t" for its icon, "" while the game hasn't the item
---   Marketwright.Flags.Line(id)   the page's line: every flag's, icon first, joined with " · "; nil without a flag
+--   Marketwright.Flags.Lines(id)  the page's lines under the item's name: a flag's each, icon first
 
 local MW = Marketwright
 local G = { list = {} }
@@ -41,13 +41,13 @@ end
 
 local function Join(icon, text) return icon ~= "" and (icon .. " " .. text) or text end
 
-function G.Line(id)
-  local bits = {}
+function G.Lines(id)
+  local out = {}
   for _, f in ipairs(G.Of(id)) do
-    local line = f.Line and f.Line(id)
-    if line then bits[#bits + 1] = Join(G.Icon(f, nil, id), line) end
+    local ok, line = pcall(function() return f.Line and f.Line(id) end)
+    if ok and line then out[#out + 1] = Join(G.Icon(f, nil, id), line) end
   end
-  return #bits > 0 and table.concat(bits, " · ") or nil
+  return out
 end
 
 -- the tooltip: a row each, under Marketwright's, even for an item no scan has seen
@@ -57,6 +57,9 @@ MW.OnTip(function(id)
     local right = f.Tip and f.Tip(id)
     local name = f.NameFor and f.NameFor(id) or f.name
     if right then rows[#rows + 1] = { Join(G.Icon(f, nil, id), name), right, (f.hot and f.hot(id)) and "warn" or "dim" } end
+    -- rows under it (f.More): a writ's price, what a writ wants
+    local ok, more = pcall(function() return f.More and f.More(id) end)
+    for _, r in ipairs(ok and more or {}) do rows[#rows + 1] = { "   " .. r[1], r[2], "dim" } end
   end
   return rows
 end)

@@ -91,10 +91,13 @@ for _, l in ipairs(tip) do check(not l:find("Darkmoon"), "no Faire row for Explo
 SERVER = At(2026, 12, 10, 12)
 local MC = MW.Charts
 MC.Show(4363, nil, "week")
-local l1 = _G.MarketwrightCharts.line1
-check(l1:IsShown() and l1:GetText() == "|T134400:14|t Darkmoon Faire turn-in. On till Sun 13 Dec.", "the page says it under the name (got " .. tostring(l1:GetText()) .. ")")
+local cf = _G.MarketwrightCharts
+local l1 = cf.flagLines[1]
+check(l1:IsShown() and l1:GetText() == "|T134400:14|t Darkmoon Faire turn-in. On till Sun 13 Dec." and not cf.line1:IsShown(), "the page says it under the name (got " .. tostring(l1:GetText()) .. ")")
+local y0 = l1.points[1][3]
 MC.Show(4363, { line1 = "Your 3 listed" }, "week")
-check(l1:GetText() == "Your 3 listed · |T134400:14|t Darkmoon Faire turn-in. On till Sun 13 Dec.", "after a line of its own (got " .. tostring(l1:GetText()) .. ")")
+check(cf.line1:GetText() == "Your 3 listed" and l1:GetText():find("Darkmoon Faire", 1, true) and l1.points[1][3] == y0 - 20,
+  "a line of its own first, the Faire's under it (got " .. tostring(l1.points[1][3]) .. ")")
 MC.Show(1178, nil, "week")
 check(not l1:IsShown(), "no line for Explosive Rocket")
 

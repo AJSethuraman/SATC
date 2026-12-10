@@ -84,7 +84,7 @@ check(t:find("|T1004:14|t Midsummer Fire Festival | from Mon 21 Jun", 1, true) a
   "Midsummer's item in December: grey, while Winter Veil is on (got " .. t .. ")")
 SERVER = At(2026, 12, 10, 12)
 MW.Charts.Show(6889, nil, "week")
-local l1 = _G.MarketwrightCharts.line1
+local l1 = _G.MarketwrightCharts.flagLines[1]
 check(l1:GetText() == "|T1001:14|t Feast of Winter Veil. From Tue 15 Dec.", "the page (got " .. tostring(l1:GetText()) .. ")")
 check(_G.MarketwrightCharts.title.text == "|T1001:12|t Small Egg", "the title: its icon")
 check(H.flag.Head() == "Feast of Winter Veil from Tue 15 Dec.", "the list's line: the next holiday (got " .. H.flag.Head() .. ")")

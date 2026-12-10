@@ -1,57 +1,59 @@
 -- Craftsman's Writs: WoW Forever's orders for a crafted item, delivered to a named customer for reputation (Durotar Supply
 -- and Logistics for the Horde) and a coin pouch, each order once a day. Writs come from Sealed Writs (dropped, and on
--- the auction house), so the items they ask for are bought to fill them: Advanced Target Dummy and Unstable Trigger
--- sold far more than they seemed to deserve on 9 Dec 2026, and both are on the list. A flag (Flags.lua), with a writ's
--- own icon (item 264030, Craftsman's Writ: Explosive Sheep).
+-- the auction house), and the opened writs sell on the auction house too. A flag (Flags.lua), with a writ's icon.
+-- The owner, 10 Dec 2026, on "a writ asks for it": "writ info not good enough - specifics ... how many and do those
+-- writs sell too?" So an item a writ wants says how many, and what its writ sells for and how fast (the Forge's
+-- figures); a writ says what it wants and what that costs.
 --
---   Marketwright.Writs.Has(id)   true when a writ asks for the item
+--   Marketwright.Writs.Has(id)       true when a writ wants the item
+--   Marketwright.Writs.WritFor(id)   the item number of the writ that wants it, when known
+--   Marketwright.Writs.Wants(id)     for a writ: the name of the item it wants, and that item's number when known
 --
--- The list: Foreverwiki's Craftsman's Writs page (updated 1 Dec 2026), its 150 writs, each named for what it asks for.
--- The item numbers are the game's own names in this account's saved data (130 of the 167 items); the rest are matched by
--- name, once the game has the item's name.
+-- Each writ wants 1 (W.EACH): Foreverwiki's list (updated 1 Dec 2026) gives 1 for every "Craftsman's Writ: X", and
+-- ForeverDB's player-seen quests say "requesting 1" (Explosive Sheep, Unstable Trigger). Its 24 "Craftsman's Writ -
+-- X" are Classic's Argent Dawn writs (120 Dense Weightstones for one) and are left out: nothing says Forever has them.
+-- Names from that list; item numbers from this account's saved data (the game's own names), the rest matched by name.
+-- Writs' own numbers: the saved data's "Craftsman's Writ: X" names, and any more the game names (W.Learn).
 
 local MW = Marketwright
 local W = {}
 MW.Writs = W
+W.EACH = 1
 
 W.NAMES = {}
 for _, n in ipairs({
   "Advanced Target Dummy", "Arcanite Skeleton Key", "Azure Silk Hood", "Barbaric Gloves", "Big Bronze Bomb",
   "Big Bronze Knife", "Big Voodoo Mask", "Big Voodoo Robe", "Black Mageweave Vest", "Blue Glittering Axe",
-  "Blue Overalls", "Brightcloth Pants", "Catseye Draught", "Catseye Ultra Goggles", "Cenarion Herb Bag",
-  "Chimeric Vest", "Cindercloth Robe", "Colorful Kilt", "Comfortable Leather Hat", "Crafted Solid Shot",
-  "Craftsman's Monocle", "Crimson Silk Robe", "Dark Iron Bomb", "Dark Leather Shoulders", "Dark Leather Tunic",
-  "Darkrune Gauntlets", "Dense Weightstone", "Distilled Firewater", "Draught of Detect Demon",
-  "Draught of Water Breathing", "Dreamless Sleep Potion", "Dusky Bracers", "Earthen Silk Belt", "Ebon Shiv",
-  "Elixir of Agility", "Elixir of Defense", "Elixir of Lesser Agility", "Elixir of Ogre's Strength",
-  "Elixir of Wisdom", "Enchanted Mageweave Pouch", "Explosive Sheep", "Felcloth Boots", "Field Repair Bot 74A",
-  "Fine Leather Pants", "Fire Goggles", "Fire Protection Potion", "Flash Bomb", "Flask of Chromatic Resistance",
-  "Flask of Petrification", "Free Action Potion", "Frost Protection Potion", "Frostsaber Boots", "Ghostweave Vest",
-  "Gift of Arthas", "Gnomish Alarm-O-Bot", "Gnomish Battle Chicken", "Gnomish Universal Remote",
-  "Goblin Jumper Cables XL", "Goblin Land Mine", "Goblin Rocket Fuel", "Goblin Sapper Charge", "Golden Rod",
+  "Blue Overalls", "Catseye Draught", "Catseye Ultra Goggles", "Cenarion Herb Bag", "Chimeric Vest",
+  "Cindercloth Robe", "Colorful Kilt", "Comfortable Leather Hat", "Crafted Solid Shot", "Craftsman's Monocle",
+  "Crimson Silk Robe", "Dark Iron Bomb", "Dark Leather Shoulders", "Dark Leather Tunic", "Darkrune Gauntlets",
+  "Distilled Firewater", "Draught of Detect Demon", "Draught of Water Breathing", "Dreamless Sleep Potion",
+  "Dusky Bracers", "Earthen Silk Belt", "Ebon Shiv", "Elixir of Agility", "Elixir of Defense",
+  "Elixir of Lesser Agility", "Elixir of Ogre's Strength", "Elixir of Wisdom", "Enchanted Mageweave Pouch",
+  "Explosive Sheep", "Felcloth Boots", "Field Repair Bot 74A", "Fine Leather Pants", "Fire Goggles",
+  "Fire Protection Potion", "Flash Bomb", "Flask of Chromatic Resistance", "Free Action Potion",
+  "Frost Protection Potion", "Frostsaber Boots", "Ghostweave Vest", "Gift of Arthas", "Gnomish Alarm-O-Bot",
+  "Gnomish Universal Remote", "Goblin Jumper Cables XL", "Goblin Land Mine", "Goblin Rocket Fuel", "Golden Rod",
   "Golden Scale Coif", "Golden Scale Gauntlets", "Gordok Ogre Suit", "Great Rage Potion", "Greater Adept's Robe",
-  "Greater Arcane Protection Potion", "Greater Fire Protection Potion", "Green Iron Boots", "Green Iron Gauntlets",
-  "Green Lens", "Guardian Cloak", "Gyromatic Micro-Adjuster", "Heavy Bronze Mace", "Heavy Leather Ball",
-  "Heavy Mithril Axe", "Heavy Quiver", "Heavy Scorpid Helm", "Herbalist's Gloves", "Huge Thorium Battleaxe",
-  "Imperial Plate Chest", "Inlaid Mithril Cylinder", "Iridescent Hammer", "Lesser Invisibility Potion",
-  "Lesser Mana Potion", "Lesser Stoneshield Potion", "Lesser Troll's Blood Elixir", "Lesser Wizard's Robe",
-  "Lifelike Mechanical Toad", "Lightning Eel", "Limited Invulnerability Potion", "Mageweave Bag",
-  "Major Healing Potion", "Major Mana Potion", "Major Rejuvenation Potion", "Mana Potion", "Masterwork Target Dummy",
-  "Mechanical Dragonling", "Mechanical Repair Kit", "Minor Recombobulator", "Mithril Frag Bomb", "Mithril Spurs",
-  "Moonsight Rifle", "Moonsteel Broadsword", "Nature Protection Potion", "Nightscape Shoulders",
-  "Orange Martial Shirt", "Orcish War Leggings", "Ornate Mithril Shoulders", "Ornate Spyglass",
-  "Pearl-Handled Dagger", "Phoenix Pants", "Pilferer's Gloves", "Plated Armorfish", "Practice Lock",
+  "Greater Fire Protection Potion", "Green Iron Boots", "Green Iron Gauntlets", "Green Lens", "Guardian Cloak",
+  "Gyromatic Micro-Adjuster", "Heavy Bronze Mace", "Heavy Leather Ball", "Heavy Mithril Axe", "Heavy Quiver",
+  "Heavy Scorpid Helm", "Herbalist's Gloves", "Huge Thorium Battleaxe", "Imperial Plate Chest",
+  "Inlaid Mithril Cylinder", "Iridescent Hammer", "Lesser Invisibility Potion", "Lesser Mana Potion",
+  "Lesser Stoneshield Potion", "Lesser Troll's Blood Elixir", "Lesser Wizard's Robe", "Lifelike Mechanical Toad",
+  "Limited Invulnerability Potion", "Mageweave Bag", "Major Rejuvenation Potion", "Mana Potion",
+  "Masterwork Target Dummy", "Mechanical Dragonling", "Mechanical Repair Kit", "Minor Recombobulator",
+  "Mithril Frag Bomb", "Mithril Spurs", "Moonsight Rifle", "Moonsteel Broadsword", "Nature Protection Potion",
+  "Nightscape Shoulders", "Orange Martial Shirt", "Orcish War Leggings", "Ornate Mithril Shoulders",
+  "Ornate Spyglass", "Pearl-Handled Dagger", "Phoenix Pants", "Pilferer's Gloves", "Potion of Demonslaying", "Practice Lock",
   "Quickdraw Quiver", "Radiant Belt", "Radiant Circlet", "Red Mageweave Pants", "Red Whelp Gloves",
-  "Red Woolen Boots", "Rough Bronze Leggings", "Rugged Armor Kit", "Runecloth Bag", "Runecloth Boots",
-  "Runecloth Robe", "Runic Leather Bracers", "Runic Leather Headband", "Runic Leather Pants", "Shadow Goggles",
-  "Shadow Oil", "Shadow Protection Potion", "Shadoweave Gloves", "Shadoweave Mask", "Shadoweave Robe",
-  "Silver Skeleton Key", "Small Silk Pack", "Sniper Scope", "Solid Sharpening Stone", "Soul Pouch",
-  "Spider Silk Slippers", "Star Belt", "Steel Plate Helm", "Steel Weapon Chain", "Stonescale Eel", "Swift Boots",
-  "Thick Leather Ammo Pouch", "Thorium Grenade", "Thorium Tube", "Tranquil Mechanical Yeti", "Truesilver Rod",
+  "Red Woolen Boots", "Rough Bronze Leggings", "Runecloth Bag", "Runecloth Boots", "Runic Leather Bracers",
+  "Runic Leather Headband", "Shadow Goggles", "Shadow Oil", "Shadow Protection Potion", "Shadoweave Gloves",
+  "Shadoweave Mask", "Shadoweave Robe", "Silver Skeleton Key", "Small Silk Pack", "Sniper Scope",
+  "Solid Sharpening Stone", "Soul Pouch", "Spider Silk Slippers", "Star Belt", "Steel Plate Helm",
+  "Steel Weapon Chain", "Swift Boots", "Thick Leather Ammo Pouch", "Tranquil Mechanical Yeti", "Truesilver Rod",
   "Truesilver Transformer", "Turtle Scale Breastplate", "Unstable Trigger", "Volcanic Breastplate",
-  "Volcanic Hammer", "White Bandit Mask", "Wicked Leather Belt", "Wicked Leather Bracers", "Wicked Leather Headband",
-  "Wicked Leather Pants", "Wicked Mithril Blade", "Wild Leather Helmet", "Wild Leather Shoulders", "Wildvine Potion",
-  "Wizardweave Turban",
+  "White Bandit Mask", "Wicked Leather Bracers", "Wicked Leather Pants", "Wicked Mithril Blade",
+  "Wild Leather Helmet", "Wild Leather Shoulders", "Wildvine Potion", "Wizardweave Turban",
 }) do W.NAMES[n] = true end
 
 W.IDS = {
@@ -67,27 +69,162 @@ W.IDS = {
   [8192] = true, [8200] = true, [8201] = true, [8210] = true, [8214] = true, [8217] = true, [8218] = true,
   [8949] = true, [8951] = true, [9060] = true, [9061] = true, [9088] = true, [9144] = true, [9233] = true,
   [10004] = true, [10009] = true, [10023] = true, [10048] = true, [10500] = true, [10501] = true, [10504] = true,
-  [10514] = true, [10548] = true, [10560] = true, [10592] = true, [10646] = true, [11128] = true, [11144] = true,
-  [11590] = true, [12190] = true, [12416] = true, [12643] = true, [12775] = true, [13422] = true, [13444] = true,
-  [13446] = true, [13457] = true, [13461] = true, [13506] = true, [13513] = true, [15053] = true, [15071] = true,
-  [15075] = true, [15084] = true, [15086] = true, [15088] = true, [15092] = true, [15094] = true, [15564] = true,
-  [15869] = true, [15872] = true, [15993] = true, [15996] = true, [16000] = true, [16005] = true, [16023] = true,
-  [18232] = true, [18253] = true, [18587] = true, [18631] = true, [18645] = true, [18662] = true, [21340] = true,
-  [22246] = true, [22251] = true, [246948] = true, [286152] = true,
+  [10514] = true, [10548] = true, [10560] = true, [10592] = true, [11128] = true, [11144] = true, [11590] = true,
+  [12190] = true, [12416] = true, [12775] = true, [13457] = true, [13513] = true, [15053] = true, [15071] = true,
+  [15075] = true, [15084] = true, [15092] = true, [15094] = true, [15869] = true, [15872] = true, [15996] = true,
+  [16005] = true, [16023] = true, [18232] = true, [18253] = true, [18587] = true, [18631] = true, [18645] = true,
+  [18662] = true, [21340] = true, [22246] = true, [22251] = true, [246948] = true,
 }
+
+-- the writ that wants each item, by the item's name
+W.WRIT = {
+  ["Advanced Target Dummy"] = 264081,
+  ["Azure Silk Hood"] = 264049,
+  ["Barbaric Gloves"] = 264045,
+  ["Big Bronze Bomb"] = 264036,
+  ["Big Bronze Knife"] = 264027,
+  ["Big Voodoo Mask"] = 264100,
+  ["Black Mageweave Vest"] = 264110,
+  ["Catseye Draught"] = 264060,
+  ["Catseye Ultra Goggles"] = 264084,
+  ["Colorful Kilt"] = 264053,
+  ["Crafted Solid Shot"] = 264037,
+  ["Draught of Detect Demon"] = 264119,
+  ["Draught of Water Breathing"] = 264019,
+  ["Dreamless Sleep Potion"] = 264117,
+  ["Dusky Bracers"] = 264094,
+  ["Elixir of Agility"] = 264066,
+  ["Elixir of Defense"] = 264018,
+  ["Elixir of Lesser Agility"] = 264016,
+  ["Elixir of Ogre's Strength"] = 264011,
+  ["Elixir of Wisdom"] = 264012,
+  ["Explosive Sheep"] = 264030,
+  ["Fire Protection Potion"] = 264063,
+  ["Flash Bomb"] = 264086,
+  ["Free Action Potion"] = 264015,
+  ["Frost Protection Potion"] = 264056,
+  ["Gift of Arthas"] = 264120,
+  ["Goblin Rocket Fuel"] = 264065,
+  ["Golden Rod"] = 264021,
+  ["Great Rage Potion"] = 264061,
+  ["Greater Adept's Robe"] = 264054,
+  ["Greater Fire Protection Potion"] = 264118,
+  ["Gyromatic Micro-Adjuster"] = 264089,
+  ["Heavy Leather Ball"] = 264038,
+  ["Heavy Quiver"] = 264043,
+  ["Lesser Invisibility Potion"] = 264057,
+  ["Lesser Mana Potion"] = 264013,
+  ["Lesser Troll's Blood Elixir"] = 264017,
+  ["Mageweave Bag"] = 264104,
+  ["Mana Potion"] = 264062,
+  ["Mechanical Repair Kit"] = 264090,
+  ["Mithril Frag Bomb"] = 264088,
+  ["Mithril Spurs"] = 264128,
+  ["Nature Protection Potion"] = 264059,
+  ["Ornate Spyglass"] = 264029,
+  ["Potion of Demonslaying"] = 264116,
+  ["Practice Lock"] = 264033,
+  ["Quickdraw Quiver"] = 264097,
+  ["Red Woolen Boots"] = 264052,
+  ["Rough Bronze Leggings"] = 264025,
+  ["Runic Leather Bracers"] = 264150,
+  ["Runic Leather Headband"] = 264146,
+  ["Shadow Goggles"] = 264034,
+  ["Shadow Oil"] = 264064,
+  ["Shadow Protection Potion"] = 264014,
+  ["Silver Skeleton Key"] = 264023,
+  ["Small Silk Pack"] = 264050,
+  ["Solid Sharpening Stone"] = 264075,
+  ["Thick Leather Ammo Pouch"] = 264103,
+  ["Truesilver Rod"] = 264077,
+  ["Unstable Trigger"] = 264085,
+  ["White Bandit Mask"] = 264113,
+  ["Wicked Leather Bracers"] = 264147,
+  ["Wildvine Potion"] = 264067,
+}
+
+local PREFIX = "Craftsman's Writ: "
+local function NameOf(id)
+  local n = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)
+  if not n and GetItemInfo then n = GetItemInfo(id) end
+  if not n and MW.Flips and MW.Flips.ItemName then
+    n = MW.Flips.ItemName(id)
+    if n == "?" or n == "Item " .. id then n = nil end
+  end
+  return n
+end
+
+-- more writs as the game names them: the names Marketwright keeps (Flips' names), once a session
+function W.Learn()
+  local d = MW.Flips and MW.Flips.DB and MW.Flips.DB()
+  for id, n in pairs(d and d.names or {}) do
+    local want = type(n) == "string" and n:sub(1, #PREFIX) == PREFIX and n:sub(#PREFIX + 1)
+    if want and W.NAMES[want] and not W.WRIT[want] then W.WRIT[want] = tonumber(id) end
+  end
+  W.learned = true
+end
 
 function W.Has(id)
   id = tonumber(id)
   if not id then return nil end
   if W.IDS[id] then return true end
-  local name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or (GetItemInfo and GetItemInfo(id))
+  local name = NameOf(id)
   return name and W.NAMES[name] or nil
+end
+
+function W.WritFor(id)
+  if not W.learned then W.Learn() end
+  local name = NameOf(tonumber(id))
+  return name and W.WRIT[name]
+end
+
+function W.Wants(id)
+  local name = NameOf(tonumber(id))
+  local want = name and name:sub(1, #PREFIX) == PREFIX and name:sub(#PREFIX + 1)
+  if not (want and W.NAMES[want]) then return nil end
+  for i in pairs(W.IDS) do if NameOf(i) == want then return want, i end end
+  return want
+end
+
+-- an item's price and sales, the Forge's: "12s 50c, about 3 sold a day", "12s 50c, 4 listed", or nil
+function W.Fig(id)
+  local items = id and MW.ForgeItems()
+  local e = items and items[id]
+  local price = type(e) == "table" and (tonumber(e.typ) or tonumber(e.low))
+  if not price or price <= 0 then return nil end
+  local s = MW.Money(price)
+  local sold = MW.ForgeSold(id)
+  if sold then
+    s = s .. ", " .. (sold >= 0.95 and ("about " .. MW.Commas(math.floor(sold + 0.5))) or "under 1") .. " sold a day"
+  elseif tonumber(e.listed) then
+    s = s .. ", " .. MW.Commas(tonumber(e.listed)) .. " listed"
+  end
+  return s
 end
 
 W.flag = MW.Flags.Add({
   key = "writ", name = "Craftsman's Writ", icon = 264030,
-  Has = W.Has,
-  Head = function() return "What the writs ask for." end,
-  Tip = function() return "a writ asks for it" end,
-  Line = function() return "Writs ask for it." end,
+  Has = function(id) return W.Has(id) or W.Wants(id) ~= nil end,
+  Head = function() return "What the writs want, 1 each." end,
+  Tip = function(id)
+    local want = W.Wants(id)
+    if want then return "wants " .. W.EACH .. " " .. want end
+    return "wants " .. W.EACH
+  end,
+  -- the next row: the writ's own price, or for a writ, what it wants costs
+  More = function(id)
+    local want, wid = W.Wants(id)
+    if want then return { { want, wid and W.Fig(wid) or "not seen on the auction house" } } end
+    local writ = W.WritFor(id)
+    return { { "Its writ", writ and W.Fig(writ) or "not seen on the auction house" } }
+  end,
+  Line = function(id)
+    local want, wid = W.Wants(id)
+    if want then
+      local fig = wid and W.Fig(wid)
+      return "Wants " .. W.EACH .. " " .. want .. (fig and (": " .. fig) or "") .. "."
+    end
+    local fig = W.Fig(W.WritFor(id))
+    return "A writ wants " .. W.EACH .. ". The writ: " .. (fig or "not seen on the auction house") .. "."
+  end,
 })

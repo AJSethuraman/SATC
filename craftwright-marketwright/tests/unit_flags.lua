@@ -62,7 +62,7 @@ check(G.Icon(MW.Writs.flag) == "|T134943:14|t", "writs: a writ's icon")
 local realIcon = C_Item.GetItemIconByID
 C_Item.GetItemIconByID = function() return nil end
 check(G.Icon(MW.Faire.flag) == "", "no icon from the game: none, and no broken texture")
-check(G.Line(4363):sub(1, 14) == "Darkmoon Faire", "the page line without an icon starts with its words")
+check(G.Lines(4363)[1]:sub(1, 14) == "Darkmoon Faire", "the page line without an icon starts with its words")
 C_Item.GetItemIconByID = realIcon
 
 -- the tooltip: a row a flag, icon and name on the left
@@ -79,11 +79,11 @@ local function Tip(id, name)
 end
 local t = Tip(11590, "Mechanical Repair Kit")
 check(t:find("|T134481:14|t Darkmoon Faire | turn-in, on now", 1, true), "tooltip: the Faire's row with its icon (got " .. t .. ")")
-check(t:find("|T134943:14|t Craftsman's Writ | a writ asks for it", 1, true), "tooltip: the writ's row with its icon")
+check(t:find("|T134943:14|t Craftsman's Writ | wants 1", 1, true), "tooltip: the writ's row with its icon, how many")
 check(t:find("Darkmoon Faire", 1, true) < t:find("Craftsman's Writ", 1, true), "in the order added")
 check(not Tip(14047, "Runecloth"):find("Writ"), "no row for an item without a flag")
 check(tone["turn-in, on now"][1] == 1 and tone["turn-in, on now"][2] == 0.55, "the Faire on: its row orange")
-check(tone["a writ asks for it"][1] < 1, "a writ's row stays grey: never on or off")
+check(tone["wants 1"][1] < 1, "a writ's row stays grey: never on or off")
 SERVER = time({ year = 2026, month = 12, day = 20, hour = 12 })
 t = Tip(11590, "Mechanical Repair Kit")
 check(t:find("turn-in, Mon 4 Jan", 1, true) and tone["turn-in, Mon 4 Jan"][1] < 1, "the Faire gone: grey, and when it's next")
@@ -91,9 +91,12 @@ SERVER = time({ year = 2026, month = 12, day = 10, hour = 12 })
 
 -- the page: under the name, each flag's line with its icon
 MW.Charts.Show(11590, nil, "week")
-local l1 = _G.MarketwrightCharts.line1
-check(l1:GetText() == "|T134481:14|t Darkmoon Faire turn-in. On till Sun 13 Dec. · |T134943:14|t Writs ask for it.",
-  "the page: both, icons first (got " .. tostring(l1:GetText()) .. ")")
+local fl = _G.MarketwrightCharts.flagLines
+check(fl[1]:GetText() == "|T134481:14|t Darkmoon Faire turn-in. On till Sun 13 Dec." and fl[2]:IsShown()
+  and fl[2]:GetText() == "|T134943:14|t A writ wants 1. The writ: not seen on the auction house.",
+  "the page: a line each, icons first (got " .. tostring(fl[1]:GetText()) .. " / " .. tostring(fl[2]:GetText()) .. ")")
+check(fl[2].points[1][3] == fl[1].points[1][3] - 16, "the second under the first")
+local l1 = fl[1]
 MW.Charts.Show(14047, nil, "week")
 check(not l1:IsShown(), "no line for Runecloth")
 
@@ -142,6 +145,48 @@ chip(sp.chips, "Short supply"):Click()
 chip(sp.flagChips, "Craftsman's Writ"):Click()
 chip(sp.flagChips, "Craftsman's Writ"):Click()
 check(not chip(sp.flagChips, "Craftsman's Writ").on and X.st.sectors.q == nil, "again: off, back to the sector")
+
+-- writs, specifically: how many, what the writ sells for and how fast, and for a writ what it wants costs
+Item(264090, "Craftsman's Writ: Mechanical Repair Kit", 12, "Quest", "Quest", nil, 1, 134943)
+Item(11590, "Mechanical Repair Kit", 7, "Trade Goods", "Devices")
+Item(12643, "Dense Weightstone", 7, "Trade Goods", "Other")
+FORGE[264090] = { typ = 1250, low = 1200, sold = 3.2, hrs = 20, listed = 6, d = TODAY .. ":1250:6" }
+FORGE[11590] = { typ = 3000, low = 3000, hrs = 2, listed = 5, d = TODAY .. ":3000:5" }   -- too few hours for sales
+local W = MW.Writs
+check(W.WritFor(11590) == 264090, "Mechanical Repair Kit's writ: from the saved names")
+check(W.Fig(264090) == MW.Money(1250) .. ", about 3 sold a day", "the writ: its price and sales a day (got " .. tostring(W.Fig(264090)) .. ")")
+check(W.Fig(11590) == MW.Money(3000) .. ", 5 listed", "no sales figure yet: how many are listed")
+FORGE[264090].sold = 0.4
+check(W.Fig(264090):find("under 1 sold a day", 1, true), "under one a day")
+FORGE[264090].sold = 3.2
+check(W.Fig(999) == nil and W.Fig(nil) == nil, "nothing on the Forge: nil")
+t = Tip(11590, "Mechanical Repair Kit")
+check(t:find("Craftsman's Writ | wants 1", 1, true) and t:find("   Its writ | " .. MW.Money(1250) .. ", about 3 sold a day", 1, true),
+  "tooltip: wants 1, then its writ's price and sales (got " .. t .. ")")
+t = Tip(264090, "Craftsman's Writ: Mechanical Repair Kit")
+check(t:find("Craftsman's Writ | wants 1 Mechanical Repair Kit", 1, true) and t:find("   Mechanical Repair Kit | " .. MW.Money(3000) .. ", 5 listed", 1, true),
+  "a writ's tooltip: what it wants and what that costs (got " .. t .. ")")
+MW.Charts.Show(264090, nil, "week")
+check(_G.MarketwrightCharts.flagLines[1]:GetText() == "|T134943:14|t Wants 1 Mechanical Repair Kit: " .. MW.Money(3000) .. ", 5 listed.",
+  "a writ's page (got " .. tostring(_G.MarketwrightCharts.flagLines[1]:GetText()) .. ")")
+MW.Charts.Show(11590, nil, "week")
+check(_G.MarketwrightCharts.flagLines[2]:GetText() == "|T134943:14|t A writ wants 1. The writ: " .. MW.Money(1250) .. ", about 3 sold a day.",
+  "the item's page: its writ (got " .. tostring(_G.MarketwrightCharts.flagLines[2]:GetText()) .. ")")
+t = Tip(4392, "Advanced Target Dummy")
+check(t:find("   Its writ | not seen on the auction house", 1, true), "a writ the Forge hasn't seen: says so")
+-- a writ the game names later is learned
+MW.Flips.DB().names = MW.Flips.DB().names or {}
+MW.Flips.DB().names[264999] = "Craftsman's Writ: Runecloth Bag"
+MW.Flips.DB().names[265000] = "Craftsman's Writ: Something Else"
+W.learned = nil
+check(W.WritFor(999001) == 264999, "Runecloth Bag's writ, learned from a name")
+check(W.WRIT["Something Else"] == nil, "a writ for nothing on the list: not learned")
+Item(265000, "Craftsman's Writ: Something Else", 12, "Quest", "Quest", nil, 1)
+check(keys(265000) == "" and W.Wants(265000) == nil, "a writ for something not on the list: no flag")
+check(keys(12643) == "", "Dense Weightstone: Classic's Argent Dawn writ, left out")
+check(keys(264090) == "writ", "a writ itself is on the writs' list")
+d = X.Compute()
+check(ids(d.flagged.writ):find("264090", 1, true), "the market window's writ list has the writ too")
 
 -- the page's title: the icon before the name
 MW.Charts.Show(4363, nil, "week")
