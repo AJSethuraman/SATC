@@ -81,18 +81,17 @@ check(P.CraftCost(2580) == 2 * 60 + 10, "Linen Bolt Thing: 2 cloth at 60c and th
 check(P.TipRows(2580) == nil, "no Shift: no craft row")
 SHIFT = true
 local rows = P.TipRows(2580)
-check(rows and rows[1][1] == "Craft" and rows[1][2] == "1s 30c in materials", "the row, nothing listed to weigh it against (got "
-  .. tostring(rows and rows[1][2]) .. ")")
+check(rows == nil, "nothing listed to weigh it against: no profit, no row (got " .. tostring(rows and rows[1][2]) .. ")")
 local mwItem = Marketwright.Item
 Marketwright.Item = function(id) if id == 2580 then return 200, 5 end return mwItem(id) end
 rows = P.TipRows(2580)
-check(rows[1][2] == "1s 30c in materials, +60c each" and rows[1][3] == "good", "against the lowest less 5%: 190c - 130c (got " .. rows[1][2] .. ")")
+check(rows[1][1] == "Craft" and rows[1][2] == "+60c each" and rows[1][3] == "good", "against the lowest less 5%: 190c - 130c (got " .. rows[1][2] .. ")")
 Marketwright.Item = function(id) if id == 2580 then return 100, 5 end return mwItem(id) end
 rows = P.TipRows(2580)
-check(rows[1][2] == "1s 30c in materials, 35c short each" and rows[1][3] == "warn", "under what the materials cost (got " .. rows[1][2] .. ")")
+check(rows[1][2] == "35c short each" and rows[1][3] == "warn", "under what the materials cost (got " .. rows[1][2] .. ")")
 Marketwright.Item = mwItem
 check(P.TipRows(2589) == nil, "made by no recipe: no row")
--- through Marketwright's own tooltip, before any scan: its heading and the craft row, then what it's made from
+-- through Marketwright's own tooltip, before any scan: its heading and what it's made from; no profit to show
 local tipped = {}
 local fakeTip = { AddDoubleLine = function(_, l, r) tipped[#tipped + 1] = l .. " | " .. r end,
                   AddLine = function(_, l) tipped[#tipped + 1] = l end,
@@ -100,16 +99,16 @@ local fakeTip = { AddDoubleLine = function(_, l, r) tipped[#tipped + 1] = l .. "
 local hook = GameTooltip.scripts and GameTooltip.scripts.OnTooltipSetItem
 check(hook, "Marketwright's tooltip hook")
 if hook then hook(fakeTip) end
-check(tipped[2] == "Marketwright" and tipped[3] == "  Craft | 1s 30c in materials" and tostring(tipped[4]):find("Made from", 1, true),
-  "no scan yet: Marketwright's heading, the craft row and what it's made from (got " .. table.concat(tipped, " / ") .. ")")
+check(tipped[2] == "Marketwright" and tostring(tipped[3]):find("Made from", 1, true) and not table.concat(tipped, " / "):find("Craft |", 1, true)
+  and table.concat(tipped, " / "):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):find("Materials | 1s 30c", 1, true),
+  "no scan yet: Marketwright's heading and what it's made from, 1s 30c (got " .. table.concat(tipped, " / ") .. ")")
 SHIFT = false
 tipped = {}
 if hook then hook(fakeTip) end
 check(not table.concat(tipped, " / "):find("Craft", 1, true), "no Shift: no craft row in the tooltip (got " .. table.concat(tipped, " / ") .. ")")
 SHIFT = true
 check(P.CraftCost(4239) == 4 * 60 / 3, "a recipe that makes 3: each one's share (got " .. tostring(P.CraftCost(4239)) .. ")")
-rows = P.TipRows(1251)
-check(rows and rows[1][2] == "materials not all priced", "a material with no price: says so (got " .. tostring(rows and rows[1][2]) .. ")")
+check(P.TipRows(1251) == nil, "a material with no price: no profit, no row")
 SHIFT = false
 
 -- where a recipe is learned

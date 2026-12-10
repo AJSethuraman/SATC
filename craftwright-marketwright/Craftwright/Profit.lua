@@ -144,13 +144,14 @@ function P.TipRows(id)
   if not (IsShiftKeyDown and IsShiftKeyDown()) then return rows[1] and rows or nil end
   local each, made = P.CraftCost(id)
   if not made then return rows[1] and rows or nil end
-  if not each then rows[#rows + 1] = { "Craft", "materials not all priced", "dim" } return rows end
-  local text = M(math.floor(each + 0.5)) .. " in materials"
+  -- the profit alone: what it's made from and the materials' total are Marketwright's rows under it (MW.CraftOf). The
+  -- owner, 10 Dec 2026, on the cost showing twice: "profit only". None when it can't be worked out.
+  if not each then return rows[1] and rows or nil end
   local ok, low, listed = pcall(mw.Item, id)
-  if not (ok and low and (listed or 0) > 0) then rows[#rows + 1] = { "Craft", text } return rows end
+  if not (ok and low and (listed or 0) > 0) then return rows[1] and rows or nil end
   local gain = math.floor(low * 0.95 - each + 0.5)
-  if gain >= 0 then rows[#rows + 1] = { "Craft", text .. ", +" .. M(gain) .. " each", "good" }
-  else rows[#rows + 1] = { "Craft", text .. ", " .. M(-gain) .. " short each", "warn" } end
+  if gain >= 0 then rows[#rows + 1] = { "Craft", "+" .. M(gain) .. " each", "good" }
+  else rows[#rows + 1] = { "Craft", M(-gain) .. " short each", "warn" } end
   return rows
 end
 
