@@ -21,6 +21,7 @@ Resell.lua
 Recipes.lua
 Crafters.lua
 History.lua
+Faire.lua
 Repair.lua
 Charts.lua
 Index.lua

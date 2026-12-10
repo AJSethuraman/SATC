@@ -2004,9 +2004,13 @@ function C.Show(id, opts, mode)
   cf.weekBtn:SetOn(mode == "week") cf.dayBtn:SetOn(mode == "days") cf.tableBtn:SetOn(mode == "table")
   Fit(cf.title, ItemName(id) or ("Item " .. id))
   local y = -42
-  if opts.line1 then
+  -- the Darkmoon Faire's, when it takes or sells the item (MW.Faire)
+  local line1 = opts.line1
+  local faire = MW.Faire and MW.Faire.Say(id)
+  if faire then line1 = line1 and (line1 .. " · " .. faire) or faire end
+  if line1 then
     cf.line1:Show()
-    Fit(cf.line1, opts.line1)
+    Fit(cf.line1, line1)
     y = y - 20
   else
     cf.line1:Hide()

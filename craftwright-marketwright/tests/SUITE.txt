@@ -110,3 +110,4 @@ mw_resets_test.lua
 mw_forgehours_test.lua
 mw_adv_findings_test.lua
 cw_adv_findings_test.lua
+unit_faire.lua
