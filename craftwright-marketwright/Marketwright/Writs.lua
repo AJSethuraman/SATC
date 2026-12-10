@@ -215,17 +215,17 @@ function W.Pair(id)
   return nil
 end
 
--- How much of an item's sales its writ takes, each wanting 1: "Writs take about 1 in 9 of its sales.", or the writ
+-- How much of an item's sales its writ takes, each wanting 1: "Est: writs take 1 in 9 of its sales.", or the writ
 -- selling more than the item: crafted, not bought. nil without both sales figures.
 function W.Share(itemSold, writSold)
   if not (itemSold and writSold) or writSold <= 0 then return nil end
   if itemSold <= 0 or writSold >= itemSold then return "Its writ sells more than it does: most are crafted, not bought." end
   local n = math.floor(itemSold / writSold + 0.5)
-  if n <= 1 then return "Writs take about all of its sales." end
-  return "Writs take about 1 in " .. MW.Commas(n) .. " of its sales."
+  if n <= 1 then return "Est: writs take all of its sales." end
+  return "Est: writs take 1 in " .. MW.Commas(n) .. " of its sales."
 end
 
--- an item's price and sales, the Forge's: "12s 50c, about 3 sold a day", "12s 50c, 4 listed", or nil
+-- an item's price and sales, the Forge's: "12s 50c, est. 3 sold a day", "12s 50c, 4 listed", or nil
 function W.Fig(id)
   local items = id and MW.ForgeItems()
   local e = items and items[id]
@@ -234,7 +234,7 @@ function W.Fig(id)
   local s = MW.Money(price)
   local sold = MW.ForgeSold(id)
   if sold then
-    s = s .. ", " .. (sold >= 0.95 and ("about " .. MW.Commas(math.floor(sold + 0.5))) or "under 1") .. " sold a day"
+    s = s .. ", " .. (sold >= 0.95 and ("est. " .. MW.Commas(math.floor(sold + 0.5))) or "under 1") .. " sold a day"
   elseif tonumber(e.listed) then
     s = s .. ", " .. MW.Commas(tonumber(e.listed)) .. " listed"
   end

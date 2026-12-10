@@ -154,14 +154,14 @@ FORGE[264090] = { typ = 1250, low = 1200, sold = 3.2, hrs = 20, listed = 6, d = 
 FORGE[11590] = { typ = 3000, low = 3000, hrs = 2, listed = 5, d = TODAY .. ":3000:5" }   -- too few hours for sales
 local W = MW.Writs
 check(W.WritFor(11590) == 264090, "Mechanical Repair Kit's writ: from the saved names")
-check(W.Fig(264090) == MW.Money(1250) .. ", about 3 sold a day", "the writ: its price and sales a day (got " .. tostring(W.Fig(264090)) .. ")")
+check(W.Fig(264090) == MW.Money(1250) .. ", est. 3 sold a day", "the writ: its price and sales a day (got " .. tostring(W.Fig(264090)) .. ")")
 check(W.Fig(11590) == MW.Money(3000) .. ", 5 listed", "no sales figure yet: how many are listed")
 FORGE[264090].sold = 0.4
 check(W.Fig(264090):find("under 1 sold a day", 1, true), "under one a day")
 FORGE[264090].sold = 3.2
 check(W.Fig(999) == nil and W.Fig(nil) == nil, "nothing on the Forge: nil")
 t = Tip(11590, "Mechanical Repair Kit")
-check(t:find("Craftsman's Writ | wants 1", 1, true) and t:find("   Its writ | " .. MW.Money(1250) .. ", about 3 sold a day", 1, true),
+check(t:find("Craftsman's Writ | wants 1", 1, true) and t:find("   Its writ | " .. MW.Money(1250) .. ", est. 3 sold a day", 1, true),
   "tooltip: wants 1, then its writ's price and sales (got " .. t .. ")")
 t = Tip(264090, "Craftsman's Writ: Mechanical Repair Kit")
 check(t:find("Craftsman's Writ | wants 1 Mechanical Repair Kit", 1, true) and t:find("   Mechanical Repair Kit | " .. MW.Money(3000) .. ", 5 listed", 1, true),
@@ -170,7 +170,7 @@ MW.Charts.Show(264090, nil, "week")
 check(_G.MarketwrightCharts.flagLines[1]:GetText() == "|T134943:14|t Wants 1 Mechanical Repair Kit: " .. MW.Money(3000) .. ", 5 listed.",
   "a writ's page (got " .. tostring(_G.MarketwrightCharts.flagLines[1]:GetText()) .. ")")
 MW.Charts.Show(11590, nil, "week")
-check(_G.MarketwrightCharts.flagLines[2]:GetText() == "|T134943:14|t A writ wants 1. The writ: " .. MW.Money(1250) .. ", about 3 sold a day.",
+check(_G.MarketwrightCharts.flagLines[2]:GetText() == "|T134943:14|t A writ wants 1. The writ: " .. MW.Money(1250) .. ", est. 3 sold a day.",
   "the item's page: its writ (got " .. tostring(_G.MarketwrightCharts.flagLines[2]:GetText()) .. ")")
 t = Tip(4392, "Advanced Target Dummy")
 check(t:find("   Its writ | not seen on the auction house", 1, true), "a writ the Forge hasn't seen: says so")
@@ -190,9 +190,9 @@ check(ids(d.flagged.writ):find("264090", 1, true), "the market window's writ lis
 
 -- the Writ view: the item and its writ side by side, on either's page
 local W = MW.Writs
-check(W.Share(30, 3.2) == "Writs take about 1 in 9 of its sales.", "share: 1 in 9 (got " .. tostring(W.Share(30, 3.2)) .. ")")
+check(W.Share(30, 3.2) == "Est: writs take 1 in 9 of its sales.", "share: 1 in 9 (got " .. tostring(W.Share(30, 3.2)) .. ")")
 check(W.Share(58, 73) == "Its writ sells more than it does: most are crafted, not bought.", "share: the writ outsells it")
-check(W.Share(10, 9.6) == "Writs take about all of its sales.", "share: about all")
+check(W.Share(10, 9.6) == "Est: writs take all of its sales.", "share: about all")
 check(W.Share(nil, 3) == nil and W.Share(30, nil) == nil and W.Share(30, 0) == nil, "share: needs both")
 local a, b = W.Pair(11590)
 check(a == 11590 and b == 264090, "pair from the item")
@@ -212,12 +212,12 @@ check(cf.title.boxW < 560 - 208, "the title makes room for it")
 cf.writBtn:Click()
 local wv = MW.Charts.wv
 check(wv and wv:IsShown() and not MW.Charts.pg:IsShown() and cf.writBtn.on, "Writ: its view, the page hidden")
-check(wv.cards[1].lab:GetText() == "Mechanical Repair Kit" and wv.cards[1].val:GetText() == "About 30 a day",
+check(wv.cards[1].lab:GetText() == "Mechanical Repair Kit" and wv.cards[1].val:GetText() == "Est: 30 a day",
   "the item's card (got " .. tostring(wv.cards[1].lab:GetText()) .. " / " .. tostring(wv.cards[1].val:GetText()) .. ")")
-check(wv.cards[2].lab:GetText() == "Craftsman's Writ: Mechanical Repair Kit" and wv.cards[2].val:GetText() == "About 3 a day",
+check(wv.cards[2].lab:GetText() == "Craftsman's Writ: Mechanical Repair Kit" and wv.cards[2].val:GetText() == "Est: 3 a day",
   "the writ's card")
 check(wv.cards[1].sub[1]:GetText() == "Typical " .. MW.Money(3000) .. ", 5 listed.", "the item's price and listed (got " .. tostring(wv.cards[1].sub[1]:GetText()) .. ")")
-check(wv.share:GetText() == "Writs take about 1 in 9 of its sales.", "the share line (got " .. tostring(wv.share:GetText()) .. ")")
+check(wv.share:GetText() == "Est: writs take 1 in 9 of its sales.", "the share line (got " .. tostring(wv.share:GetText()) .. ")")
 check(wv.bars[1]:IsShown() and wv.bars[2]:IsShown() and not wv.empty[1]:IsShown(), "both sides' 3-hour bars")
 check(wv.bars[1].bars[16]:IsShown() and wv.bars[1].vals[16]:GetText() ~= "", "the item's bars drawn")
 check(wv.bars[2].points[1][3] < wv.bars[1].points[1][3], "the writ's under the item's")

@@ -149,7 +149,7 @@ local function plain(s) return s and (s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r"
 check(plain(tip[3]) == "  Price | 21c  (20 listed)", "price (got " .. tostring(tip[3]) .. ")")
 check(tip[3]:find("21|cffeda55fc|r", 1, true) and tip[3]:find("|cff9a9a9e(20 listed)|r", 1, true), "the c in copper's colour, the note grey")
 local sells
-for _, l in ipairs(tip) do if l:find("^  Sells | about %d+ a day$") then sells = true end end
+for _, l in ipairs(tip) do if l:find("^  Sells | Est: %d+ a day$") then sells = true end end
 check(sells, "sells (got " .. table.concat(tip, " / ") .. ")")
 for _, l in ipairs(tip) do check(not l:find("Watched", 1, true), "no Watched line") end
 -- one cheap listing well under the rest: the typical price, and the lowest beside it
@@ -184,34 +184,34 @@ fakeTip.GetItem = function() return "Linen Cloth", "|Hitem:2589::|h[Linen Cloth]
 hook(fakeTip)
 local function line(t) for _, l in ipairs(tip) do if l == t then return true end end return false end
 -- the Forge's figure is the "Sells" line now (MW.SoldPerDay), how long it watched under it
-check(line("  Sells | about 412 a day"), "the Forge's count (got " .. table.concat(tip, " / ") .. ")")
+check(line("  Sells | Est: 412 a day"), "the Forge's count (got " .. table.concat(tip, " / ") .. ")")
 for _, l in ipairs(tip) do check(not l:find("Watched", 1, true), "the hours watched: not said (the owner: \"no need to list watched there\")") end
 check(line("  Re-posted | 11 times") and line("  Taken down | 1 time"), "re-posted and taken down")
 -- hours of it your searches looked through: said from half an hour up
 tip = {}
 fakeTip.GetItem = function() return "Thick Spider's Silk", "|Hitem:5557::|h[Thick Spider's Silk]|h" end
 hook(fakeTip)
-check(line("  Sells | about 812 a day"), "searched: the sales (got " .. table.concat(tip, " / ") .. ")")
+check(line("  Sells | Est: 812 a day"), "searched: the sales (got " .. table.concat(tip, " / ") .. ")")
 tip = {}
 fakeTip.GetItem = function() return "Bait", "|Hitem:5555::|h[Bait]|h" end
 hook(fakeTip)
-check(line("  Sells | about 0.3 a day") and not line("  Re-posted | 0 times"), "a little, a day: no lines for none (got " .. table.concat(tip, " / ") .. ")")
+check(line("  Sells | Est: 0.3 a day") and not line("  Re-posted | 0 times"), "a little, a day: no lines for none (got " .. table.concat(tip, " / ") .. ")")
 MW.Brain = { markets = { [MW.MarketKey()] = { [5555] = { sold = 5, days = 0 } } } }
 tip = {}
 hook(fakeTip)
-for _, l in ipairs(tip) do check(not l:find("^  Sells | about"), "no days behind it: no figure") end
+for _, l in ipairs(tip) do check(not l:find("^  Sells | Est:"), "no days behind it: no figure") end
 -- six minutes of watching scaled to a day is noise: no sales line, but the counts still show
 MW.Brain = { markets = { [MW.MarketKey()] = { [5555] = { sold = 12755.4, days = 1, hrs = 0.1, reups = 2 } } } }
 tip = {}
 hook(fakeTip)
-for _, l in ipairs(tip) do check(not l:find("^  Sells | about"), "minutes watched: no sales a day (got " .. l .. ")") end
+for _, l in ipairs(tip) do check(not l:find("^  Sells | Est:"), "minutes watched: no sales a day (got " .. l .. ")") end
 check(line("  Sells | watched 0.1 hours so far"), "minutes watched: says so (got " .. table.concat(tip, " / ") .. ")")
 check(line("  Re-posted | 2 times"), "minutes watched: the re-posts still show")
 -- another market's figures: not this one's
 MW.Brain = { markets = { ["Elsewhere-Alliance"] = { [5555] = { sold = 9, days = 2 } } } }
 tip = {}
 hook(fakeTip)
-for _, l in ipairs(tip) do check(not l:find("^  Sells | about 9"), "another market's count: not shown here") end
+for _, l in ipairs(tip) do check(not l:find("^  Sells | Est: 9"), "another market's count: not shown here") end
 MW.Brain = nil
 -- the typical price isn't pulled up by listings parked high
 MW.NoteSearch(5556, { { price = 100, qty = 40 }, { price = 110, qty = 20 }, { price = 99999, qty = 200 } })

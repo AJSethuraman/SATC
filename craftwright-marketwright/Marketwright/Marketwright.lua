@@ -2006,8 +2006,9 @@ local function TooltipLines(tt, id)
   if out then row("Bought out", Ago(out.t) .. ": " .. Commas(out.gone) .. " at " .. MW.Money(out.from), TONE.warn) end
   -- under one a day: one decimal, or "under 0.1" (none only when none were seen)
   local function aDay(n)
-    if n >= 0.95 then return "about " .. Commas(math.floor(n + 0.5)) .. " a day" end
-    if n >= 0.05 then return "about " .. (math.floor(n * 10 + 0.5) / 10) .. " a day" end
+    -- an estimate says so: the owner, 10 Dec 2026, "i do not like 'about' and such ... i'd rather see Est: 76 a day"
+    if n >= 0.95 then return "Est: " .. Commas(math.floor(n + 0.5)) .. " a day" end
+    if n >= 0.05 then return "Est: " .. (math.floor(n * 10 + 0.5) / 10) .. " a day" end
     return "under 0.1 a day"
   end
   -- sales: the Forge's once it has figures for this house (MW.SoldPerDay), one fact a line
@@ -2503,7 +2504,7 @@ SlashCmdList.MARKETWRIGHT = function(msg)
       else
         local on = D.Pin(id)
         Say(on and ("watching " .. name(id) .. ". " .. (D.Single(id)
-            and "It's searched about every 20 minutes while the auction house is open."
+            and "It's searched every 20 minutes while the auction house is open."
             or "It stacks, so it's searched every 5 minutes with the rest."))
           or ("no longer pinned: " .. name(id) .. "."))
       end
@@ -2513,7 +2514,7 @@ SlashCmdList.MARKETWRIGHT = function(msg)
         Say("nothing on the watch list yet. It fills at the auction house, from what's sold one at a time and listed "
           .. "from " .. MW.Money(D.GEAR_LEAST) .. " up. /mw watch <item link or name> pins one.")
       else
-        Say("watching " .. #ids .. " sold one at a time, each searched about every 20 minutes. "
+        Say("watching " .. #ids .. " sold one at a time, each searched every 20 minutes. "
           .. "/mw watch <item link or name> pins one, or lets it go.")
         for _, id in ipairs(ids) do
           local b, q = D.Listed(id)
@@ -2552,7 +2553,7 @@ function MW.StatusLines()
   if not MW.On() then out[#out + 1] = "off: no scans, tooltips or sharing. /mw on to turn it on." end
   local at, auctions, items, hours, days = MW.Status()
   if not at then
-    out[#out + 1] = "no scan yet. Open the auction house and it scans on its own (about every 15 minutes)."
+    out[#out + 1] = "no scan yet. Open the auction house and it scans on its own (every 15 minutes)."
   else
     local from = Market().from and Market().from:gsub("%-.*$", "")
     out[#out + 1] = ("last scan %s%s: %s auctions, %s items. Sales from %d hours of scans over %d %s (last 14 days).")

@@ -1076,7 +1076,7 @@ local function CardOf(p, d, g)
       pick = function() if good then X.st.sectors.item = e.id Draw() else OpenPage(e.id) end end,
       tip = { name, (e.skill or "") .. ": " .. X.Many(e.use) .. " " .. (ItemName(g.id) or "") .. " a craft"
                 .. (e.makes ~= 1 and (", makes " .. X.Many(e.makes)) or "") .. ".",
-              e.sold and (X.Many(e.sold) .. " sold a day uses about " .. X.Many(e.pull) .. ". A ranking, not a count: sales include resellers, and crafters use what they gathered.")
+              e.sold and (X.Many(e.sold) .. " sold a day uses est. " .. X.Many(e.pull) .. ". A ranking, not a count: sales include resellers, and crafters use what they gathered.")
                 or "The Forge has no sales for it.",
               e.why and X.Say(e) or "No signal.",
               { good and "Click for its card." or "Click for its page.", T.accent } },

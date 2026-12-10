@@ -998,7 +998,7 @@ function C.PageLines(p, opts)
     local v = "Lowest " .. M(p.low)
     if p.verdict == "cheap" then v = v .. ": cheap, " .. math.floor(-p.off * 100 + 0.5) .. "% under its usual " .. M(p.usual)
     elseif p.verdict == "high" then v = v .. ": high, " .. math.floor(p.off * 100 + 0.5) .. "% over its usual " .. M(p.usual)
-    elseif p.verdict then v = v .. ": about its usual " .. M(p.usual) end
+    elseif p.verdict then v = v .. ": at its usual " .. M(p.usual) end
     add("PRICE NOW", v .. ".")
     if not p.verdict then add(nil, "Too few days scanned to call it cheap or not.", T.dim) end
     if p.typical and p.typical ~= p.low then add(nil, "Typical " .. M(p.typical) .. ", the middle of the cheapest 15%.", T.dim) end
@@ -1013,8 +1013,8 @@ function C.PageLines(p, opts)
   end
   -- supply
   if p.per then
-    add("SUPPLY", C2(p.listed) .. " listed, about " .. Num(p.per) .. " sell a day"
-      .. (p.through and (": sells out in about " .. C.Span(p.through)) or "") .. ".")
+    add("SUPPLY", C2(p.listed) .. " listed, est. " .. Num(p.per) .. " sell a day"
+      .. (p.through and (": est. " .. C.Span(p.through) .. " to sell out") or "") .. ".")
   else
     local h = math.floor((p.hours or 0) + 0.5)
     add("SUPPLY", C2(p.listed) .. " listed. " .. (h >= 1 and ("Too few hours scanned to count sales (" .. h .. " so far).")
@@ -1045,7 +1045,7 @@ function C.PageLines(p, opts)
       if p.near == 0 then why = "; no one else is near the lowest."
       elseif p.near then why = " at 1 in " .. n .. " sales (" .. p.near .. (p.near == 1 and " other" or " others") .. " near the lowest)."
       else why = " at an assumed 1 in " .. n .. " sales." end
-      add(nil, what .. (p.mine > 1 and " sell" or " sells") .. " in about " .. C.Span(p.sellHours) .. why, T.dim)
+      add(nil, what .. ": est. " .. C.Span(p.sellHours) .. " to sell" .. why, T.dim)
     end
     if (p.vendor or 0) > 0 and p.sellAt * (1 - C.CUT) < p.vendor then
       add(nil, "A vendor pays " .. M(p.vendor) .. ", more than this nets after the 5% cut.", T.warn)
@@ -1324,7 +1324,7 @@ function C.Decide(p, opts)
     if p.sellHours then
       local what = p.sellUnits > 1 and ("A stack of " .. p.sellUnits) or "One"
       if p.mine > 1 then what = "Your " .. MW.Commas(p.sellUnits) elseif p.mine == 1 then what = "Yours" end
-      sub = sub .. " " .. what .. (p.mine > 1 and " go" or " goes") .. " in about " .. C.Span(p.sellHours) .. "."
+      sub = sub .. " " .. what .. ": est. " .. C.Span(p.sellHours) .. " to sell."
     end
     if (p.vendor or 0) > 0 and p.sellAt * (1 - C.CUT) < p.vendor then
       out[1] = { "SELL", "Vendor it", "A vendor pays " .. M(p.vendor) .. ", more than listing nets.", T.warn, T.warn }
@@ -1370,7 +1370,7 @@ function C.Decide(p, opts)
   elseif p.verdict == "high" then
     out[3] = { "CHEAP NOW?", "High", math.floor(p.off * 100 + 0.5) .. "% over its usual " .. M(p.usual) .. ".", T.warn, T.warn }
   elseif p.verdict then
-    out[3] = { "CHEAP NOW?", "About usual", "Its usual lowest is " .. M(p.usual) .. ".", T.line }
+    out[3] = { "CHEAP NOW?", "Usual", "Its usual lowest is " .. M(p.usual) .. ".", T.line }
   elseif (p.vendor or 0) > 0 and p.low then
     out[3] = { "FLIP", "Not now", "A vendor pays " .. M(p.vendor) .. ". The lowest is " .. M(p.low) .. ".", T.line, T.faint }
   else
@@ -1784,7 +1784,7 @@ function C.ShowPage(id, opts, mode, p, y)
   local forgeN, forgeH = nil, nil
   if MW.ForgeSold then forgeN, forgeH = MW.ForgeSold(id) end
   if p.per then
-    f.Set("HOW FAST IT SELLS", "About " .. MW.Commas(math.floor(p.per + 0.5)) .. " a day",
+    f.Set("HOW FAST IT SELLS", "Est: " .. MW.Commas(math.floor(p.per + 0.5)) .. " a day",
       forgeN and ("From the Forge, " .. math.floor((forgeH or 0) + 0.5) .. " hours watched.")
         or ("From this PC's scans, " .. math.floor((p.hours or 0) + 0.5) .. " hours."), T.line)
   else
@@ -1794,13 +1794,13 @@ function C.ShowPage(id, opts, mode, p, y)
   f.fill:SetSize(math.max(1, (hw - 16) * frac), 6)
   f.fill:SetShown(frac > 0)
   Fit(f.left, MW.Commas(p.listed) .. " listed")
-  Fit(f.right, p.through and ("gone in about " .. C.Span(p.through)) or "")
+  Fit(f.right, p.through and ("est. gone in " .. C.Span(p.through)) or "")
   local yc = pg.yours
   yc:ClearAllPoints() yc:SetPoint("TOPLEFT", P + hw + C.PAGE_GAP, y) yc:Show()
   local sold = (week.mine or 0) > 0 and ("Sold this week: " .. week.mine .. " for " .. M(week.net) .. ".") or "Sold this week: none."
   if p.mine == 0 then
     local n = math.floor(1 / p.share + 0.5)
-    yc.Set("YOURS", "None listed", "Your share of sales near the lowest: about 1 in " .. n .. ". " .. sold, T.line, T.faint)
+    yc.Set("YOURS", "None listed", "Your share of sales near the lowest: est. 1 in " .. n .. ". " .. sold, T.line, T.faint)
   else
     local o = p.ours
     local where = (o and o.myEach) and ((o.cheaper == 0 and "The cheapest" or (o.cheaper .. " cheaper ahead of yours")) .. ", as of " .. MW.Ago(o.t) .. ". ") or ""
@@ -2081,7 +2081,7 @@ function C.ShowWrit(id, item, writ, y)
     if s and s.listed then bits[#bits + 1] = MW.Commas(s.listed) .. " listed" end
     local sub = #bits > 0 and (table.concat(bits, ", ") .. ".") or "Not seen on the auction house."
     if s and s.sold then
-      c.Set(names[i], "About " .. MW.Commas(math.floor(s.sold + 0.5)) .. " a day", sub, i == 1 and T.accent or T.blue)
+      c.Set(names[i], "Est: " .. MW.Commas(math.floor(s.sold + 0.5)) .. " a day", sub, i == 1 and T.accent or T.blue)
     else
       c.Set(names[i], "Not counted yet", sub, T.line, T.faint)
     end

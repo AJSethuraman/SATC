@@ -40,7 +40,7 @@ NOW[1] = 86 check(MC.Panel(858).verdict == "about usual", "86c: about usual")
 NOW[1] = 114 check(MC.Panel(858).verdict == "about usual", "1s 14c: about usual")
 NOW[1] = 115 check(MC.Panel(858).verdict == "high", "1s 15c: high")
 check(MC.PageLines(MC.Panel(858))[1][2] == "Lowest 1s 15c: high, 15% over its usual 1s.", "high: said")
-NOW[1] = 100 check(MC.PageLines(MC.Panel(858))[1][2] == "Lowest 1s: about its usual 1s.", "about usual: said")
+NOW[1] = 100 check(MC.PageLines(MC.Panel(858))[1][2] == "Lowest 1s: at its usual 1s.", "about usual: said")
 NOW[1] = 80
 
 -- selling: a copper under the lowest; at your share (1 in 4: three others near the lowest) a stack of 5 goes in
@@ -50,7 +50,7 @@ check(p.sellAt == 79 and not p.sellIsMine, "list at 79c (got " .. tostring(p.sel
 check(math.abs(p.share - 0.25) < 1e-9 and p.sellUnits == 5 and math.abs(p.sellHours - 0.8) < 1e-9, "5 at a quarter of 600 a day: 48 minutes")
 local stackLine
 for _, l in ipairs(MC.PageLines(p)) do if l[2]:find("^A stack") then stackLine = l[2] end end
-check(stackLine == "A stack of 5 sells in about 48 minutes at 1 in 4 sales (3 others near the lowest).", "none of yours up: a stack, said once (got "
+check(stackLine == "A stack of 5: est. 48 minutes to sell at 1 in 4 sales (3 others near the lowest).", "none of yours up: a stack, said once (got "
   .. tostring(stackLine) .. ")")
 -- buying: a vendor pays 25c (not under it now), to resell under 95c (it is), no crafting cost
 check(#p.buy == 2 and p.buy[1].basis == "vendor" and p.buy[1].under == 25 and not p.buy[1].now, "flip: under 25c, not now")
@@ -102,10 +102,10 @@ local tx, ex, fss = Texts()
 check(ex["Lowest 80c: cheap, 20% under its usual 1s."], "the price and its verdict")
 check(ex["Typical 88c, the middle of the cheapest 15%."], "typical, and what it means")
 check(ex["Ran 80c to 1s 10c over 5 days."], "the range")
-check(ex["300 listed, about 600 sell a day: sells out in about 12 hours."], "the supply")
+check(ex["300 listed, est. 600 sell a day: est. 12 hours to sell out."], "the supply")
 check(ex["12 listed at 82c; 3 cheaper listings (26 items), as of 8 min ago."], "yours")
 check(ex["List at 79c, 1c under the lowest."], "to sell: the price and how far under")
-check(ex["Your 12 sell in about 2 hours at 1 in 4 sales (3 others near the lowest)."], "how fast, and the share it assumes")
+check(ex["Your 12: est. 2 hours to sell at 1 in 4 sales (3 others near the lowest)."], "how fast, and the share it assumes")
 check(ex["Flip under 25c (vendor price): not now, lowest 80c."], "to flip")
 check(ex["Resell under 95c (usual 1s less the 5% cut): buy now, lowest 80c."], "to resell: buy now")
 check(tx:find("CAUTION", 1, true) and tx:find("Sales estimate, use with care:", 1, true) and tx:find("almost none sold.", 1, true),
@@ -117,7 +117,7 @@ Fits(fss, "table")
 MC.Show(858, nil, "week")
 tx, ex, fss = Texts()
 local cards = MC.cards
-check(cards[1][1] == "SELL" and cards[1][2] == "List at 79c" and cards[1][3] == "1c under the lowest. Your 12 go in about 2 hours.",
+check(cards[1][1] == "SELL" and cards[1][2] == "List at 79c" and cards[1][3] == "1c under the lowest. Your 12: est. 2 hours to sell.",
   "SELL: list at 79c, and how long yours take (got " .. tostring(cards[1][2]) .. " / " .. tostring(cards[1][3]) .. ")")
 check(cards[2][1] == "BUY TO RESELL" and cards[2][2] == "Buy now" and cards[2][3] == "Lowest 80c, under its usual 1s less the cut.",
   "no recipe: whether to buy to resell (got " .. tostring(cards[2][2]) .. ")")
@@ -145,7 +145,7 @@ check(ex["SOLD EACH DAY, THIS WEEK"] and ex["from this PC's scans"], "sold each 
 check(ex["today"] and ex["Mon"] or ex["Tue"], "the days under the bars, today last")
 check(ex["SOLD EACH 3 HOURS, LAST 2 DAYS"] and ex["None counted in the last 2 days yet."], "no 3 hours counted: said in the box")
 -- how fast it sells, and yours
-check(ex["HOW FAST IT SELLS"] and ex["About 600 a day"] and ex["300 listed"] and ex["gone in about 12 hours"], "how fast")
+check(ex["HOW FAST IT SELLS"] and ex["Est: 600 a day"] and ex["300 listed"] and ex["est. gone in 12 hours"], "how fast")
 check(ex["YOURS"] and ex["12 listed at 82c"], "yours")
 check(tx:find("3 cheaper ahead of yours, as of 8 min ago.", 1, true), "where yours stand")
 -- the price this week: its key, the scale, each day's lowest over its dot
@@ -177,7 +177,7 @@ local tStyle = {}
 for _, mk in ipairs(typed.marks) do tStyle[mk.label] = mk.style or "solid" end
 check(tStyle["1s typical"] == "dot" and tStyle["80c lowest"] == "solid" and not tStyle["25c vendor"], "typical dotted, no vendor mark")
 check(PG.fast.sub[1]:IsShown() and not PG.fast.sub[2]:IsShown(), "how fast: one line of words, then its bar under it")
-PG.fast.Set("HOW FAST IT SELLS", "About 9 a day", "From the Forge: every copy's scans, 21 hours watched, and more words than one line holds by far.")
+PG.fast.Set("HOW FAST IT SELLS", "Est: 9 a day", "From the Forge: every copy's scans, 21 hours watched, and more words than one line holds by far.")
 check(PG.fast.sub[1]:IsShown() and not PG.fast.sub[2]:IsShown(), "a long line still one line: it ran into the bar under it")
 MC.Show(858, nil, "week")
 check(PG.fast.bar.rgba[4] <= 0.2, "a neutral card's bar a hairline, not solid white (alpha " .. tostring(PG.fast.bar.rgba[4]) .. ")")
