@@ -2,6 +2,15 @@
 -- figures only (sales a day, usual price, how many are listed now, each day's price and listed). Signals from price
 -- and supply against yesterday's; spreads from Craftwright's recipes; question chips, sorting and drilling in.
 dofile(TEST_ROOT .. "/stubs.lua")
+-- which buttons a frame takes clicks from (RegisterForClicks), kept to check
+do
+  local cf = CreateFrame
+  CreateFrame = function(...)
+    local f = cf(...)
+    if type(f) == "table" then rawset(f, "RegisterForClicks", function(self, ...) self.clicks = { ... } end) end
+    return f
+  end
+end
 local fails = 0
 local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) end end
 C_ChatInfo = C_ChatInfo or {}
@@ -356,6 +365,36 @@ local opened
 MW.Charts.Show = function(id) opened = id end
 mp.list.rows[2].scripts.OnClick(mp.list.rows[2])
 check(opened == 12359, "a mover: its page")
+-- right-click an item anywhere in the window: its page. The owner, 10 Dec 2026: "i want to be able to right click mw
+-- market in items and open it in the standard mw panel"
+local function right(row)
+  opened = nil
+  local takes = false
+  for _, c in ipairs(row.clicks or {}) do if c == "RightButtonUp" then takes = true end end
+  if takes then row.scripts.OnClick(row, "RightButton") end
+  return opened
+end
+check(right(mp.list.rows[1]) == mp.list.rows[1].entry.id and opened ~= nil, "a mover, right-clicked: its page")
+wf.tabs.sectors:Click()
+local card = X.st.sectors.item
+local gRow = sp.goods.rows[1]
+check(gRow:IsShown() and right(gRow) == gRow.entry.id and opened ~= nil and X.st.sectors.item == card,
+  "a good, right-clicked: its page, and the card stays (got " .. tostring(opened) .. ")")
+check(right(sp.secs.rows[1]) == nil, "a sector isn't an item: right-click does nothing")
+local gTip = {}
+for _, l in ipairs(gRow.entry.tip) do gTip[#gTip + 1] = type(l) == "table" and l[1] or l end
+check(table.concat(gTip, " | "):find("Right-click for its page.", 1, true), "a good's tooltip says so")
+-- on Purple Lotus's card, a craft it's used in
+X.st.sectors.item = 8831
+X.Draw()
+check(used.rows[1]:IsShown() and right(used.rows[1]) == used.rows[1].entry.id and opened ~= nil, "a craft it's used in, right-clicked: its page")
+X.st.sectors.item = card
+X.Draw()
+wf.tabs.chains:Click()
+local cRow = cp.list.rows[1]
+check(cRow:IsShown() and right(cRow) == X.last.chainOf[cRow.entry.id].id and opened ~= nil, "a chain, right-clicked: the page of what it makes")
+check(right(cp.profs.rows[1]) == nil, "a profession: nothing")
+wf.tabs.movers:Click()
 ok, cut = nothingCut()
 check(ok, "nothing cut short on Movers (got " .. cut .. ")")
 local any = false

@@ -552,6 +552,9 @@ local function Chevron(parent)
   return f
 end
 
+-- an item's page (Charts.lua), beside the window
+local function OpenPage(id) if MW.Charts then MW.Charts.Show(id, { anchor = wf }) end end
+
 -- A table: cols { key, label, w (nil: what's left), align, sort (the field sorted by; nil: not sortable), first
 -- (its first direction: 1 lowest first), badge (drawn as a coloured tag), tip (what it is, on the heading) }. Rows are buttons; each cell has a top
 -- line and, with two lines, a smaller one under it.
@@ -616,8 +619,16 @@ local function Table(parent, cols, n, rowH, st, tw)
       end
       r.cells[c.key] = cell
     end
-    if r.RegisterForClicks then r:RegisterForClicks("LeftButtonUp") end
-    r:SetScript("OnClick", function(self) if self.pick then self.pick() end end)
+    -- right-click a row that's an item: its page, as anywhere else (the owner, 10 Dec 2026: "i want to be able to right
+    -- click mw market in items and open it in the standard mw panel")
+    if r.RegisterForClicks then r:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+    r:SetScript("OnClick", function(self, button)
+      if button == "RightButton" then
+        if self.entry and self.entry.id then GameTooltip:Hide() OpenPage(self.entry.id) end
+        return
+      end
+      if self.pick then self.pick() end
+    end)
     r:SetScript("OnEnter", function(self)
       if not self.tip then return end
       GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -640,7 +651,8 @@ local function Table(parent, cols, n, rowH, st, tw)
     s.off = math.max(0, math.min(most, (s.off or 0) - delta * 3))
     Draw()
   end)
-  -- fill: list of entries, each { cells = { key = { a, aColor, b, bColor, tone (badge) } }, pick, tip, on }
+  -- fill: list of entries, each { cells = { key = { a, aColor, b, bColor, tone (badge) } }, pick, tip, on, id (an
+  -- item: right-click opens its page) }
   function t:Fill(list)
     self.total = #list
     local s = self.st
@@ -775,7 +787,6 @@ local function Named(list)
   return out
 end
 
-local function OpenPage(id) if MW.Charts then MW.Charts.Show(id, { anchor = wf }) end end
 
 local function Mats(ch)
   local t = {}
@@ -820,7 +831,7 @@ function X.ChainTip(c, title)
   if c.gy then out[#out + 1] = "Yesterday " .. X.Signed(c.gy) .. ", so " .. X.Signed(c.change) .. " vs yday." end
   out[#out + 1] = "Vol " .. X.Many(c.sold) .. " sell a day" .. (c.cover and ("; what's listed lasts " .. X.Span(c.cover)) or "") .. "."
   out[#out + 1] = "Gold a day " .. X.Signed(c.aday) .. ": the spread times what sells a day, across the market, not yours alone."
-  out[#out + 1] = { "Click for what each material costs.", T.accent }
+  out[#out + 1] = { "Click for what each material costs. Right-click for its page.", T.accent }
   return out
 end
 
@@ -1073,13 +1084,14 @@ local function CardOf(p, d, g)
                 pull = { e.pull and X.Many(e.pull) or "-", e.pull and T.text or T.faint },
                 why = { e.why or "-", tone = SIGNAL_TONE[e.why] } },
       tint = e.why == "Confirmed",
+      id = e.id,
       pick = function() if good then X.st.sectors.item = e.id Draw() else OpenPage(e.id) end end,
       tip = { name, (e.skill or "") .. ": " .. X.Many(e.use) .. " " .. (ItemName(g.id) or "") .. " a craft"
                 .. (e.makes ~= 1 and (", makes " .. X.Many(e.makes)) or "") .. ".",
               e.sold and (X.Many(e.sold) .. " sold a day uses est. " .. X.Many(e.pull) .. ". A ranking, not a count: sales include resellers, and crafters use what they gathered.")
                 or "The Forge has no sales for it.",
               e.why and X.Say(e) or "No signal.",
-              { good and "Click for its card." or "Click for its page.", T.accent } },
+              { good and "Click for its card. Right-click for its page." or "Click for its page.", T.accent } },
     }
   end
   cd.used:Fill(entries)
@@ -1143,8 +1155,9 @@ local function DrawSectors(p, d)
                 cover = { X.Many(g.listed) .. " · " .. X.Span(g.cover), CoverTone(g.cover) },
                 why = { g.why or "-", tone = SIGNAL_TONE[g.why] } },
       on = st.item == g.id,
+      id = g.id,
       pick = function() st.item = st.item ~= g.id and g.id or nil Draw() end,
-      tip = { ItemName(g.id) or "", X.Say(g), { "Click for its card.", T.accent } },
+      tip = { ItemName(g.id) or "", X.Say(g), { "Click for its card. Right-click for its page.", T.accent } },
     }
   end
   p.goods:Fill(entries)
@@ -1416,6 +1429,7 @@ local function DrawChains(p, d)
                 vol = { X.Many(c.sold) .. " a day", T.dim, X.Span(c.cover) .. " supply", CoverTone(c.cover) },
                 aday = { v, nil, X.Signed(c.aday) .. " a day", tone = vt } },
       on = st.picked == c.id,
+      id = c.id,
       pick = function() st.picked = st.picked ~= c.id and c.id or nil Draw() end,
       tip = X.ChainTip(c, MadeName(c)),
     }
@@ -1515,6 +1529,7 @@ local function DrawMovers(p, d)
                 sold = { X.Many(g.sold), T.dim },
                 moved = { (g.moved > 0 and "+" or "-") .. X.Gold(math.abs(g.moved)), Tone(g.p) },
                 why = { g.why or "No signal", tone = SIGNAL_TONE[g.why] } },
+      id = g.id,
       pick = function() OpenPage(g.id) end,
       tip = { ItemName(g.id) or "", X.Say(g),
               "Gold vol: " .. MW.Money(math.abs(g.now - g.was)) .. " a unit times " .. X.Many(g.sold) .. " sold a day.",
