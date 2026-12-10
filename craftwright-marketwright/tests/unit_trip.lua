@@ -17,6 +17,7 @@ QMODS.Townsfolk.townsfolk = { Auctioneer = { 8001 }, Banker = { 8004 } }
 QNPCS[8001] = { name = "Auctioneer Stampi", subName = "Auctioneer", spawns = { [1638] = { { 45.0, 55.0 } } }, friendlyToFaction = "H" }
 QNPCS[3365] = { name = "Karolek", subName = "Trade Goods", spawns = { [1638] = { { 40.0, 60.0 } } }, friendlyToFaction = "H" }
 local CW = LoadAddon()
+assert(loadfile(MW_ROOT .. "/Vendor.lua"))("Marketwright", {})   -- merchants: Marketwright reads and keeps them
 FireEvent("ADDON_LOADED", "Craftwright")
 CraftwrightDB.autoTravel = false
 CraftwrightDB.target = { Blacksmithing = 65 }

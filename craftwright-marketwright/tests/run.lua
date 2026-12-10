@@ -21,6 +21,7 @@ local failures = 0
 local function check(cond, msg) if not cond then failures = failures + 1 print("FAIL: " .. msg) end end
 
 local CW = LoadAddon()
+assert(loadfile(MW_ROOT .. "/Vendor.lua"))("Marketwright", {})   -- merchants: Marketwright reads and keeps them
 CW.DEFAULT_SHARE = 1   -- these check the rest with the whole market's sales; the share has its own test
 FireEvent("ADDON_LOADED", "Craftwright")
 CraftwrightDB.autoOpen = true     -- opening with the profession window is still there when turned on

@@ -1837,35 +1837,17 @@ end
 -- its cheapest auction).
 
 -- How many items the open merchant has.
+-- The open merchant's items, as Marketwright reads them (Marketwright.Vendor), which also keeps their prices.
 function CW.MerchantCount()
-  local f = (C_MerchantFrame and C_MerchantFrame.GetNumItems) or GetMerchantNumItems
-  return f and f() or 0
+  local mw = rawget(_G, "Marketwright")
+  return mw and mw.Vendor and mw.Vendor.Count() or 0
 end
 
--- The open merchant's `i`th item: { id, price (for a bundle of stack), stack, left (how many it has; -1 or nil: no
--- limit), buyable, extended (paid in something besides gold) }, or nil. WoW Forever gives these in a table
--- (C_MerchantFrame.GetItemInfo) where older clients had GetMerchantItemInfo. Until 8 Dec 2026 Craftwright kept vendor
--- prices from the old one alone, so on Forever it never kept one, and salt was priced from the auction house.
+-- The open merchant's `i`th item (Marketwright.Vendor.Item): { id, price (for a bundle of stack), stack, left, buyable,
+-- extended }, or nil.
 function CW.MerchantItem(i)
-  local id = GetMerchantItemID and GetMerchantItemID(i)
-  if not id then
-    local linkOf = (C_MerchantFrame and C_MerchantFrame.GetItemLink) or GetMerchantItemLink
-    local link = linkOf and linkOf(i)
-    id = link and tonumber(link:match("item:(%d+)"))
-  end
-  local price, stack, left, buyable, ext
-  if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
-    local info = C_MerchantFrame.GetItemInfo(i)
-    if type(info) ~= "table" then return nil end
-    price, stack, left, buyable, ext = info.price, info.stackCount, info.numAvailable, info.isPurchasable, info.hasExtendedCost
-  elseif GetMerchantItemInfo then
-    local name, _, p, q, avail, ok, _, e = GetMerchantItemInfo(i)
-    if not name then return nil end
-    price, stack, left, buyable, ext = p, q, avail, ok, e
-  else
-    return nil
-  end
-  return { id = id, price = price, stack = stack, left = left, buyable = buyable, extended = ext }
+  local mw = rawget(_G, "Marketwright")
+  return mw and mw.Vendor and mw.Vendor.Item(i) or nil
 end
 
 local function MerchantIndex(id)

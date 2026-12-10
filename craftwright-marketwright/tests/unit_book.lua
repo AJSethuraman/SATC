@@ -18,6 +18,7 @@ ITEMS[2320] = { name = "Coarse Thread", icon = 3, stack = 20, sell = 3 }
 ITEMS[4239] = { name = "Forever Cloak", icon = 4, stack = 1, sell = 500 }
 ITEMS[4345] = { name = "Pattern: Linen Thing", icon = 5, stack = 1, sell = 100 }
 local CW = LoadAddon()
+assert(loadfile(MW_ROOT .. "/Vendor.lua"))("Marketwright", {})   -- merchants: Marketwright reads and keeps them
 FireEvent("ADDON_LOADED", "Craftwright")
 CraftwrightDB.autoTravel = false
 CraftwrightDB.autoRefresh = false

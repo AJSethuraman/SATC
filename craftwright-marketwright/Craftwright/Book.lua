@@ -273,14 +273,20 @@ function Plan.Supply(id)
   return true
 end
 
--- What a vendor charges for one, for an item a vendor keeps in stock: what a merchant you visited asked (DB.vendor,
--- account-wide, with your reputation's discount); else, for a supply (Plan.Supply), the game's own price (CW.DATA.buy).
--- The owner, 8 Dec 2026: "why would we pull salt for instance from the AH when the vendor will almost always have the
--- best price". A merchant with only a few (DB.vendorLimited: fish, a recipe) isn't a supply to plan on.
+-- Marketwright records what merchants charge (Marketwright.Vendor); Craftwright kept them itself until 10 Dec 2026.
+local function MerchantPrices()
+  local mw = rawget(_G, "Marketwright")
+  return mw and mw.Vendor
+end
+
+-- What a vendor charges for one, for an item a vendor keeps in stock: what a merchant you visited asked (Marketwright
+-- keeps it, account-wide, with your reputation's discount); else, for a supply (Plan.Supply), the game's own price
+-- (CW.DATA.buy). The owner, 8 Dec 2026: "why would we pull salt for instance from the AH when the vendor will almost
+-- always have the best price". A merchant with only a few (fish, a recipe) isn't a supply to plan on.
 function Plan.Vendor(id)
-  local d = DB()
-  local v = d and d.vendor and d.vendor[id]
-  if v and v > 0 then return v end
+  local mv = MerchantPrices()
+  local v = mv and mv.Price(id)
+  if v then return v end
   local list = (Data().buy or {})[id]
   if list and list > 0 and Plan.Supply(id) then return list end
   return nil
@@ -288,35 +294,8 @@ end
 
 -- What a merchant you visited asked for one it had only a few of, or nil.
 function Plan.VendorLimited(id)
-  local d = DB()
-  local v = d and d.vendorLimited and d.vendorLimited[id]
-  return v and v > 0 and v or nil
-end
-
--- Keep what the open merchant charges for each item it sells for gold: in DB.vendor when it has no limit, else in
--- DB.vendorLimited (unless another merchant has been seen with no limit). Returns how many.
-function B.RecordMerchant()
-  local d = DB()
-  if not (d and CW.MerchantItem and CW.MerchantCount) then return 0 end
-  local n = 0
-  for i = 1, CW.MerchantCount() do
-    local m = CW.MerchantItem(i)
-    if m and m.id and (m.price or 0) > 0 and not m.extended then
-      local each = math.floor(m.price / math.max(1, m.stack or 1) + 0.5)
-      if m.left and m.left >= 0 then
-        if not (d.vendor and d.vendor[m.id]) then
-          d.vendorLimited = d.vendorLimited or {}
-          d.vendorLimited[m.id] = each
-        end
-      else
-        d.vendor = d.vendor or {}
-        d.vendor[m.id] = each
-        if d.vendorLimited then d.vendorLimited[m.id] = nil end
-      end
-      n = n + 1
-    end
-  end
-  return n
+  local mv = MerchantPrices()
+  return mv and mv.Limited(id) or nil
 end
 
 -- This character knows a recipe. Only its own recipes are a way to get a material, since the route has whoever is
@@ -793,14 +772,10 @@ function B.OnReady(fn) fn() end
 
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "SKILL_LINES_CHANGED", "LEARNED_SPELL_IN_SKILL_LINE", "NEW_RECIPE_LEARNED",
-                     "TRADE_SKILL_LIST_UPDATE", "MERCHANT_SHOW", "MERCHANT_UPDATE", "PLAYER_LEVEL_UP" }) do
+                     "TRADE_SKILL_LIST_UPDATE", "PLAYER_LEVEL_UP" }) do
   pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, e)
-  if e == "MERCHANT_SHOW" or e == "MERCHANT_UPDATE" then
-    pcall(B.RecordMerchant)
-    return
-  end
   if e ~= "PLAYER_LEVEL_UP" then B.Forget() end
   pcall(B.Note)
 end)
