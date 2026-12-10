@@ -114,6 +114,7 @@ unit_faire.lua
 unit_flags.lua
 unit_holidays.lua
 unit_cwwrits.lua
+unit_orders.lua
 unit_tipstack.lua
 unit_tipcraft.lua
 unit_mwsupply.lua

@@ -14,5 +14,6 @@ Time.lua
 Movement.lua
 Profit.lua
 Writs.lua
+Orders.lua
 UI.lua
 GearSets.lua

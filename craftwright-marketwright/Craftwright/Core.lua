@@ -127,6 +127,20 @@ function CW.Ago(t)
 end
 
 CW.pending = {}
+-- An item's name: the game's, else one kept (Craftwright's own lists: CW.NAMES; the names Marketwright keeps; what a
+-- writ wants), so an item the game hasn't loaded yet is still named. A number only when nothing names it.
+CW.NAMES = CW.NAMES or {}
+function CW.KnownName(id)
+  if CW.NAMES[id] then return CW.NAMES[id] end
+  local mw = rawget(_G, "Marketwright")
+  local d = mw and mw.Flips and mw.Flips.DB and mw.Flips.DB()
+  if d and d.names and d.names[id] then return d.names[id] end
+  local W = mw and mw.Writs
+  if W and W.ITEM then for want, item in pairs(W.ITEM) do if item == id then return want end end end
+  if W and W.BYWRIT and W.BYWRIT[id] then return "Craftsman's Writ: " .. W.BYWRIT[id] end
+  return nil
+end
+
 function CW.ItemName(id)
   if not id then return "?" end
   local name = C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)
@@ -134,7 +148,7 @@ function CW.ItemName(id)
   if not name then
     CW.pending[id] = true
     if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
-    return "Item " .. id
+    return CW.KnownName(id) or ("Item " .. id)
   end
   return name
 end
@@ -2442,6 +2456,21 @@ function CW.BuildAHList()
       end
     end
   end
+  -- the crates and writs in your bags (Orders.lua): what they still need, after what the route takes of what you hold
+  local function orders(reserve)
+    local okR, list = pcall(function() return CW.Orders and CW.Orders.Buys(reserve) or {} end)
+    if not okR then CW.Log("ah list: orders: %s", tostring(list)) end
+    for _, b in ipairs(okR and list or {}) do
+      local cost, listed = CW.BuyCost(b.id, b.n)
+      local row = { kind = "buy", id = b.id, n = b.n, want = b.n, cost = cost, head = b.head, steps = { b.head }, first = 0 }
+      if listed and listed < b.n then
+        row.n, row.few = listed, true
+        if listed <= 0 then row.none = true end
+        row.cost = listed > 0 and CW.BuyCost(b.id, listed) or nil
+      end
+      rows[#rows + 1] = row
+    end
+  end
   local plan = S.plan
   local function leftovers()
     -- what a craft of yours makes more from than selling it back (the money list's orange rows) isn't sold back
@@ -2456,7 +2485,7 @@ function CW.BuildAHList()
       end
     end
   end
-  if not (plan and S.prof) then leftovers() return { rows = rows, job = JobNow() } end
+  if not (plan and S.prof) then orders(nil) leftovers() return { rows = rows, job = JobNow() } end
   local steps = plan.steps
   local last = (DB.buyAhead and not plan.job) and #steps or math.min(1, #steps)
   local rn = CW.ForwardNeeds(last)
@@ -2499,6 +2528,7 @@ function CW.BuildAHList()
       end
     end
   end
+  orders(need)
   leftovers()
   CW.Log("ah list: %d rows", #rows)
   return { rows = rows, job = JobNow() }
@@ -4541,6 +4571,10 @@ SlashCmdList.CRAFTWRIGHT = function(msg)
   elseif msg == "reset" then DB.pos = nil DB.scale = 1 CW.UI.Place() CW.Say("window position reset.")
   elseif msg == "money" or msg == "profit" then CW.UI.ShowMoney()
   elseif msg == "writs" or msg == "writ" then CW.Writs.Show()
+  elseif msg == "orders" or msg == "crates" or msg == "crate" then CW.Orders.Show()
+  elseif msg == "orders auto off" or msg == "orders auto on" then
+    DB.ordersAuto = msg == "orders auto on"
+    CW.Say("writs " .. (DB.ordersAuto and "accepted and handed in for you." or "left to you: nothing accepted or handed in for you."))
   elseif msg == "flips" or msg == "flip" then
     -- Marketwright's now
     CW.Say("vendor flips are in Marketwright now: /mw flips.")
