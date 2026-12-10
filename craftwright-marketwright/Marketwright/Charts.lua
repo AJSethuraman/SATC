@@ -5,7 +5,8 @@
 -- Ctrl+right-click an item anywhere else (bags, chat links, other windows), or /mw price <item link or name>.
 --
 --   Marketwright.Charts.Show(id, opts, mode)   mode: "week" (the page, its price by day), "days" (the page, its price
---                                          over the last 3 days) or "table"; none: the one shown last. opts, all
+--                                          over the last 3 days), "table", or "writ" (an item a writ wants and the
+--                                          writ side by side, on either's page); none: the one shown last. opts, all
 --                                          optional: line1 (the line under the title); ids (other items cost needs
 --                                          prices of); cost(price), materials cost each from price(id) -> lowest,
 --                                          typical at that point; anchor (a frame to sit under)
@@ -599,6 +600,12 @@ local function Build()
   cf.weekBtn = SmallButton(head, 44, 18, "Week")
   cf.weekBtn:SetPoint("RIGHT", cf.dayBtn, "LEFT", -4, 0)
   cf.weekBtn:SetScript("OnClick", function() if shownId then C.Show(shownId, shownOpts, "week") end end)
+  -- an item a writ wants, and the writ: the two side by side (C.ShowWrit). The owner, 10 Dec 2026: "i want this to be
+  -- a view that breaks out as a tab ... and it should be on the item and writ".
+  cf.writBtn = SmallButton(head, 40, 18, "Writ")
+  cf.writBtn:SetPoint("RIGHT", cf.weekBtn, "LEFT", -4, 0)
+  cf.writBtn:SetScript("OnClick", function() if shownId then C.Show(shownId, shownOpts, "writ") end end)
+  cf.writBtn:Hide()
   cf.line1 = Text(cf, "GameFontHighlightSmall", CIW, "LEFT", T.dim)
   cf.line1:SetPoint("TOPLEFT", P, -42)
   cf.t1 = Text(cf, "GameFontNormalSmall", CIW, "LEFT", T.faint)
@@ -1078,6 +1085,7 @@ function C.PageShown(on)
   if not cf then return end
   for _, x in ipairs({ cf.c1, cf.t1, cf.t2, cf.sum }) do x:SetShown(not on) end
   for _, b in ipairs({ cf.weekBtn, cf.dayBtn, cf.tableBtn }) do b:SetShown(on) end
+  if not on then cf.writBtn:Hide() C.WritHidden() end
   if on then
     for _, l in ipairs(cf.list) do l[1]:Hide() l[2]:Hide() end
   else
@@ -1977,6 +1985,101 @@ function C.PageHidden()
   if pg then pg:Hide() end
 end
 
+-- The Writ view: an item a Craftsman's Writ wants and the writ, side by side, from the Forge. Each writ wants 1, so
+-- the writ's sales a day against the item's say how much of the item's selling writs take; their sales each 3 hours,
+-- one over the other on the same clock, show whether they move together.
+local wv
+local function BuildWrit()
+  wv = CreateFrame("Frame", nil, cf)
+  wv:SetPoint("TOPLEFT")
+  wv:SetSize(CH_W, 10)
+  local hw = math.floor((CIW - C.PAGE_GAP) / 2)
+  wv.h1, wv.h2, wv.h3 = Head(wv), Head(wv), Head(wv)
+  wv.cards = { Card(wv, hw, CARD_H), Card(wv, hw, CARD_H) }
+  for _, c in ipairs(wv.cards) do c.most = 2 end
+  wv.share = Text(wv, "GameFontHighlight", CIW, "LEFT", T.text)
+  wv.note = Text(wv, "GameFontHighlightSmall", CIW, "LEFT", T.faint)
+  wv.bars = { MakeChart(wv, 0, THREE_H, 0), MakeChart(wv, 0, THREE_H, 0) }
+  wv.empty = { Empty(wv, CIW, THREE_H), Empty(wv, CIW, THREE_H) }
+end
+
+function C.WritHidden()
+  if wv then wv:Hide() end
+end
+
+-- One side's figures, the Forge's: sales a day (nil until watched long enough), typical price, how many listed.
+function C.WritSide(id)
+  if not id then return nil end
+  local items = MW.ForgeItems and MW.ForgeItems()
+  local e = items and items[id]
+  local sold = MW.ForgeSold and MW.ForgeSold(id)
+  return { id = id, sold = sold, typ = type(e) == "table" and tonumber(e.typ) or nil,
+    listed = type(e) == "table" and tonumber(e.listed) or nil }
+end
+
+function C.ShowWrit(id, item, writ, y)
+  if not wv then BuildWrit() end
+  wv:Show()
+  C.wv = wv
+  local M = MW.Money
+  local sides = { C.WritSide(item), C.WritSide(writ) }
+  local names = { item and ItemName(item) or (MW.Writs and select(1, MW.Writs.Wants(id))) or "The item",
+    writ and ItemName(writ) or "Its writ" }
+  wv.h1.At(y, "THE ITEM AND ITS WRIT", "from the Forge")
+  y = y - 16
+  local hw = math.floor((CIW - C.PAGE_GAP) / 2)
+  for i, c in ipairs(wv.cards) do
+    local s = sides[i]
+    c:ClearAllPoints() c:SetPoint("TOPLEFT", P + (i - 1) * (hw + C.PAGE_GAP), y) c:Show()
+    local bits = {}
+    if s and s.typ then bits[#bits + 1] = "Typical " .. M(s.typ) end
+    if s and s.listed then bits[#bits + 1] = MW.Commas(s.listed) .. " listed" end
+    local sub = #bits > 0 and (table.concat(bits, ", ") .. ".") or "Not seen on the auction house."
+    if s and s.sold then
+      c.Set(names[i], "About " .. MW.Commas(math.floor(s.sold + 0.5)) .. " a day", sub, i == 1 and T.accent or T.blue)
+    else
+      c.Set(names[i], "Not counted yet", sub, T.line, T.faint)
+    end
+  end
+  y = y - CARD_H - 10
+  local share = MW.Writs and MW.Writs.Share(sides[1] and sides[1].sold, sides[2] and sides[2].sold)
+  wv.share:ClearAllPoints() wv.share:SetPoint("TOPLEFT", P, y)
+  Fit(wv.share, share or "Not enough counted yet to compare.")
+  y = y - 18
+  wv.note:ClearAllPoints() wv.note:SetPoint("TOPLEFT", P, y)
+  Fit(wv.note, "Each writ wants 1. Writs opened from Sealed Writs never sell here, so writs take more than this.")
+  y = y - 22
+  -- their sales each 3 hours, the last 2 days, one over the other
+  for i, h in ipairs({ wv.h2, wv.h3 }) do
+    h.At(y, (i == 1 and "ITEM" or "WRIT") .. " SOLD EACH 3 HOURS, LAST 2 DAYS")
+    y = y - 16
+    local fs = sides[i] and C.ForgeSeries(sides[i].id)
+    local vals, labels, faint, any = {}, {}, {}, false
+    for k, b in ipairs(fs and fs.blocks or {}) do
+      local v = b.sold
+      labels[k] = v and Short(v) or (b.guess and "?" or "")
+      if v and v <= 0 then v = nil end
+      vals[k] = v
+      faint[k] = v and (k == #fs.blocks or b.part) or nil
+      if v then any = true end
+    end
+    local c, e = wv.bars[i], wv.empty[i]
+    if any then
+      e:Hide()
+      c:ClearAllPoints() c:SetPoint("TOPLEFT", P, y) c:Show()
+      SetBars(c, vals, labels, nil, #fs.blocks, faint)
+      BlockLabels(c, fs.blocks, "now")
+      y = y - THREE_H - 20 - LABEL_ROW
+    else
+      c:Hide()
+      e:ClearAllPoints() e:SetPoint("TOPLEFT", P, y) e:Show()
+      e.Set("None counted in the last 2 days yet.", "Each bar is 3 hours; they fill in as the Forge counts sales.")
+      y = y - THREE_H - 10
+    end
+  end
+  return y - 4
+end
+
 -- Taller than the screen (a long page: both sales graphs, the price, what's listed): drawn smaller to fit, never cut
 -- off at the top or bottom. Back to full size when it fits.
 C.SCREEN_ROOM = 40
@@ -1996,12 +2099,24 @@ function C.Show(id, opts, mode)
   if not id then return end
   opts = opts or {}
   if not cf then Build() end
-  mode = mode or opts.mode or chartMode or "week"
-  if mode ~= "days" and mode ~= "table" then mode = "week" end
-  shownId, shownOpts, chartMode = id, opts, mode
+  local want = mode or opts.mode or chartMode or "week"
+  local item, writ
+  if MW.Writs and MW.Writs.Pair then item, writ = MW.Writs.Pair(id) end
+  local paired = item ~= nil or writ ~= nil
+  mode = want
+  if mode == "writ" and not paired then mode = "week" end
+  if mode ~= "days" and mode ~= "table" and mode ~= "writ" then mode = "week" end
+  -- an item without a writ shows the week, and the next writ's page opens on the Writ view again
+  shownId, shownOpts = id, opts
+  if not (want == "writ" and not paired) then chartMode = mode end
   Place(opts.anchor)
   C.PageShown(true)
+  C.WritHidden()
+  cf.writBtn:SetShown(paired)
+  cf.writBtn:SetOn(mode == "writ")
   cf.weekBtn:SetOn(mode == "week") cf.dayBtn:SetOn(mode == "days") cf.tableBtn:SetOn(mode == "table")
+  cf.title.boxW = paired and (CH_W - 252) or (CH_W - 208)
+  cf.title:SetWidth(cf.title.boxW)
   Fit(cf.title, (MW.Flags and MW.Flags.Mark(id) or "") .. (ItemName(id) or ("Item " .. id)))
   local y = -42
   if opts.line1 then
@@ -2025,6 +2140,19 @@ function C.Show(id, opts, mode)
     end
   end
   if #flags > 0 then y = y - 4 end
+  if mode == "writ" then
+    for _, fs in ipairs(cf.pl) do fs:Hide() end
+    for _, fs in ipairs(cf.pv) do fs:Hide() end
+    C.TableShown(false)
+    C.PageHidden()
+    cf.note:Hide()
+    y = C.ShowWrit(id, item, writ, y - 4)
+    cf:SetHeight(-y + 14)
+    C.FitScreen()
+    cf:Show()
+    cf:Raise()
+    return
+  end
   local p = C.Panel(id, opts)
   C.shown = p
   if mode ~= "table" then

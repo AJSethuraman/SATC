@@ -188,6 +188,54 @@ check(keys(264090) == "writ", "a writ itself is on the writs' list")
 d = X.Compute()
 check(ids(d.flagged.writ):find("264090", 1, true), "the market window's writ list has the writ too")
 
+-- the Writ view: the item and its writ side by side, on either's page
+local W = MW.Writs
+check(W.Share(30, 3.2) == "Writs take about 1 in 9 of its sales.", "share: 1 in 9 (got " .. tostring(W.Share(30, 3.2)) .. ")")
+check(W.Share(58, 73) == "Its writ sells more than it does: most are crafted, not bought.", "share: the writ outsells it")
+check(W.Share(10, 9.6) == "Writs take about all of its sales.", "share: about all")
+check(W.Share(nil, 3) == nil and W.Share(30, nil) == nil and W.Share(30, 0) == nil, "share: needs both")
+local a, b = W.Pair(11590)
+check(a == 11590 and b == 264090, "pair from the item")
+a, b = W.Pair(264090)
+check(a == 11590 and b == 264090, "pair from the writ")
+check(W.Pair(14047) == nil, "no pair without a writ")
+-- hourly sales for the 3-hour bars
+local h0 = math.floor(MW.I.Now() / 3600) * 3600 - (MW.FORGE_HOURS - 1) * 3600
+local function H(n) local t = {} for i = 1, MW.FORGE_HOURS do t[i] = n end return h0 .. ":" .. table.concat(t, ",") end
+FORGE[11590].h, FORGE[11590].hrs, FORGE[11590].sold = H(2), 20, 30
+FORGE[264090].h = H(1)
+MW.Brain.at = MW.Brain.at + 1
+local cf = _G.MarketwrightCharts
+MW.Charts.Show(11590, nil, "week")
+check(cf.writBtn:IsShown() and not cf.writBtn.on, "an item a writ wants: a Writ button, not on")
+check(cf.title.boxW < 560 - 208, "the title makes room for it")
+cf.writBtn:Click()
+local wv = MW.Charts.wv
+check(wv and wv:IsShown() and not MW.Charts.pg:IsShown() and cf.writBtn.on, "Writ: its view, the page hidden")
+check(wv.cards[1].lab:GetText() == "Mechanical Repair Kit" and wv.cards[1].val:GetText() == "About 30 a day",
+  "the item's card (got " .. tostring(wv.cards[1].lab:GetText()) .. " / " .. tostring(wv.cards[1].val:GetText()) .. ")")
+check(wv.cards[2].lab:GetText() == "Craftsman's Writ: Mechanical Repair Kit" and wv.cards[2].val:GetText() == "About 3 a day",
+  "the writ's card")
+check(wv.cards[1].sub[1]:GetText() == "Typical " .. MW.Money(3000) .. ", 5 listed.", "the item's price and listed (got " .. tostring(wv.cards[1].sub[1]:GetText()) .. ")")
+check(wv.share:GetText() == "Writs take about 1 in 9 of its sales.", "the share line (got " .. tostring(wv.share:GetText()) .. ")")
+check(wv.bars[1]:IsShown() and wv.bars[2]:IsShown() and not wv.empty[1]:IsShown(), "both sides' 3-hour bars")
+check(wv.bars[1].bars[16]:IsShown() and wv.bars[1].vals[16]:GetText() ~= "", "the item's bars drawn")
+check(wv.bars[2].points[1][3] < wv.bars[1].points[1][3], "the writ's under the item's")
+MW.Charts.Show(264090)
+check(wv:IsShown() and cf.writBtn.on and wv.cards[1].lab:GetText() == "Mechanical Repair Kit", "the writ's page opens on it too, item first")
+MW.Charts.Show(14047)
+check(not cf.writBtn:IsShown() and not wv:IsShown() and MW.Charts.pg:IsShown(), "no writ: no button, the week")
+check(cf.title.boxW == 560 - 208, "the title its full width again")
+MW.Charts.Show(11590)
+check(wv:IsShown(), "the next writ's page: the Writ view again")
+cf.weekBtn:Click()
+check(not wv:IsShown() and MW.Charts.pg:IsShown() and not cf.writBtn.on, "Week: back to the page")
+FORGE[11590].hrs = 1
+MW.Charts.Show(11590, nil, "writ")
+check(wv.cards[1].val:GetText() == "Not counted yet" and wv.share:GetText() == "Not enough counted yet to compare.", "too few hours: says so")
+FORGE[11590].hrs = 20
+MW.Charts.Show(11590, nil, "week")
+
 -- the page's title: the icon before the name
 MW.Charts.Show(4363, nil, "week")
 check(_G.MarketwrightCharts.title.text == "|T134481:12|t Copper Modulator", "the page's title: the Faire's icon, then the name (got " .. tostring(_G.MarketwrightCharts.title.text) .. ")")

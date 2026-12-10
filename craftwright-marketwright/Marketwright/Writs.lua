@@ -8,6 +8,8 @@
 --   Marketwright.Writs.Has(id)       true when a writ wants the item
 --   Marketwright.Writs.WritFor(id)   the item number of the writ that wants it, when known
 --   Marketwright.Writs.Wants(id)     for a writ: the name of the item it wants, and that item's number when known
+--   Marketwright.Writs.Pair(id)      item id, writ id: an item and its writ from either one (the page's Writ view)
+--   Marketwright.Writs.Share(a, b)   how much of an item's sales (a a day) its writ's (b a day) take, in words
 --
 -- Each writ wants 1 (W.EACH): Foreverwiki's list (updated 1 Dec 2026) gives 1 for every "Craftsman's Writ: X", and
 -- ForeverDB's player-seen quests say "requesting 1" (Explosive Sheep, Unstable Trigger). Its 24 "Craftsman's Writ -
@@ -183,7 +185,29 @@ function W.Wants(id)
   local want = name and name:sub(1, #PREFIX) == PREFIX and name:sub(#PREFIX + 1)
   if not (want and W.NAMES[want]) then return nil end
   for i in pairs(W.IDS) do if NameOf(i) == want then return want, i end end
+  local d = MW.Flips and MW.Flips.DB and MW.Flips.DB()
+  for i, n in pairs(d and d.names or {}) do if n == want then return want, tonumber(i) end end
   return want
+end
+
+-- An item and its writ, from either side's id: item id, writ id (either nil when not known). nil without a writ.
+function W.Pair(id)
+  id = tonumber(id)
+  if not id then return nil end
+  local want, wid = W.Wants(id)
+  if want then return wid, id end
+  if W.Has(id) then return id, W.WritFor(id) end
+  return nil
+end
+
+-- How much of an item's sales its writ takes, each wanting 1: "Writs take about 1 in 9 of its sales.", or the writ
+-- selling more than the item: crafted, not bought. nil without both sales figures.
+function W.Share(itemSold, writSold)
+  if not (itemSold and writSold) or writSold <= 0 then return nil end
+  if itemSold <= 0 or writSold >= itemSold then return "Its writ sells more than it does: most are crafted, not bought." end
+  local n = math.floor(itemSold / writSold + 0.5)
+  if n <= 1 then return "Writs take about all of its sales." end
+  return "Writs take about 1 in " .. MW.Commas(n) .. " of its sales."
 end
 
 -- an item's price and sales, the Forge's: "12s 50c, about 3 sold a day", "12s 50c, 4 listed", or nil
