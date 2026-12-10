@@ -178,7 +178,7 @@ function WR.Render()
   local list = wf.list or {}
   local filled = 0
   for _, r in ipairs(list) do if r.cost then filled = filled + 1 end end
-  Kit.Fit(wf.sub, #list .. " writs, each wants 1. Cheapest to fill first: green is the cheaper way.")
+  Kit.Fit(wf.sub, #list .. " writs, 1 each. Cheapest to fill first: green is the cheaper way.")
   for i, b in ipairs(wf.rows) do
     local r = list[i + WR.offset]
     b.row = r
