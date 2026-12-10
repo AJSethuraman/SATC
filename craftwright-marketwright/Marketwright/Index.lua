@@ -499,6 +499,8 @@ function X.ItemName(id)
   return name
 end
 local ItemName = X.ItemName
+-- a flag's icon before the name (MW.Flags.Mark): the Darkmoon Faire takes it, a writ asks for it
+local function Marked(id) return (MW.Flags and MW.Flags.Mark(id) or "") .. (ItemName(id) or "") end
 
 ---------------------------------------------------------------------------------------------------------------------
 -- The window
@@ -1136,7 +1138,7 @@ local function DrawSectors(p, d)
   local entries = {}
   for _, g in ipairs(list) do
     entries[#entries + 1] = {
-      cells = { name = { (ItemName(g.id) or "") .. ((a or fl) and ("  " .. Paint(g.sec, T.faint)) or "") },
+      cells = { name = { Marked(g.id) .. ((a or fl) and ("  " .. Paint(g.sec, T.faint)) or "") },
                 now = { MW.Money(g.now), (g.path and g.path.lone and not g.searched) and T.warn or T.dim }, p = { X.PctText(g.p), Tone(g.p) }, sold = { X.Many(g.sold), T.dim },
                 cover = { X.Many(g.listed) .. " · " .. X.Span(g.cover), CoverTone(g.cover) },
                 why = { g.why or "-", tone = SIGNAL_TONE[g.why] } },
@@ -1507,7 +1509,7 @@ local function DrawMovers(p, d)
   for _, g in ipairs(list) do
     local lTone = not g.lp and T.dim or Under(g.lp, X.SUPPLY_MOVE) and T.good or Over(g.lp, X.SUPPLY_MOVE) and T.blue or T.faint
     entries[#entries + 1] = {
-      cells = { name = { ItemName(g.id), T.text, g.sec .. " · " .. X.Many(g.sold) .. " a day" },
+      cells = { name = { Marked(g.id), T.text, g.sec .. " · " .. X.Many(g.sold) .. " a day" },
                 p = { MW.Money(g.now) .. " " .. Paint(X.PctText(g.p), Tone(g.p)), T.text, "yday " .. (g.was and MW.Money(g.was) or "-") },
                 lp = { X.Many(g.listed) .. " " .. Paint(X.PctText(g.lp), lTone), T.text, "yday " .. X.Many(g.ly) },
                 sold = { X.Many(g.sold), T.dim },

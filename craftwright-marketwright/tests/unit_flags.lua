@@ -128,13 +128,13 @@ local sp = X.Frame().panels.sectors
 check(chip(sp.flagChips, "Darkmoon Faire") and chip(sp.flagChips, "Craftsman's Writ"), "a chip for each flag")
 chip(sp.flagChips, "Darkmoon Faire"):Click()
 check(sp.head.title.text == "Darkmoon Faire" and chip(sp.flagChips, "Darkmoon Faire").on, "the Faire's list, its chip on")
-check(clean(rowsOf(sp.goods, "name")) == "Dreamfoil  Herb,Copper Modulator  Parts,Green Iron Bracers  Armor",
+check(clean(rowsOf(sp.goods, "name")) == "|T134481:12|t Dreamfoil  Herb,|T134481:12|t Copper Modulator  Parts,|T134481:12|t Green Iron Bracers  Armor",
   "most gold a day first, each with its kind (got " .. clean(rowsOf(sp.goods, "name")) .. ")")
 check(sp.head.say.text:find("^On till Sun 13 Dec%."), "its line: on till Sunday (got " .. tostring(sp.head.say.text) .. ")")
 sp.goods.rows[3].scripts.OnClick(sp.goods.rows[3])
 check(X.st.sectors.item == 3835 and sp.card:IsShown(), "the bracers' card opens")
 chip(sp.flagChips, "Craftsman's Writ"):Click()
-check(clean(rowsOf(sp.goods, "name")) == "Advanced Target Dummy  Devices,Runecloth Bag  Container", "the writs' list (got " .. clean(rowsOf(sp.goods, "name")) .. ")")
+check(clean(rowsOf(sp.goods, "name")) == "|T134943:12|t Advanced Target Dummy  Devices,|T134943:12|t Runecloth Bag  Container", "the writs' list (got " .. clean(rowsOf(sp.goods, "name")) .. ")")
 check(not chip(sp.flagChips, "Darkmoon Faire").on, "one list at a time")
 chip(sp.chips, "Short supply"):Click()
 check(not chip(sp.flagChips, "Craftsman's Writ").on and sp.head.title.text == "Short supply", "an ask chip takes over")
@@ -142,6 +142,85 @@ chip(sp.chips, "Short supply"):Click()
 chip(sp.flagChips, "Craftsman's Writ"):Click()
 chip(sp.flagChips, "Craftsman's Writ"):Click()
 check(not chip(sp.flagChips, "Craftsman's Writ").on and X.st.sectors.q == nil, "again: off, back to the sector")
+
+-- the page's title: the icon before the name
+MW.Charts.Show(4363, nil, "week")
+check(_G.MarketwrightCharts.title.text == "|T134481:12|t Copper Modulator", "the page's title: the Faire's icon, then the name (got " .. tostring(_G.MarketwrightCharts.title.text) .. ")")
+MW.Charts.Show(14047, nil, "week")
+check(_G.MarketwrightCharts.title.text == "Runecloth", "no flag: the name alone")
+check(G.Mark(14047) == "" and G.Mark(11590) == "|T134481:12|t ", "Mark: the first flag's icon, or nothing")
+
+-- on the items themselves: a badge in the corner of the item's icon
+local function Fake()
+  local f = { tex = nil }
+  function f:CreateTexture()
+    local x = { shown = true, points = {} }
+    function x:SetSize(w, h) self.w, self.h = w, h end
+    function x:ClearAllPoints() self.points = {} end
+    function x:SetPoint(...) self.points[#self.points + 1] = { ... } end
+    function x:SetTexture(v) self.tex = v end
+    function x:Show() self.shown = true end
+    function x:Hide() self.shown = false end
+    f.made = (f.made or 0) + 1
+    return x
+  end
+  return f
+end
+-- bags: each bag frame's UpdateItems, hooked
+local slots = { [0] = { [1] = 4363, [2] = 14047, [3] = 4392 } }
+C_Container.GetContainerItemID = function(b, s) return slots[b] and slots[b][s] end
+local buttons = {}
+for s = 1, 3 do local b = Fake() b.bag, b.slot = 0, s function b:GetBagID() return self.bag end function b:GetID() return self.slot end buttons[s] = b end
+local hooks = {}
+hooksecurefunc = function(t, name, fn) local real = t[name] hooks[#hooks + 1] = name t[name] = function(...) local r = real(...) fn(...) return r end end
+ContainerFrameCombinedBags = { UpdateItems = function() end,
+  EnumerateValidItems = function() local i = 0 return function() i = i + 1 if buttons[i] then return i, buttons[i] end end end }
+ContainerFrame1 = { UpdateItems = function() end, EnumerateValidItems = ContainerFrameCombinedBags.EnumerateValidItems }
+G.HookBags()
+G.HookBags()
+check(#hooks == 2, "each bag frame hooked once (got " .. #hooks .. ")")
+ContainerFrameCombinedBags:UpdateItems()
+check(buttons[1].mwFlag and buttons[1].mwFlag.shown and buttons[1].mwFlag.tex == 134481, "Copper Modulator in the bag: the ticket in its corner")
+check(buttons[1].mwFlag.w == G.BADGE and buttons[1].mwFlag.points[1][1] == "TOPLEFT", "in the top left, " .. G.BADGE .. " across")
+check(not buttons[2].mwFlag, "Runecloth: nothing")
+check(buttons[3].mwFlag.tex == 134943, "Advanced Target Dummy: a writ's")
+-- the slot changes: Runecloth where the modulator was
+slots[0][1] = 14047
+ContainerFrame1:UpdateItems()
+check(not buttons[1].mwFlag.shown, "the slot's item changed: the badge goes")
+slots[0][1] = 13463
+ContainerFrame1:UpdateItems()
+check(buttons[1].mwFlag.shown and buttons[1].made == 1, "back: the same badge shown again, not another made")
+slots[0][1] = nil
+ContainerFrame1:UpdateItems()
+check(not buttons[1].mwFlag.shown, "an empty slot: none")
+
+-- the auction house's browse list: each row as shown, on its item icon
+local rows = {}
+local function Row(id) local r = Fake() r.cells = { { }, { Icon = { "icon" } } } r.rowData = id and { itemKey = { itemID = id } } return r end
+local cbs = {}
+ScrollBoxListMixin = { Event = { OnInitializedFrame = "init", OnDataRangeChanged = "range" } }
+local box = { RegisterCallback = function(self, e, fn, owner) cbs[e] = fn end,
+              ForEachFrame = function(self, fn) for _, r in ipairs(rows) do fn(r) end end }
+AuctionHouseFrame = { BrowseResultsFrame = { ItemList = { ScrollBox = box } } }
+G.HookAH()
+check(cbs.init and cbs.range, "hooked: rows as they're set up, and when the list moves")
+rows[1], rows[2] = Row(9313), Row(1178)
+cbs.init(nil, rows[1])
+check(rows[1].mwFlag.shown and rows[1].mwFlag.tex == 134481 and rows[1].mwFlag.points[1][2] == rows[1].cells[2].Icon,
+  "Green Firework's row: the ticket on its item icon")
+cbs.range()
+check(not rows[2].mwFlag, "Explosive Rocket's row: nothing")
+rows[1].rowData = { itemKey = { itemID = 1178 } }
+cbs.range()
+check(not rows[1].mwFlag.shown, "a row reused for another item: its badge goes")
+rows[1].rowData = nil
+cbs.range()
+check(not rows[1].mwFlag.shown, "a row with no data yet: none")
+G.ahHooked = nil
+AuctionHouseFrame = nil
+G.HookAH()
+check(not G.ahHooked, "no auction house yet: waits")
 
 if fails > 0 then error(fails .. " check(s) failed") end
 print("Flags: OK")

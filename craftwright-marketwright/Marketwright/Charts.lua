@@ -2002,7 +2002,7 @@ function C.Show(id, opts, mode)
   Place(opts.anchor)
   C.PageShown(true)
   cf.weekBtn:SetOn(mode == "week") cf.dayBtn:SetOn(mode == "days") cf.tableBtn:SetOn(mode == "table")
-  Fit(cf.title, ItemName(id) or ("Item " .. id))
+  Fit(cf.title, (MW.Flags and MW.Flags.Mark(id) or "") .. (ItemName(id) or ("Item " .. id)))
   local y = -42
   -- its flags (MW.Flags): the Darkmoon Faire takes it, a Craftsman's Writ asks for it
   local line1 = opts.line1
