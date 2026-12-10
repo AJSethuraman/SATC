@@ -2480,7 +2480,7 @@ local function MoneyTip(self)
   end
   if row.learn and not row.blocked then
     local src, how = row.learn.src or {}, nil
-    if src.kind == "trainer" then how = "at a trainer" .. (src.estimate and " (about)" or "")
+    if src.kind == "trainer" then how = "at a trainer" .. (src.estimate and " (est.)" or "")
     elseif src.kind == "item" then
       how = CW.ItemName(src.item) .. (src.held and ", in your bags" or (src.from == "auction" and ", on the auction house" or ", from a vendor"))
     else how = "on its own" end
