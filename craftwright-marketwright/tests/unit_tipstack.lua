@@ -1,5 +1,5 @@
--- Shift over an item: its tooltip adds what the stack comes to at the price shown (MW.TipStack). The owner, 10 Dec
--- 2026: "if you hold shift over a tool tip it will show how much the stack is (so the prices * stack #)".
+-- A stackable item's tooltip adds what the stack comes to at the price shown (MW.TipStack). The owner, 10 Dec 2026:
+-- "just add stack of 3 if it is a stackable item, no need to do the shift thing".
 dofile(TEST_ROOT .. "/stubs.lua")
 time = time or os.time
 local fails = 0
@@ -34,18 +34,17 @@ local function Tip(id, name)
   return table.concat(tip, "\n")
 end
 
-local t = Tip(14047, "Runecloth")
-check(t:find("Price |", 1, true) and not t:find("Stack of", 1, true), "no Shift: no stack row (got " .. t .. ")")
-SHIFT = true
-t = Tip(14047, "Runecloth")
 local price = select(3, MW.Item(14047))
-check(t:find("  Stack of 20 | " .. MW.Money(price * 20), 1, true), "Shift: a full stack of 20 at the price shown (got " .. t .. ")")
+local function plain(s) return (s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+local t = Tip(14047, "Runecloth")
+check(plain(t):find("  Stack of 20 | " .. MW.Money(price * 20), 1, true), "a full stack of 20 at the price shown, no Shift (got " .. t .. ")")
 check(t:find("Stack of", 1, true) > t:find("Price |", 1, true), "under the price")
+check(t:find("|cffc7c7cfs|r", 1, true), "the coins in their colours")
 -- the stack hovered in your bags
 BAGS[0] = BAGS[0] or {}
 BAGS[0][3] = { itemID = 14047, stackCount = 7 }
 owner = { GetBagID = function() return 0 end, GetID = function() return 3 end }
-t = Tip(14047, "Runecloth")
+t = plain(Tip(14047, "Runecloth"))
 check(t:find("  Stack of 7 | " .. MW.Money(price * 7), 1, true), "your stack of 7 (got " .. t .. ")")
 BAGS[0][3] = { itemID = 2589, stackCount = 7 }
 t = Tip(14047, "Runecloth")
@@ -61,25 +60,9 @@ t = Tip(14047, "Runecloth")
 check(not t:find("Stack of", 1, true), "off: no row")
 SlashCmdList.MARKETWRIGHT("stack")
 check(MarketwrightDB.tipStack ~= false, "/mw stack: on again")
-
--- pressing Shift over an item shows the tooltip again
-local refreshed = 0
-GameTooltip.RefreshData = function() refreshed = refreshed + 1 end
-local shown = GameTooltip.IsShown
-GameTooltip.IsShown = function() return true end
-FireEvent("MODIFIER_STATE_CHANGED", "LSHIFT", 1)
-check(refreshed == 1, "Shift down: the tooltip again")
-FireEvent("MODIFIER_STATE_CHANGED", "LCTRL", 1)
-check(refreshed == 1, "Ctrl: nothing")
-MarketwrightDB.tipStack = false
-FireEvent("MODIFIER_STATE_CHANGED", "RSHIFT", 0)
-check(refreshed == 1, "turned off: nothing")
-MarketwrightDB.tipStack = nil
-GameTooltip.IsShown = function() return false end
-FireEvent("MODIFIER_STATE_CHANGED", "RSHIFT", 0)
-check(refreshed == 1, "no tooltip up: nothing")
-GameTooltip.IsShown = shown
-GameTooltip.RefreshData = nil
+-- coins: each letter in its colour
+check(MW.CoinMoney(123456) == "12|cffffd700g|r 34|cffc7c7cfs|r", "gold and silver (got " .. MW.CoinMoney(123456) .. ")")
+check(MW.CoinMoney(1234567) == "123|cffffd700g|r", "over 100g: gold only")
 
 -- the setting
 MW.Settings = MW.Settings

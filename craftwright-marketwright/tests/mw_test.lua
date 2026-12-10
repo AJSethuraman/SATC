@@ -144,14 +144,20 @@ end
 if hook then hook(fakeTip) end
 for _, l in ipairs(tip) do print("   tooltip: " .. l) end
 check(tip[2] and tip[2]:find("^Marketwright | scanned"), "tooltip heading (got " .. tostring(tip[2]) .. ")")
-check(tip[3] == "  Price | 21c  (20 listed)", "price (got " .. tostring(tip[3]) .. ")")
-check(tip[4] and tip[4]:find("^  Sells | about %d+ a day$"), "sells (got " .. tostring(tip[4]) .. ")")
+-- colour codes taken out: the coins' and the grey side note's
+local function plain(s) return s and (s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+check(plain(tip[3]) == "  Price | 21c  (20 listed)", "price (got " .. tostring(tip[3]) .. ")")
+check(tip[3]:find("21|cffeda55fc|r", 1, true) and tip[3]:find("|cff9a9a9e(20 listed)|r", 1, true), "the c in copper's colour, the note grey")
+local sells
+for _, l in ipairs(tip) do if l:find("^  Sells | about %d+ a day$") then sells = true end end
+check(sells, "sells (got " .. table.concat(tip, " / ") .. ")")
+for _, l in ipairs(tip) do check(not l:find("Watched", 1, true), "no Watched line") end
 -- one cheap listing well under the rest: the typical price, and the lowest beside it
 MW.NoteSearch(5555, { { price = 10, qty = 1 }, { price = 100, qty = 50 } })
 tip = {}
 fakeTip.GetItem = function() return "Bait", "|Hitem:5555::|h[Bait]|h" end
 hook(fakeTip)
-check(tip[3] == "  Price | 1s  (51 listed, lowest 10c)", "typical with the lowest beside it (got " .. tostring(tip[3]) .. ")")
+check(plain(tip[3]) == "  Price | 1s  (51 listed, lowest 10c)", "typical with the lowest beside it (got " .. tostring(tip[3]) .. ")")
 -- rows another add-on adds (Craftwright's craft cost): last, under ours; and alone for an item no scan has seen
 MW.OnTip(function(id) if id == 5555 or id == 7777 then return { { "Craft", "3c in materials", "good" } } end end)
 MW.OnTip(function() error("a broken one shows nothing and stops nothing") end)
@@ -178,21 +184,18 @@ fakeTip.GetItem = function() return "Linen Cloth", "|Hitem:2589::|h[Linen Cloth]
 hook(fakeTip)
 local function line(t) for _, l in ipairs(tip) do if l == t then return true end end return false end
 -- the Forge's figure is the "Sells" line now (MW.SoldPerDay), how long it watched under it
-check(line("  Sells | about 412 a day") and line("  Watched | 32 hours, mostly estimated"), "the Forge's count (got " .. table.concat(tip, " / ") .. ")")
+check(line("  Sells | about 412 a day"), "the Forge's count (got " .. table.concat(tip, " / ") .. ")")
+for _, l in ipairs(tip) do check(not l:find("Watched", 1, true), "the hours watched: not said (the owner: \"no need to list watched there\")") end
 check(line("  Re-posted | 11 times") and line("  Taken down | 1 time"), "re-posted and taken down")
 -- hours of it your searches looked through: said from half an hour up
 tip = {}
 fakeTip.GetItem = function() return "Thick Spider's Silk", "|Hitem:5557::|h[Thick Spider's Silk]|h" end
 hook(fakeTip)
-check(line("  Sells | about 812 a day") and line("  Watched | 14 hours, 7.2 of them by search"), "the searched hours (got " .. table.concat(tip, " / ") .. ")")
-tip = {}
-fakeTip.GetItem = function() return "Barely Searched", "|Hitem:5558::|h[Barely Searched]|h" end
-hook(fakeTip)
-check(line("  Watched | 12 hours"), "under half an hour searched: not said (got " .. table.concat(tip, " / ") .. ")")
+check(line("  Sells | about 812 a day"), "searched: the sales (got " .. table.concat(tip, " / ") .. ")")
 tip = {}
 fakeTip.GetItem = function() return "Bait", "|Hitem:5555::|h[Bait]|h" end
 hook(fakeTip)
-check(line("  Sells | about 0.3 a day") and line("  Watched | 2 hours") and not line("  Re-posted | 0 times"), "a little, a day: no lines for none (got " .. table.concat(tip, " / ") .. ")")
+check(line("  Sells | about 0.3 a day") and not line("  Re-posted | 0 times"), "a little, a day: no lines for none (got " .. table.concat(tip, " / ") .. ")")
 MW.Brain = { markets = { [MW.MarketKey()] = { [5555] = { sold = 5, days = 0 } } } }
 tip = {}
 hook(fakeTip)

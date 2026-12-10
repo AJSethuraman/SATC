@@ -128,9 +128,9 @@ local function Build()
   win.hp = check("Keep Hammerprice's tooltip too", function() return DB().keepHammerprice end,
     function(v) if (DB().keepHammerprice and true or false) ~= v then Run("hp") end end, "Hammerprice's tooltip too",
     { "Both tooltips, one under the other. /mw hp" })
-  win.stack = check("Hold Shift for a stack's price", function() return DB().tipStack ~= false end,
+  win.stack = check("Show a stack's price", function() return DB().tipStack ~= false end,
     function(v) if (DB().tipStack ~= false) ~= v then Run("stack") end end, "A stack's price",
-    { "Hold Shift over an item: what the stack comes to at its price. The stack in your bags, else a full one. /mw stack" })
+    { "What the stack comes to at its price: the stack in your bags, else a full one. /mw stack" })
   y = y - 6
 
   section("Guild")

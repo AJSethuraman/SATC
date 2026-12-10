@@ -128,6 +128,14 @@ function MW.Money(c)
   return k .. "c"
 end
 
+-- Money with its g, s and c in the coins' colours, for tooltips: "23g 50s" with a gold g and a silver s.
+MW.COIN = { g = "ffd700", s = "c7c7cf", c = "eda55f" }
+function MW.CoinMoney(c)
+  return (MW.Money(c):gsub("(%d)([gsc])", function(d, u) return d .. "|cff" .. MW.COIN[u] .. u .. "|r" end))
+end
+-- A side note in a tooltip value, grey: "(20 listed)"
+function MW.Grey(s) return "|cff9a9a9e" .. s .. "|r" end
+
 local function Ago(t)
   local d = math.max(0, Now() - t)
   if d < 90 then return "just now" end
@@ -1906,7 +1914,10 @@ MW.ReadScan = ReadScan
 -- Item tooltips: lowest, typical, how many sell a day. In place of Hammerprice's (its own setting is left as it was:
 -- it's switched off only while Marketwright runs, and back before the game saves).
 
-local LABEL, VALUE, MUTED = { 0.42, 0.78, 1 }, { 0.92, 0.92, 0.92 }, { 0.6, 0.6, 0.62 }
+-- The heading blue; each row's name gold, its value white, a side note grey (the owner, 10 Dec 2026: "add some colors
+-- to the text to make it more readable"); sales a day green.
+local LABEL, VALUE, MUTED = { 0.42, 0.78, 1 }, { 1, 1, 1 }, { 0.6, 0.6, 0.62 }
+local NAME, SELLS = { 1, 0.82, 0.3 }, { 0.45, 0.85, 0.45 }
 
 -- Rows another add-on adds under Marketwright's (Craftwright: what it costs to craft). fn(id) -> { { left, right,
 -- tone } }, tone "good", "warn" or "dim". They show even for an item no scan has seen.
@@ -1924,11 +1935,12 @@ local function ExtraRows(id)
   return out
 end
 
--- Shift held: what a stack comes to at the price shown. The owner, 10 Dec 2026: "if you hold shift over a tool tip
--- it will show how much the stack is (so the prices * stack #)". The stack hovered in your bags, else a full stack;
--- nothing for an item that doesn't stack. On unless turned off (/mw stack).
+-- What a stack comes to at the price shown. The owner, 10 Dec 2026: "if you hold shift over a tool tip it will show
+-- how much the stack is (so the prices * stack #)", then "just add stack of 3 if it is a stackable item, no need to do
+-- the shift thing". The stack hovered in your bags, else a full stack; nothing for an item that doesn't stack. On
+-- unless turned off (/mw stack).
 function MW.TipStack(tt, id)
-  if DB.tipStack == false or not (IsShiftKeyDown and IsShiftKeyDown()) then return nil end
+  if DB.tipStack == false then return nil end
   local n
   local owner = tt and tt.GetOwner and tt:GetOwner()
   if owner and owner.GetBagID and owner.GetID and C_Container and C_Container.GetContainerItemInfo then
@@ -1947,7 +1959,7 @@ local function TooltipLines(tt, id)
   if not (DB and DB.tooltip and id and MW.On()) then return end
   local function row(left, right, c)
     c = c or VALUE
-    tt:AddDoubleLine("  " .. left, right, MUTED[1], MUTED[2], MUTED[3], c[1], c[2], c[3])
+    tt:AddDoubleLine("  " .. left, right, NAME[1], NAME[2], NAME[3], c[1], c[2], c[3])
   end
   local extra = ExtraRows(id)
   local function Extra() for _, r in ipairs(extra) do row(r[1], r[2], TONE[r[3]] or VALUE) end end
@@ -1982,13 +1994,13 @@ local function TooltipLines(tt, id)
   if low then
     local note = Commas(listed) .. " listed"
     if typical and low < typical * 0.9 then note = note .. ", lowest " .. MW.Money(low) end
-    row("Price", MW.Money(typical or low) .. "  (" .. note .. ")")
+    row("Price", MW.CoinMoney(typical or low) .. "  " .. MW.Grey("(" .. note .. ")"))
   else
     row("Price", "none listed" .. (typical and ("  (usually " .. MW.Money(typical)
       .. (seenAt and (", seen " .. Ago(seenAt)) or "") .. ")") or ""), MUTED)
   end
   local stack = (typical or low) and MW.TipStack(tt, id)
-  if stack then row("Stack of " .. Commas(stack), MW.Money(math.floor((typical or low) * stack + 0.5))) end
+  if stack then row("Stack of " .. Commas(stack), MW.CoinMoney(math.floor((typical or low) * stack + 0.5))) end
   -- its floor bought out a moment ago, the price still up (MW.History.Reset)
   local out = MW.History and MW.History.Reset and MW.History.Reset(id)
   if out then row("Bought out", Ago(out.t) .. ": " .. Commas(out.gone) .. " at " .. MW.Money(out.from), TONE.warn) end
@@ -2001,18 +2013,14 @@ local function TooltipLines(tt, id)
   -- sales: the Forge's once it has figures for this house (MW.SoldPerDay), one fact a line
   local forge = MW.ForgeItems()
   if forge then
-    local sold, hrs, est = MW.ForgeSold(id)
+    local sold, hrs = MW.ForgeSold(id)
     local function H(h)
       local s = h >= 10 and tostring(math.floor(h + 0.5)) or ("%.1f"):format(h):gsub("%.0$", "")
       return s .. (s == "1" and " hour" or " hours")
     end
     if sold then
-      row("Sells", sold > 0 and aDay(sold) or "none seen", sold >= 0.05 and VALUE or MUTED)
-      -- the hours of it your searches of the item looked through, a few minutes apart: those count every sale, where
-      -- two full scans 15 minutes apart miss what was posted and bought between them (the Forge's hrs_srch)
-      local srch = type(forge[id]) == "table" and tonumber(forge[id].hrs_srch) or 0
-      local bySearch = srch >= 0.5 and (", " .. (H(srch):gsub(" hours?$", "")) .. " of them by search") or ""
-      row("Watched", H(hrs) .. bySearch .. ((est or 0) >= 0.5 and ", mostly estimated" or ""), MUTED)
+      -- the hours watched aren't said: the owner, 10 Dec 2026, "no need to list watched there"
+      row("Sells", sold > 0 and aDay(sold) or "none seen", sold >= 0.05 and SELLS or MUTED)
     elseif (hrs or 0) > 0 then
       -- under MW.FORGE_HRS: minutes scaled to a day are noise (20 gone in 6 min is not 4,800 a day)
       row("Sells", "watched " .. H(hrs) .. " so far", MUTED)
@@ -2023,7 +2031,7 @@ local function TooltipLines(tt, id)
       if (tonumber(b.takedowns) or 0) > 0 then row("Taken down", b.takedowns .. (b.takedowns == 1 and " time" or " times")) end
     end
   elseif perDay then
-    row("Sells", perDay > 0 and aDay(perDay) or "none in your scans", perDay >= 0.05 and VALUE or MUTED)
+    row("Sells", perDay > 0 and aDay(perDay) or "none in your scans", perDay >= 0.05 and SELLS or MUTED)
   end
   Extra()
 end
@@ -2077,17 +2085,6 @@ ev:SetScript("OnEvent", function(_, event, ...)
     local ok, err = pcall(fn, ...)
     if not ok then Log("%s error: %s", event, tostring(err)) if MW.Caught then MW.Caught(err, event) end end
   end
-end)
-
--- Shift pressed or let go over an item: its tooltip again, with or without the stack's price (MW.TipStack)
-On("MODIFIER_STATE_CHANGED", function(key)
-  if not (key == "LSHIFT" or key == "RSHIFT") or not (DB and DB.tooltip and DB.tipStack ~= false) then return end
-  local tt = GameTooltip
-  if not (tt and tt.IsShown and tt:IsShown()) then return end
-  if tt.RefreshData then pcall(tt.RefreshData, tt) return end
-  local owner = tt.GetOwner and tt:GetOwner()
-  local enter = owner and owner.GetScript and owner:GetScript("OnEnter")
-  if enter then pcall(enter, owner) end
 end)
 
 On("ADDON_LOADED", function(name)
@@ -2480,7 +2477,7 @@ SlashCmdList.MARKETWRIGHT = function(msg)
     Say("tooltip: " .. (DB.tooltip and "on, in place of Hammerprice's" or "off, Hammerprice's back"))
   elseif msg == "stack" then
     DB.tipStack = DB.tipStack == false
-    Say("Shift for a stack's price: " .. (DB.tipStack ~= false and "on" or "off"))
+    Say("a stack's price in tooltips: " .. (DB.tipStack ~= false and "on" or "off"))
   elseif msg == "hp" then
     DB.keepHammerprice = not DB.keepHammerprice
     QuietHammerprice()
