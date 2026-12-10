@@ -5,8 +5,9 @@
 --
 --   Marketwright.Flags.Add(f)     a flag: { key, name, icon = an item whose icon it shows, Has(id) -> true or nil,
 --                                 Tip(id) -> the tooltip's right side, Line(id) -> the page's line, hot = function()
---                                 true while it's on (the tooltip row goes orange), Head() -> its list's line in the
---                                 market window }
+--                                 true while it's on (the tooltip row goes orange; given the item), Head() -> its
+--                                 list's line in the market window, and for a flag whose items differ (holidays)
+--                                 IconFor(id) and NameFor(id) }
 --   Marketwright.Flags.Of(id)     the flags an item has, in the order added
 --   Marketwright.Flags.Icon(f)    "|T...|t" for its icon, "" while the game hasn't the item
 --   Marketwright.Flags.Line(id)   the page's line: every flag's, icon first, joined with " · "; nil without a flag
@@ -29,9 +30,12 @@ function G.Of(id)
 end
 
 G.ICON = 14
-function G.Icon(f, size)
+-- a flag's icon, or for one item its own (f.IconFor(id): a holiday's)
+local function IconItem(f, id) return (id and f.IconFor and f.IconFor(id)) or f.icon end
+function G.Icon(f, size, id)
   local get = (C_Item and C_Item.GetItemIconByID) or rawget(_G, "GetItemIcon")
-  local tex = f.icon and get and get(f.icon)
+  local icon = IconItem(f, id)
+  local tex = icon and get and get(icon)
   return tex and ("|T" .. tex .. ":" .. (size or G.ICON) .. "|t") or ""
 end
 
@@ -41,7 +45,7 @@ function G.Line(id)
   local bits = {}
   for _, f in ipairs(G.Of(id)) do
     local line = f.Line and f.Line(id)
-    if line then bits[#bits + 1] = Join(G.Icon(f), line) end
+    if line then bits[#bits + 1] = Join(G.Icon(f, nil, id), line) end
   end
   return #bits > 0 and table.concat(bits, " · ") or nil
 end
@@ -51,7 +55,8 @@ MW.OnTip(function(id)
   local rows = {}
   for _, f in ipairs(G.Of(id)) do
     local right = f.Tip and f.Tip(id)
-    if right then rows[#rows + 1] = { Join(G.Icon(f), f.name), right, (f.hot and f.hot()) and "warn" or "dim" } end
+    local name = f.NameFor and f.NameFor(id) or f.name
+    if right then rows[#rows + 1] = { Join(G.Icon(f, nil, id), name), right, (f.hot and f.hot(id)) and "warn" or "dim" } end
   end
   return rows
 end)
@@ -70,12 +75,13 @@ G.BADGE = 14
 function G.IconOf(id)
   local f = id and G.Of(id)[1]
   local get = (C_Item and C_Item.GetItemIconByID) or rawget(_G, "GetItemIcon")
-  return f and f.icon and get and get(f.icon) or nil
+  local icon = f and IconItem(f, id)
+  return icon and get and get(icon) or nil
 end
 
 function G.Mark(id)
   local f = id and G.Of(id)[1]
-  local icon = f and G.Icon(f, 12) or ""
+  local icon = f and G.Icon(f, 12, id) or ""
   return icon ~= "" and (icon .. " ") or ""
 end
 

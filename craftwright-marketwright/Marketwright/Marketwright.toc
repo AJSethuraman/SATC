@@ -24,6 +24,7 @@ History.lua
 Flags.lua
 Faire.lua
 Writs.lua
+Holidays.lua
 Repair.lua
 Charts.lua
 Index.lua
