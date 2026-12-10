@@ -9,6 +9,8 @@
 --            against yesterday's, times what sells a day. Needs Craftwright (its book of recipes). By profession, the
 --            way goods go by sector: each one's gold a day, its change, widening and narrowing, and its best. Click a
 --            profession for its chains, a chain for what each material costs and its signal.
+--            Flags list everything the Darkmoon Faire takes, or a Craftsman's Writ asks for (Flags.lua), that the Forge
+--            has a price for: gear and slow sellers too, which aren't goods.
 --   Movers   top gainers and losers by gold volume (the change in price times the volume), split by signal, and what
 --            is in short supply.
 --
@@ -395,6 +397,20 @@ function X.Compute()
     end
   end
   table.sort(c.goods, function(a, b) if a.gold ~= b.gold then return a.gold > b.gold end return a.id < b.id end)
+  -- each flag's list (MW.Flags): every item it has that the Forge prices, whatever it trades or is
+  c.flagged = {}
+  if MW.Flags then
+    for id in pairs(items) do
+      for _, f in ipairs(MW.Flags.Of(id)) do
+        local g = Good(c, id)
+        if g then
+          c.flagged[f.key] = c.flagged[f.key] or {}
+          table.insert(c.flagged[f.key], g)
+          c.byId[id] = c.byId[id] or g
+        end
+      end
+    end
+  end
   c.sectors = {}
   for _, s in pairs(secs) do Close(s) c.sectors[#c.sectors + 1] = s end
   Close(c.all)
@@ -827,6 +843,10 @@ local SEC_ASK = {
     function(g) return g.cover and g.cover > X.OVER end, "cover", -1 },
 }
 local function AskOf(list, key) for _, a in ipairs(list) do if a[1] == key then return a end end end
+local function FlagOf(key)
+  if not (MW.Flags and key) then return nil end
+  for _, f in ipairs(MW.Flags.list) do if "flag:" .. f.key == key then return f end end
+end
 
 local function BuildSectors(p)
   local st = X.st.sectors
@@ -837,6 +857,15 @@ local function BuildSectors(p)
       st.item, st.off = nil, 0
       Draw()
     end, a[3])
+  end
+  -- a list per flag: the Darkmoon Faire's, the writs'
+  p.flagChips = Chips(p, "Lists")
+  for _, f in ipairs(MW.Flags and MW.Flags.list or {}) do
+    p.flagChips:Add("flag:" .. f.key, f.name, function(k)
+      if st.q == k then st.q, st.sort, st.dir = nil, "gold", -1 else st.q, st.sort, st.dir = k, "gold", -1 end
+      st.item, st.off = nil, 0
+      Draw()
+    end, "Everything on it the Forge has a price for.")
   end
   p.secs = Table(p, {
     { key = "name", label = "Sector", w = 120 },
@@ -1057,13 +1086,14 @@ end
 
 local function DrawSectors(p, d)
   local st = X.st.sectors
-  if st.sector and not AskOf(SEC_ASK, st.q) then
+  if st.sector and not AskOf(SEC_ASK, st.q) and not FlagOf(st.q) then
     local found = false
     for _, s in ipairs(d.sectors) do if s.name == st.sector then found = true end end
     if not found then st.sector = nil end
   end
   if not st.q and not st.sector then st.sector = d.sectors[1] and d.sectors[1].name end
   p.chips:Set(st.q)
+  p.flagChips:Set(st.q)
   local rows = {}
   for _, s in ipairs(d.sectors) do
     rows[#rows + 1] = {
@@ -1090,17 +1120,23 @@ local function DrawSectors(p, d)
     end
   end
   local a = AskOf(SEC_ASK, st.q)
+  local fl = FlagOf(st.q)
   local list = {}
-  for _, g in ipairs(d.goods) do
-    if a and a[4](g) or (not a and g.sec == st.sector) then list[#list + 1] = g end
+  if fl then
+    for _, g in ipairs(d.flagged and d.flagged[fl.key] or {}) do list[#list + 1] = g end
+  else
+    for _, g in ipairs(d.goods) do
+      if a and a[4](g) or (not a and g.sec == st.sector) then list[#list + 1] = g end
+    end
   end
   list = SortList(Named(list), st.sort, st.dir, function(g) return ItemName(g.id) end)
-  p.head:Set(a and a[2] or (st.sector or ""), Count(math.min(#list, p.goods.n), #list, #list == 1 and "good" or "goods"),
-    a and a[3] or "Highest gold volume first. Click a heading to sort.")
+  p.head:Set(fl and fl.name or a and a[2] or (st.sector or ""), Count(math.min(#list, p.goods.n), #list, #list == 1 and "item" or "items"),
+    fl and ((fl.Head and fl.Head() or "") .. " Highest gold volume first.")
+    or a and a[3] or "Highest gold volume first. Click a heading to sort.")
   local entries = {}
   for _, g in ipairs(list) do
     entries[#entries + 1] = {
-      cells = { name = { (ItemName(g.id) or "") .. (a and ("  " .. Paint(g.sec, T.faint)) or "") },
+      cells = { name = { (ItemName(g.id) or "") .. ((a or fl) and ("  " .. Paint(g.sec, T.faint)) or "") },
                 now = { MW.Money(g.now), (g.path and g.path.lone and not g.searched) and T.warn or T.dim }, p = { X.PctText(g.p), Tone(g.p) }, sold = { X.Many(g.sold), T.dim },
                 cover = { X.Many(g.listed) .. " · " .. X.Span(g.cover), CoverTone(g.cover) },
                 why = { g.why or "-", tone = SIGNAL_TONE[g.why] } },
@@ -1118,7 +1154,8 @@ local function DrawSectors(p, d)
     "Change: since yesterday, by gold volume. Volume: sold a day. Adv / Dec: over 3% either way.",
     "Supply: listed, and how long that lasts at the current volume. The bar's line is 12 hours.",
     X.Source(d))
-  return Flow(p, { { p.chips, 10 }, { p.secs, 10 }, { p.head, 4 }, { p.card, 8 }, { p.goods, 10 }, { p.foot, 0 } })
+  return Flow(p, { { p.chips, 4 }, { p.flagChips, 10 }, { p.secs, 10 }, { p.head, 4 }, { p.card, 8 }, { p.goods, 10 },
+    { p.foot, 0 } })
 end
 
 ---------------------------------------------------------------------------------------------------------------------

@@ -1,13 +1,13 @@
 -- The Darkmoon Faire: items it takes for tickets, and the few only it sells. Its week moves their prices, so an item's
--- tooltip and page say so, and whether the Faire is on. The owner, 10 Dec 2026, on Explosive Rocket's price falling
--- from 44s to 4s 49c in three days: "we should probably mark anything in MW somehow that is for the DMF ... weird
--- price movement if not".
+-- tooltip and page say so, and whether the Faire is on, with the Prize Ticket's icon (a flag: Flags.lua). The owner,
+-- 10 Dec 2026, on Explosive Rocket's price falling from 44s to 4s 49c in three days: "we should probably mark anything
+-- in MW somehow that is for the DMF ... weird price movement if not".
 --
 --   Marketwright.Faire.What(id)    "turn-in", "sold" or nil
 --   Marketwright.Faire.Week(t)     the Faire week t falls in: start, finish (times), "Mulgore" or "Elwynn Forest";
 --                                  nil when it isn't on
 --   Marketwright.Faire.Next(t)     the next Faire week after t: start, finish, where
---   Marketwright.Faire.Say(id, t)  the line that says it: "Darkmoon Faire turn-in. On now till Sun 13 Dec."
+--   Marketwright.Faire.Say(id, t)  the line that says it: "Darkmoon Faire turn-in. On till Sun 13 Dec."
 --
 -- When: the Monday after the month's first full weekend, 4 am, for a week; Elwynn Forest in odd months, Mulgore in
 -- even. As Questie works it out for Classic Era, with its note that WoW Forever "also uses this exact timeframe and
@@ -105,11 +105,11 @@ end
 
 local function Day(t) return date("%a ", t) .. tonumber(date("%d", t)) .. date(" %b", t) end
 
--- "On now till Sun 13 Dec." (the last day open: it closes at 4 am on the Monday after) or "Next Faire Mon 4 Jan."
+-- "On till Sun 13 Dec." (the last day open: it closes at 4 am on the Monday after) or "Next Faire Mon 4 Jan."
 function F.When(t)
   t = t or Now()
   local _, e = F.Week(t)
-  if e then return "On now till " .. Day(e - 86400) .. ".", true end
+  if e then return "On till " .. Day(e - 86400) .. ".", true end
   local s = F.Next(t)
   return s and ("Next Faire " .. Day(s) .. ".") or "", false
 end
@@ -121,12 +121,17 @@ function F.Say(id, t)
   return (what == "turn-in" and "Darkmoon Faire turn-in. " or "Darkmoon Faire sells it. ") .. when, on
 end
 
--- its tooltip row, under Marketwright's: "Darkmoon Faire  turn-in, on now"
-MW.OnTip(function(id)
-  local what = F.What(id)
-  if not what then return nil end
-  local _, on = F.When()
-  local s = F.Next()
-  local right = (what == "turn-in" and "turn-in" or "sold there") .. (on and ", on now" or (s and (", " .. Day(s)) or ""))
-  return { { "Darkmoon Faire", right, on and "warn" or "dim" } }
-end)
+-- its flag (MW.Flags): the Darkmoon Faire Prize Ticket's icon (item 19182), "turn-in, on now" in the tooltip
+F.flag = MW.Flags.Add({
+  key = "faire", name = "Darkmoon Faire", icon = 19182,
+  Head = function() return (F.When()) end,
+  Has = function(id) return F.What(id) ~= nil end,
+  hot = function() return F.Week() ~= nil end,
+  Tip = function(id)
+    local what = F.What(id)
+    local _, on = F.When()
+    local s = F.Next()
+    return (what == "turn-in" and "turn-in" or "sold there") .. (on and ", on now" or (s and (", " .. Day(s)) or ""))
+  end,
+  Line = function(id) return F.Say(id) end,
+})

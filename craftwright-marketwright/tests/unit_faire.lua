@@ -8,6 +8,7 @@ local CW = LoadAddon()
 FireEvent("ADDON_LOADED", "Craftwright")
 FireEvent("PLAYER_LOGIN")
 Advance(0.1)
+assert(loadfile(MW_ROOT .. "/Flags.lua"))("Marketwright", {})
 assert(loadfile(MW_ROOT .. "/Faire.lua"))("Marketwright", {})
 local fails = 0
 local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) end end
@@ -59,7 +60,7 @@ check(F.Next(At(2026, 12, 2, 12)) == At(2026, 12, 7, 4), "before this month's: t
 
 -- the line
 local say, on = F.Say(4363, At(2026, 12, 10, 12))
-check(say == "Darkmoon Faire turn-in. On now till Sun 13 Dec." and on, "on now: till the Sunday (got " .. tostring(say) .. ")")
+check(say == "Darkmoon Faire turn-in. On till Sun 13 Dec." and on, "on now: till the Sunday (got " .. tostring(say) .. ")")
 say, on = F.Say(13463, At(2026, 12, 20, 12))
 check(say == "Darkmoon Faire sells it. Next Faire Mon 4 Jan." and not on, "off: the next one (got " .. tostring(say) .. ")")
 check(F.Say(1178) == nil, "nothing for an item the Faire has no use for")
@@ -91,9 +92,9 @@ SERVER = At(2026, 12, 10, 12)
 local MC = MW.Charts
 MC.Show(4363, nil, "week")
 local l1 = _G.MarketwrightCharts.line1
-check(l1:IsShown() and l1:GetText() == "Darkmoon Faire turn-in. On now till Sun 13 Dec.", "the page says it under the name (got " .. tostring(l1:GetText()) .. ")")
+check(l1:IsShown() and l1:GetText() == "|T134400:14|t Darkmoon Faire turn-in. On till Sun 13 Dec.", "the page says it under the name (got " .. tostring(l1:GetText()) .. ")")
 MC.Show(4363, { line1 = "Your 3 listed" }, "week")
-check(l1:GetText() == "Your 3 listed · Darkmoon Faire turn-in. On now till Sun 13 Dec.", "after a line of its own (got " .. tostring(l1:GetText()) .. ")")
+check(l1:GetText() == "Your 3 listed · |T134400:14|t Darkmoon Faire turn-in. On till Sun 13 Dec.", "after a line of its own (got " .. tostring(l1:GetText()) .. ")")
 MC.Show(1178, nil, "week")
 check(not l1:IsShown(), "no line for Explosive Rocket")
 

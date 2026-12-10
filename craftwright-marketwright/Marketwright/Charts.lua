@@ -2004,10 +2004,10 @@ function C.Show(id, opts, mode)
   cf.weekBtn:SetOn(mode == "week") cf.dayBtn:SetOn(mode == "days") cf.tableBtn:SetOn(mode == "table")
   Fit(cf.title, ItemName(id) or ("Item " .. id))
   local y = -42
-  -- the Darkmoon Faire's, when it takes or sells the item (MW.Faire)
+  -- its flags (MW.Flags): the Darkmoon Faire takes it, a Craftsman's Writ asks for it
   local line1 = opts.line1
-  local faire = MW.Faire and MW.Faire.Say(id)
-  if faire then line1 = line1 and (line1 .. " · " .. faire) or faire end
+  local flags = MW.Flags and MW.Flags.Line(id)
+  if flags then line1 = line1 and (line1 .. " · " .. flags) or flags end
   if line1 then
     cf.line1:Show()
     Fit(cf.line1, line1)
