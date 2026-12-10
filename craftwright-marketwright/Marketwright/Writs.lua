@@ -244,11 +244,11 @@ end
 W.flag = MW.Flags.Add({
   key = "writ", name = "Craftsman's Writ", icon = 264030,
   Has = function(id) return W.Has(id) or W.Wants(id) ~= nil end,
-  Head = function() return "What the writs want, 1 each." end,
+  Head = function() return "Writs: 1 each." end,
   Tip = function(id)
     local want = W.Wants(id)
-    if want then return "wants " .. W.EACH .. " " .. want end
-    return "wants " .. W.EACH
+    if want then return W.EACH .. " " .. want end
+    return tostring(W.EACH)
   end,
   -- the next row: the writ's own price, or for a writ, what it wants costs
   More = function(id)
@@ -261,9 +261,9 @@ W.flag = MW.Flags.Add({
     local want, wid = W.Wants(id)
     if want then
       local fig = wid and W.Fig(wid)
-      return "Wants " .. W.EACH .. " " .. want .. (fig and (": " .. fig) or "") .. "."
+      return W.EACH .. " " .. want .. (fig and (": " .. fig) or "") .. "."
     end
     local fig = W.Fig(W.WritFor(id))
-    return "A writ wants " .. W.EACH .. ". The writ: " .. (fig or "not seen on the auction house") .. "."
+    return "Writ: " .. (fig or "not seen on the auction house") .. "."
   end,
 })

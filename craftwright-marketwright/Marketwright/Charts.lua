@@ -2092,7 +2092,7 @@ function C.ShowWrit(id, item, writ, y)
   Fit(wv.share, share or "Not enough counted yet to compare.")
   y = y - 18
   wv.note:ClearAllPoints() wv.note:SetPoint("TOPLEFT", P, y)
-  Fit(wv.note, "Each writ wants 1. Writs opened from Sealed Writs never sell here, so writs take more than this.")
+  Fit(wv.note, "1 a writ. Writs opened from Sealed Writs never sell here, so writs take more than this.")
   y = y - 22
   -- what it's made from, and how many of each the writ's and the item's sales use. The owner, 10 Dec 2026: "if it takes
   -- 8 to make and 4 were bought maybe 32 were for that. it is not perfect, it's just quick"
