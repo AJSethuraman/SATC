@@ -78,21 +78,21 @@ local function Tip(id, name)
   return table.concat(tip, "\n")
 end
 local t = Tip(11590, "Mechanical Repair Kit")
-check(t:find("|T134481:14|t Darkmoon Faire | turn-in, on now", 1, true), "tooltip: the Faire's row with its icon (got " .. t .. ")")
+check(t:find("|T134481:14|t Darkmoon Faire | on now", 1, true), "tooltip: the Faire's row with its icon (got " .. t .. ")")
 check(t:find("|T134943:14|t Craftsman's Writ | 1", 1, true), "tooltip: the writ's row with its icon, how many")
 check(t:find("Darkmoon Faire", 1, true) < t:find("Craftsman's Writ", 1, true), "in the order added")
 check(not Tip(14047, "Runecloth"):find("Writ"), "no row for an item without a flag")
-check(tone["turn-in, on now"][1] == 1 and tone["turn-in, on now"][2] == 0.55, "the Faire on: its row orange")
+check(tone["on now"][1] == 1 and tone["on now"][2] == 0.55, "the Faire on: its row orange")
 check(tone["1"][1] < 1, "a writ's row stays grey: never on or off")
 SERVER = time({ year = 2026, month = 12, day = 20, hour = 12 })
 t = Tip(11590, "Mechanical Repair Kit")
-check(t:find("turn-in, Mon 4 Jan", 1, true) and tone["turn-in, Mon 4 Jan"][1] < 1, "the Faire gone: grey, and when it's next")
+check(t:find("Darkmoon Faire | from Mon 4 Jan", 1, true) and tone["from Mon 4 Jan"][1] < 1, "the Faire gone: grey, and when it's next")
 SERVER = time({ year = 2026, month = 12, day = 10, hour = 12 })
 
 -- the page: under the name, each flag's line with its icon
 MW.Charts.Show(11590, nil, "week")
 local fl = _G.MarketwrightCharts.flagLines
-check(fl[1]:GetText() == "|T134481:14|t Darkmoon Faire turn-in. On till Sun 13 Dec." and fl[2]:IsShown()
+check(fl[1]:GetText() == "|T134481:14|t Darkmoon Faire. On till Sun 13 Dec." and fl[2]:IsShown()
   and fl[2]:GetText() == "|T134943:14|t Writ: not seen on the auction house.",
   "the page: a line each, icons first (got " .. tostring(fl[1]:GetText()) .. " / " .. tostring(fl[2]:GetText()) .. ")")
 check(fl[2].points[1][3] == fl[1].points[1][3] - 16, "the second under the first")

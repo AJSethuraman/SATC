@@ -7,7 +7,7 @@
 --   Marketwright.Faire.Week(t)     the Faire week t falls in: start, finish (times), "Mulgore" or "Elwynn Forest";
 --                                  nil when it isn't on
 --   Marketwright.Faire.Next(t)     the next Faire week after t: start, finish, where
---   Marketwright.Faire.Say(id, t)  the line that says it: "Darkmoon Faire turn-in. On till Sun 13 Dec."
+--   Marketwright.Faire.Say(id, t)  the line that says it: "Darkmoon Faire. On till Sun 13 Dec."
 --
 -- When: the Monday after the month's first full weekend, 4 am, for a week; Elwynn Forest in odd months, Mulgore in
 -- even. As Questie works it out for Classic Era, with its note that WoW Forever "also uses this exact timeframe and
@@ -118,10 +118,12 @@ function F.Say(id, t)
   local what = F.What(id)
   if not what then return nil end
   local when, on = F.When(t)
-  return (what == "turn-in" and "Darkmoon Faire turn-in. " or "Darkmoon Faire sells it. ") .. when, on
+  return (what == "turn-in" and "Darkmoon Faire. " or "Darkmoon Faire sells it. ") .. when, on
 end
 
--- its flag (MW.Flags): the Darkmoon Faire Prize Ticket's icon (item 19182), "turn-in, on now" in the tooltip
+-- its flag (MW.Flags): the Darkmoon Faire Prize Ticket's icon (item 19182), "on now" or "from Mon 4 Jan" in the
+-- tooltip, as a holiday's says; "sells it, on now" for what the Faire sells. The owner, 10 Dec 2026: "we don't need
+-- extra fluff like 'turn-in' right? like it should just say on now"
 F.flag = MW.Flags.Add({
   key = "faire", name = "Darkmoon Faire", icon = 19182,
   Head = function() return (F.When()) end,
@@ -131,7 +133,9 @@ F.flag = MW.Flags.Add({
     local what = F.What(id)
     local _, on = F.When()
     local s = F.Next()
-    return (what == "turn-in" and "turn-in" or "sold there") .. (on and ", on now" or (s and (", " .. Day(s)) or ""))
+    local when = on and "on now" or (s and ("from " .. Day(s))) or ""
+    if what == "turn-in" then return when ~= "" and when or "turn-in" end
+    return "sells it" .. (when ~= "" and (", " .. when) or "")
   end,
   Line = function(id) return F.Say(id) end,
 })

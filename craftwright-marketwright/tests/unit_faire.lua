@@ -60,7 +60,7 @@ check(F.Next(At(2026, 12, 2, 12)) == At(2026, 12, 7, 4), "before this month's: t
 
 -- the line
 local say, on = F.Say(4363, At(2026, 12, 10, 12))
-check(say == "Darkmoon Faire turn-in. On till Sun 13 Dec." and on, "on now: till the Sunday (got " .. tostring(say) .. ")")
+check(say == "Darkmoon Faire. On till Sun 13 Dec." and on, "on now: till the Sunday (got " .. tostring(say) .. ")")
 say, on = F.Say(13463, At(2026, 12, 20, 12))
 check(say == "Darkmoon Faire sells it. Next Faire Mon 4 Jan." and not on, "off: the next one (got " .. tostring(say) .. ")")
 check(F.Say(1178) == nil, "nothing for an item the Faire has no use for")
@@ -74,14 +74,14 @@ local fakeTip = { AddDoubleLine = function(self, l, r) tip[#tip + 1] = l .. " | 
 GameTooltip.scripts.OnTooltipSetItem(fakeTip)
 local row
 for _, l in ipairs(tip) do if l:find("Darkmoon Faire") then row = l end end
-check(row and row:find("turn%-in, on now"), "tooltip: Darkmoon Faire, turn-in, on now (got " .. tostring(row) .. ")")
+check(row and row:find("| on now", 1, true) and not row:find("turn"), "tooltip: Darkmoon Faire, on now (got " .. tostring(row) .. ")")
 SERVER = At(2026, 12, 20, 12)
 tip = {}
 fakeTip.GetItem = function() return "Dreamfoil", "|cffffffff|Hitem:13463::::::::20:::::|h[Dreamfoil]|h|r" end
 GameTooltip.scripts.OnTooltipSetItem(fakeTip)
 row = nil
 for _, l in ipairs(tip) do if l:find("Darkmoon Faire") then row = l end end
-check(row and row:find("sold there, Mon 4 Jan"), "tooltip off the week: sold there, and when it's next (got " .. tostring(row) .. ")")
+check(row and row:find("| sells it, from Mon 4 Jan", 1, true), "tooltip off the week: sells it, and when it's next (got " .. tostring(row) .. ")")
 tip = {}
 fakeTip.GetItem = function() return "Explosive Rocket", "|cffffffff|Hitem:1178::::::::20:::::|h[Explosive Rocket]|h|r" end
 GameTooltip.scripts.OnTooltipSetItem(fakeTip)
@@ -93,7 +93,7 @@ local MC = MW.Charts
 MC.Show(4363, nil, "week")
 local cf = _G.MarketwrightCharts
 local l1 = cf.flagLines[1]
-check(l1:IsShown() and l1:GetText() == "|T134400:14|t Darkmoon Faire turn-in. On till Sun 13 Dec." and not cf.line1:IsShown(), "the page says it under the name (got " .. tostring(l1:GetText()) .. ")")
+check(l1:IsShown() and l1:GetText() == "|T134400:14|t Darkmoon Faire. On till Sun 13 Dec." and not cf.line1:IsShown(), "the page says it under the name (got " .. tostring(l1:GetText()) .. ")")
 local y0 = l1.points[1][3]
 MC.Show(4363, { line1 = "Your 3 listed" }, "week")
 check(cf.line1:GetText() == "Your 3 listed" and l1:GetText():find("Darkmoon Faire", 1, true) and l1.points[1][3] == y0 - 20,
