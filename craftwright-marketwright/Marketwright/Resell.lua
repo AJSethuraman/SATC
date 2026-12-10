@@ -43,6 +43,7 @@ R.SELLS = 3             -- sales a day under this
 R.HRS = 6               -- hours of the Forge watching under this
 R.USUAL_DAYS = 5        -- days behind the usual price under this
 R.BURST = 2             -- hours of the week with any sales, this many or fewer: a burst, not steady selling
+R.OVER_PAID = 0.10      -- a relist at most this share over the highest it really sold at in the last day
 -- supply up on yesterday by more than the Index's move (10%)
 -- What's listed, counted in bands of the usual price: at or under 70% (what's bought), then every 10% to 120%;
 -- dearer than that isn't counted. Every 10%: the owner chose it over four wider bands, 8 Dec 2026, so the seller you
@@ -178,9 +179,11 @@ end
 -- day: Heavy Kodo Stew at 65s, 50s, 33s, 25s a day and 20s now read "Usual 54s 51c". The owner: "there is no way a
 -- typical price on this can be 54s ... even if it was obviously it is not now".
 -- paid: the highest price it really sold at in the last day (MW.ForgePaid), for you to weigh the relist against.
--- Shown, never a reason to skip one: for a few hours on 9 Dec 2026 it capped the relist and stopped a plan without
--- it. The owner: "it does not need to be a flip for that day, the point of the sales data is to give this kind of
--- info so a human can make a decision".
+-- For a few hours on 9 Dec 2026 it capped the relist and stopped a plan without it. The owner: "it does not need to
+-- be a flip for that day, the point of the sales data is to give this kind of info so a human can make a decision".
+-- Since 10 Dec 2026 it caps the relist again, with room over it (R.OVER_PAID), and only when the Forge has it: 211
+-- Explosive Sheep at 16s to relist at 22s 04c, when the most paid that day was 19s 99c. The owner: "most someone paid
+-- today is maybe aggressive, but maybe within a small margin". See R.Opts.
 function R.Known(id)
   local ref, usual, days = R.Reference(id)
   usual = usual and ref
@@ -249,7 +252,9 @@ end
 
 -- What to buy from a search's listings { price each, qty, own }, against what it's been, ref. o: { step (the smallest
 -- price move, 1 or 100), budget (the most to spend), min (the least it must make), cut, vendor (what a vendor that
--- keeps it in stock charges: nothing is bought over it, nor relisted at it or over) }. A vendor's price is never a
+-- keeps it in stock charges: nothing is bought over it, nor relisted at it or over), paid (the highest it really sold
+-- at in the last day: nothing is bought or relisted over it and R.OVER_PAID), most (the most units to buy: what sells
+-- in a day) }. A vendor's price is never a
 -- price to relist under: it isn't a listing. Until 8 Dec 2026 it was, when nobody was listed over what's bought, and
 -- showed 340 Gyrochronatom at 8s 55c to relist at 29s 99c, a copper under a vendor's 30s. The owner: "the price
 -- isn't even an AH price, there is no reason to even consider 30s".
@@ -288,9 +293,12 @@ function R.Plan(ls, ref, o)
   local top = ref * R.BANDS[#R.BANDS]
   local vendor = (o.vendor or 0) > 0 and o.vendor or nil
   if vendor and vendor < top then top = vendor end
+  local paid = (o.paid or 0) > 0 and math.floor(o.paid * (1 + R.OVER_PAID)) or nil
+  if paid and paid < top then top = paid end
+  local most = o.most and math.max(0, math.floor(o.most)) or math.huge
   for k, lv in ipairs(levels) do
     if lv.price > top then break end   -- nothing dearer makes R.EACH, relisted at top or under: stop looking
-    local take = lv.qty
+    local take = math.min(lv.qty, most - n)
     if cost + take * lv.price > budget then take = math.floor((budget - cost) / lv.price) end
     if take <= 0 then break end
     n, cost = n + take, cost + take * lv.price
@@ -363,7 +371,11 @@ function R.SpendNote(pay)
   return " " .. math.floor(pay * 100 / money + 0.5) .. "% of your gold."
 end
 
--- The plan's settings now: the price step, the most to spend (the share of your gold, and your own most), the least.
+-- The plan's settings now: the price step, the most to spend (the share of your gold, and your own most), the least,
+-- and from the Forge, when it has them: the most it really sold at in the last day, and how many sell in a day (once
+-- it's watched R.HRS hours or more: fewer is too few to hold a buy to). The
+-- owner, 10 Dec 2026, of 211 Explosive Sheep to relist at 22s 04c (the most paid that day 19s 99c) and 1,108 Tel'Abim
+-- Bananas (138 sell a day): "would clearly not be worth scalping, based on demand and sales today".
 function R.Opts(id)
   local d = F.DB() or {}
   local step = 1
@@ -375,7 +387,11 @@ function R.Opts(id)
   local share = R.Share()
   local budget = share and math.floor(money * share / 100) or money
   if d.resellMax then budget = math.min(budget, d.resellMax) end
-  return { step = step, budget = budget, min = R.Least(), vendor = R.Vendor(id) }
+  local sold, hrs
+  if MW.ForgeSold then sold, hrs = MW.ForgeSold(id) end
+  if not (sold and (hrs or 0) >= R.HRS) then sold = nil end
+  return { step = step, budget = budget, min = R.Least(), vendor = R.Vendor(id),
+           paid = MW.ForgePaid and MW.ForgePaid(id) or nil, most = sold }
 end
 
 -- What a vendor that keeps it in stock charges for one: a merchant you opened (MW.Vendor), else as Craftwright knows

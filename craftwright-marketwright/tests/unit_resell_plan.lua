@@ -127,4 +127,21 @@ p = R.Plan({ L(2000, 20), L(4500, 30), L(5000, 200) }, 5000, { step = 1 })
 check(p and p.sellers == 0 and p.sellersAll == false and p.wallSellers == 0 and p.wallAll == false and p.wallQty == 30,
   "a full scan's listings name nobody: none known")
 
+-- the Forge's figures for the day (10 Dec 2026). Explosive Sheep as listed then, held to 19s 50c: 211 bought at 16s 01c
+-- to 16s 56c, relisted under the 22s 05c. The most paid that day was 19s 99c: 10% over is 21s 98c, under 22s 04c
+local sheep = { L(1601, 170), L(1605, 26), L(1656, 15), L(2205, 40), L(2209, 50), L(2298, 4), L(2299, 20), L(2300, 11) }
+p = R.Plan(sheep, 1950, { step = 1 })
+check(p and p.n == 211 and p.relist == 2204, "the sheep without the day's sales: 211, relisted at 22s 04c (got " .. tostring(p and p.n) .. ")")
+p = R.Plan(sheep, 1950, { step = 1, paid = 1999 })
+check(p == nil, "the most paid 19s 99c: nothing relisted over 21s 98c, no resell")
+p = R.Plan(sheep, 1950, { step = 1, paid = 2005 })
+check(p and p.relist == 2204, "the most paid 20s 05c: up to 22s 05c, so 22s 04c stands (got " .. tostring(p and p.relist) .. ")")
+-- no more bought than sell in a day: 138 of 1,108 cheap ones
+p = R.Plan({ L(149, 1108), L(500, 50) }, 600, { step = 1, most = 138 })
+check(p and p.n == 138 and p.cost == 138 * 149 and p.ahead == 970, "138 a day: 138 bought, 970 cheaper left (got " .. tostring(p and p.n) .. ")")
+p = R.Plan({ L(149, 100), L(300, 100), L(500, 50) }, 600, { step = 1, most = 138.7 })
+check(p and p.n == 138 and #p.ladder == 2 and p.ladder[2].qty == 38, "across two prices: 100 and 38 (got " .. tostring(p and p.n) .. ")")
+p = R.Plan({ L(149, 100), L(500, 50) }, 600, { step = 1, most = 0 })
+check(p == nil, "none sold in a day: nothing bought")
+
 print(fails == 0 and "unit_resell_plan OK" or ("unit_resell_plan: " .. fails .. " failed"))

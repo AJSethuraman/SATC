@@ -321,7 +321,7 @@ st = R.Row(203) and R.TipLines(R.Row(203)) or {}
 local unknown
 for _, x in ipairs(st) do if x[1] == "Sells a day" then unknown = x[2] == "not known" and x[3] == "warn" end end
 check(R.Row(203) and unknown, "sales not known: on the panel, and said so in yellow")
--- what it really sold at lately: shown, never a reason to skip one. Not known: on the panel, said so in yellow
+-- what it really sold at lately: not known, on the panel, said so in yellow
 PAID[203] = nil
 R.Clear()
 MW.AH.Deliver("commodity", 203, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
@@ -329,14 +329,21 @@ Advance(0.5)
 local function line(row, l) for _, x in ipairs(row and R.TipLines(row) or {}) do if x[1] == l then return x[2], x[3] end end end
 local v, tone = line(R.Row(203), "Sold up to")
 check(R.Row(203) and R.Row(203).plan and v == "not known" and tone == "warn", "not known: on the panel, and said so in yellow")
--- sold up to 40s, relisted at 44s 99c: still on the panel, in yellow
+-- sold up to 40s: relisted at 44s at most (10% over), so 44s 99c under the next seller's 45s is no resell. The owner,
+-- 10 Dec 2026, of the most paid as a cap: "maybe aggressive, but maybe within a small margin"
 PAID[203] = 4000
 R.Clear()
 MW.AH.Deliver("commodity", 203, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
 Advance(0.5)
+check(not (R.Row(203) and R.Row(203).plan), "sold up to 40s: 44s 99c is over 44s, no resell")
+-- sold up to 41s: up to 45s 10c, so 44s 99c is on the panel, over what sold and the line in yellow
+PAID[203] = 4100
+R.Clear()
+MW.AH.Deliver("commodity", 203, { { price = 2000, qty = 20 }, { price = 4500, qty = 30 } }, true)
+Advance(0.5)
 v, tone = line(R.Row(203), "Sold up to")
-check(R.Row(203) and R.Row(203).plan and R.Row(203).plan.relist == 4499 and v == "40s, last day" and tone == "warn",
-  "relisted over what sold: still shown, at 44s 99c, and the line in yellow (got " .. tostring(v) .. ")")
+check(R.Row(203) and R.Row(203).plan and R.Row(203).plan.relist == 4499 and v == "41s, last day" and tone == "warn",
+  "relisted within 10% over what sold: shown, at 44s 99c, and the line in yellow (got " .. tostring(v) .. ")")
 -- relisted over the usual price: in yellow (it sold up to 60s in the last day)
 PAID[203] = 6000
 R.Clear()
@@ -374,7 +381,8 @@ check(R.Opts(201).budget == 200000, "the most a buy still holds with the share o
 FL.DB().resellMax, FL.DB().resellShare = 500000, nil
 check(not R.ShareRisky(50) and R.ShareRisky(51), "over half is risky, half isn't")
 check(R.SpendNote(300000) == " 60% of your gold." and R.SpendNote(250000) == "", "a buy over half your gold says so")
--- on the Buy button
+-- on the Buy button (300 sell a day: the share, not a day's sales, is what holds it)
+SOLD[201] = { 300, 18 }
 FL.DB().resellShare = 100
 R.Clear()
 MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 150 }, { price = 4500, qty = 30 } }, true)
@@ -394,7 +402,19 @@ Advance(0.5)
 local part = R.Row(201)
 local pt = part and R.TipLines(part) or {}
 local function has(l, r) for _, x in ipairs(pt) do if x[1] == l and x[2] == r then return true end end return false end
-check(part and part.n == 50 and has("Cheaper than yours", "100") and has("Days to sell", "3.8"), "50 of 150: 100 cheaper than yours, 3.8 days")
+check(part and part.n == 50 and has("Cheaper than yours", "100") and has("Days to sell", "0.5"), "50 of 150: 100 cheaper than yours, 0.5 days")
+-- no more bought than sell in a day (the Forge's 40, watched 18 hours); watched under R.HRS, not held to it
+SOLD[201] = { 40, 18 }
+R.Clear()
+MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 150 }, { price = 4500, qty = 30 } }, true)
+Advance(0.5)
+check(R.Row(201) and R.Row(201).n == 40, "40 a day: 40 bought (got " .. tostring(R.Row(201) and R.Row(201).n) .. ")")
+SOLD[201] = { 40, 5 }
+R.Clear()
+MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 150 }, { price = 4500, qty = 30 } }, true)
+Advance(0.5)
+check(R.Row(201) and R.Row(201).n == 50, "watched 5 hours: the most a buy holds, 50 (got " .. tostring(R.Row(201) and R.Row(201).n) .. ")")
+SOLD[201] = { 40, 18 }
 FL.DB().resellMax = 500000
 -- the last two days lower than the history's usual: the lower one is the usual, shown and used. Heavy Kodo Stew,
 -- 8 Dec 2026: 65s, 50s, 33s, 25s a day read "Usual 54s 51c"; the owner: "obviously it is not now"
