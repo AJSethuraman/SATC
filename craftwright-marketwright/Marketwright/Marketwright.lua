@@ -1924,6 +1924,25 @@ local function ExtraRows(id)
   return out
 end
 
+-- Shift held: what a stack comes to at the price shown. The owner, 10 Dec 2026: "if you hold shift over a tool tip
+-- it will show how much the stack is (so the prices * stack #)". The stack hovered in your bags, else a full stack;
+-- nothing for an item that doesn't stack. On unless turned off (/mw stack).
+function MW.TipStack(tt, id)
+  if DB.tipStack == false or not (IsShiftKeyDown and IsShiftKeyDown()) then return nil end
+  local n
+  local owner = tt and tt.GetOwner and tt:GetOwner()
+  if owner and owner.GetBagID and owner.GetID and C_Container and C_Container.GetContainerItemInfo then
+    local ok, info = pcall(C_Container.GetContainerItemInfo, owner:GetBagID(), owner:GetID())
+    if ok and type(info) == "table" and info.itemID == id then n = tonumber(info.stackCount) end
+  end
+  if not n then
+    local get = C_Item and C_Item.GetItemInfo or GetItemInfo
+    n = get and tonumber((select(8, get(id))))
+  end
+  if not n or n <= 1 then return nil end
+  return n
+end
+
 local function TooltipLines(tt, id)
   if not (DB and DB.tooltip and id and MW.On()) then return end
   local function row(left, right, c)
@@ -1968,6 +1987,8 @@ local function TooltipLines(tt, id)
     row("Price", "none listed" .. (typical and ("  (usually " .. MW.Money(typical)
       .. (seenAt and (", seen " .. Ago(seenAt)) or "") .. ")") or ""), MUTED)
   end
+  local stack = (typical or low) and MW.TipStack(tt, id)
+  if stack then row("Stack of " .. Commas(stack), MW.Money(math.floor((typical or low) * stack + 0.5))) end
   -- its floor bought out a moment ago, the price still up (MW.History.Reset)
   local out = MW.History and MW.History.Reset and MW.History.Reset(id)
   if out then row("Bought out", Ago(out.t) .. ": " .. Commas(out.gone) .. " at " .. MW.Money(out.from), TONE.warn) end
@@ -2056,6 +2077,17 @@ ev:SetScript("OnEvent", function(_, event, ...)
     local ok, err = pcall(fn, ...)
     if not ok then Log("%s error: %s", event, tostring(err)) if MW.Caught then MW.Caught(err, event) end end
   end
+end)
+
+-- Shift pressed or let go over an item: its tooltip again, with or without the stack's price (MW.TipStack)
+On("MODIFIER_STATE_CHANGED", function(key)
+  if not (key == "LSHIFT" or key == "RSHIFT") or not (DB and DB.tooltip and DB.tipStack ~= false) then return end
+  local tt = GameTooltip
+  if not (tt and tt.IsShown and tt:IsShown()) then return end
+  if tt.RefreshData then pcall(tt.RefreshData, tt) return end
+  local owner = tt.GetOwner and tt:GetOwner()
+  local enter = owner and owner.GetScript and owner:GetScript("OnEnter")
+  if enter then pcall(enter, owner) end
 end)
 
 On("ADDON_LOADED", function(name)
@@ -2446,6 +2478,9 @@ SlashCmdList.MARKETWRIGHT = function(msg)
     DB.tooltip = msg == "tip on" or (msg == "tip" and not DB.tooltip)
     QuietHammerprice()
     Say("tooltip: " .. (DB.tooltip and "on, in place of Hammerprice's" or "off, Hammerprice's back"))
+  elseif msg == "stack" then
+    DB.tipStack = DB.tipStack == false
+    Say("Shift for a stack's price: " .. (DB.tipStack ~= false and "on" or "off"))
   elseif msg == "hp" then
     DB.keepHammerprice = not DB.keepHammerprice
     QuietHammerprice()

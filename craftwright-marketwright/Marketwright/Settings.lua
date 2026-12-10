@@ -7,7 +7,7 @@ local T = Kit.T
 local Set = {}
 MW.Settings = Set
 
-local W, H, P = 340, 824, 12
+local W, H, P = 340, 846, 12
 local CW_ = W - 2 * P   -- a row's width
 local win, mini
 
@@ -128,6 +128,9 @@ local function Build()
   win.hp = check("Keep Hammerprice's tooltip too", function() return DB().keepHammerprice end,
     function(v) if (DB().keepHammerprice and true or false) ~= v then Run("hp") end end, "Hammerprice's tooltip too",
     { "Both tooltips, one under the other. /mw hp" })
+  win.stack = check("Hold Shift for a stack's price", function() return DB().tipStack ~= false end,
+    function(v) if (DB().tipStack ~= false) ~= v then Run("stack") end end, "A stack's price",
+    { "Hold Shift over an item: what the stack comes to at its price. The stack in your bags, else a full one. /mw stack" })
   y = y - 6
 
   section("Guild")
@@ -328,7 +331,7 @@ function Set.Sync()
       .. ((days or 0) == 1 and " day" or " days") .. " (last 14 days)") or "Open the auction house: it scans on its own.")
   end
   Kit.Ink(win.status, win.status.color)
-  for _, c in ipairs({ win.auto, win.measure, win.tip, win.hp, win.sync, win.debug, win.notice, win.mini }) do c:Sync() end
+  for _, c in ipairs({ win.auto, win.measure, win.tip, win.hp, win.stack, win.sync, win.debug, win.notice, win.mini }) do c:Sync() end
   local F = MW.Flips
   if win.flips and F.DB() then
     win.flips:Sync()
