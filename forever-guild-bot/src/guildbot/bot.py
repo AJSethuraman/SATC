@@ -922,7 +922,7 @@ class GuildBot(discord.Client):
         self._busy: set[int] = set()      # raids the bot itself is changing right now (ignore our own deletions)
         register_commands(self)
 
-    ADDON_FETCH_MINUTES = 10
+    ADDON_FETCH_MINUTES = 1                # a push is in /addons within about a minute (the owner, 10 Dec 2026)
     ADDON_DM_GAP = timedelta(hours=20)     # at most one update message per add-on per person a day
 
     async def addon_release(self, addon: "A.Addon", track: str = A.RELEASE):
@@ -987,6 +987,7 @@ class GuildBot(discord.Client):
         testers = self.db.addon_testers()
         heads = await self.addon_heads()
         released = {a.key for a in A.catalog()}
+        pushed = []
         for a in A.catalog(testing=True):
             rel = await self.addon_release(a) if a.key in released else None
             full = None
@@ -996,6 +997,7 @@ class GuildBot(discord.Client):
                 except Exception as exc:
                     log.warning("couldn't read the full releases of %s: %s", a.key, exc)
             tst = await self.addon_for(a, True, heads)      # also warms the test copy, so a tester's ask is quick
+            pushed.extend(self._addon_news(a, rel, tst if tst is not None and tst.track == A.TEST else None))
             now = utcnow()
             quiet = (datetime.fromisoformat(now) - self.ADDON_DM_GAP).isoformat(timespec="seconds")
             for row in self.db.addon_followers(a.key, quiet):
@@ -1030,6 +1032,44 @@ class GuildBot(discord.Client):
                 except (discord.HTTPException, discord.Forbidden):
                     log.info("couldn't message %s about %s", row["discord_id"], a.key)
                 self.db.mark_addon_told(row["discord_id"], a.key, told, now)   # once per build or release, sent or not
+        await self.tell_owner_of_pushes(pushed)
+
+    def _addon_news(self, addon: "A.Addon", *copies) -> list:
+        """The copies of an add-on that /addons hands out now and the owner hasn't been told about yet."""
+        out = []
+        for rel in copies:
+            if rel is None:
+                continue
+            key = f"addon_live:{rel.track}:{addon.key}"
+            if self.db.get_meta(key) == rel.build:
+                continue
+            if not self.db.get_meta("addon_live_started"):   # the bot's first look: what is out already isn't news
+                self.db.set_meta(key, rel.build)
+                continue
+            out.append((addon, rel, key))
+        return out
+
+    async def tell_owner_of_pushes(self, pushed: list) -> None:
+        """DM the server owner each time a push reaches /addons (the owner, 10 Dec 2026: "i want it to always ping me
+        when a push has been made so i can tell people"). One message per check, every add-on that changed in it.
+        A copy counts as told only once the DM has gone, so a failed DM is tried again at the next check."""
+        if not self.db.get_meta("addon_live_started"):
+            self.db.set_meta("addon_live_started", utcnow())
+        if not pushed:
+            return
+        server = self._server()
+        if not server or not server.owner_id:
+            log.warning("%d add-on push(es) live but don't know whom to tell", len(pushed))
+            return
+        lines = ["**Live in `/addons` now**, ready to tell people:"]
+        for addon, rel, _ in pushed:
+            where = "test track only (testers get it)" if rel.track == A.TEST else "everyone gets it"
+            lines.append(f"**{addon.title}** {addon_label(rel)}: {where}")
+            lines += [f"- {c}" for c in rel.changes[:3]]
+        log.info("add-on push live: %s", ", ".join(f"{a.key} {r.build} ({r.track})" for a, r, _ in pushed))
+        if await self.dm_user(server.owner_id, "\n".join(lines)[:2000]):
+            for _, rel, key in pushed:
+                self.db.set_meta(key, rel.build)
 
     async def setup_hook(self) -> None:
         self.add_view(ClaimPanel(self))

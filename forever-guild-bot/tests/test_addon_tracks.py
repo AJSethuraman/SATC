@@ -265,6 +265,58 @@ def test_an_addon_listed_only_on_the_test_track_is_offered_to_testers_only(tmp_p
         assert "isn't available" in sent[-1]["content"] and "file" not in sent[-1]
 
 
+# ---- the owner hears about every push ---------------------------------------------------------------------------
+
+def test_the_owner_is_messaged_each_time_a_push_reaches_addons(tmp_path, monkeypatch):
+    """The owner, 10 Dec 2026: "i want it to always ping me when a push has been made so i can tell people".
+    What is already out when the bot first looks is not news; after that every new copy on either track is one DM,
+    sent once, and a DM that fails is tried again at the next check."""
+    from types import SimpleNamespace
+    repo = tmp_path / "repo"
+    _addon_repo(repo, version="1.0.0")
+    db, bot = _addon_bot(tmp_path, monkeypatch)
+    log = []
+    owner = _DmUser(99, log)
+    monkeypatch.setattr(type(bot), "get_user", lambda self, uid: owner if uid == 99 else None)
+    monkeypatch.setattr(type(bot), "_server", lambda self: SimpleNamespace(owner_id=99))
+    asyncio.run(bot._watch_addons())
+    assert log == []                                                     # already out: not news
+    asyncio.run(bot._watch_addons())
+    assert log == []
+
+    _addon_repo(repo, lua="print(2)", note="Gizmo: faster bolts", version="1.0.1")   # pushed to release
+    asyncio.run(bot._watch_addons())
+    assert len(log) == 1 and log[0][0] == 99
+    assert "Live in `/addons` now" in log[0][1] and "**Gizmo** version 1.0.1: everyone gets it" in log[0][1]
+    assert "Faster bolts" in log[0][1]
+    asyncio.run(bot._watch_addons())
+    assert len(log) == 1                                                 # once per push
+
+    _on(repo, "next", new=True)                                          # pushed to the test track
+    _addon_repo(repo, lua="print(3)", note="Gizmo: a boss", version="1.1.0")
+    _on(repo, "main")
+    asyncio.run(bot._watch_addons())
+    assert len(log) == 2 and "test version 1.1.0" in log[1][1] and "test track only" in log[1][1]
+
+    async def closed(text, view=None):                                   # the owner's DMs fail once
+        import discord
+        raise discord.HTTPException(SimpleNamespace(status=403, reason="x"), "closed")
+    monkeypatch.setattr(owner, "send", closed)
+    _git(repo, "merge", "-q", "--ff-only", "next")                       # released
+    asyncio.run(bot._watch_addons())
+    assert len(log) == 2
+    monkeypatch.setattr(owner, "send", _DmUser.send.__get__(owner))
+    asyncio.run(bot._watch_addons())
+    assert len(log) == 3 and "**Gizmo** version 1.1.0: everyone gets it" in log[2][1]   # retried, then told
+    asyncio.run(bot._watch_addons())
+    assert len(log) == 3
+
+
+def test_addons_are_checked_every_minute():
+    from guildbot.bot import GuildBot
+    assert GuildBot.ADDON_FETCH_MINUTES == 1
+
+
 # ---- update messages --------------------------------------------------------------------------------------------
 
 def test_release_players_hear_about_full_releases_only_and_testers_about_every_change(tmp_path, monkeypatch):
