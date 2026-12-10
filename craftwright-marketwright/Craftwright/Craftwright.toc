@@ -13,5 +13,6 @@ Core.lua
 Time.lua
 Movement.lua
 Profit.lua
+Writs.lua
 UI.lua
 GearSets.lua

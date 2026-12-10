@@ -4575,6 +4575,7 @@ SlashCmdList.CRAFTWRIGHT = function(msg)
   elseif msg == "debug" then DB.debug = not DB.debug CW.Say("debug " .. (DB.debug and "on" or "off"))
   elseif msg == "reset" then DB.pos = nil DB.scale = 1 CW.UI.Place() CW.Say("window position reset.")
   elseif msg == "money" or msg == "profit" then CW.UI.ShowMoney()
+  elseif msg == "writs" or msg == "writ" then CW.Writs.Show()
   elseif msg == "flips" or msg == "flip" then
     -- Marketwright's now
     CW.Say("vendor flips are in Marketwright now: /mw flips.")

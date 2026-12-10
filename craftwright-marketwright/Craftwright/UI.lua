@@ -2664,6 +2664,7 @@ local function BuildMoney()
   close:SetPoint("RIGHT", -8, 0)
   close.tip = "Close"
   close:SetScript("OnClick", function() mf:Hide() end)
+  mf.head, mf.close = head, close
 
   -- whose recipes
   mf.scopes = {}
@@ -2737,6 +2738,17 @@ local function BuildMoney()
     GameTooltip:Show()
   end)
   mf.onBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  -- every Craftsman's Writ and the cheapest way to fill it, in a window of its own (Writs.lua)
+  mf.writsBtn = SmallButton(mf.head, 44, 20, "Writs")
+  mf.writsBtn:SetPoint("RIGHT", mf.close, "LEFT", -8, 0)
+  mf.writsBtn:SetScript("OnClick", function() if CW.Writs then CW.Writs.Show() end end)
+  mf.writsBtn:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("Craftsman's Writs", 1, 1, 1)
+    Line("Every writ and the cheapest way to fill it: buy the item or craft it. Also /cw writs.", T.dim)
+    GameTooltip:Show()
+  end)
+  mf.writsBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
   mf.prices = Text(mf, "GameFontHighlightSmall", PRICES_W, "RIGHT", T.dim)
   mf.prices:SetPoint("TOPRIGHT", -P, -76)
   mf.detail = Text(mf, "GameFontHighlightSmall", MPIW - PRICES_W - 8, "LEFT", T.dim)
