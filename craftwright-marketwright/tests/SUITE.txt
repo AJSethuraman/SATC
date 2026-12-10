@@ -115,3 +115,4 @@ unit_flags.lua
 unit_holidays.lua
 unit_cwwrits.lua
 unit_tipstack.lua
+unit_tipcraft.lua

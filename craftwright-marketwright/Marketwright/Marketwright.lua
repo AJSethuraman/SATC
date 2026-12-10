@@ -1955,6 +1955,37 @@ function MW.TipStack(tt, id)
   return n
 end
 
+-- Shift held over something crafted: what it's made from, how many of each and what they cost, and the materials'
+-- total. The owner, 10 Dec 2026: "a shift function for MW would be to show if it is a crafted item, what it takes to
+-- craft, how much it takes ... kind of like the market view that shows the components below". The recipe from
+-- Craftwright's book (the cheapest of an item's recipes), prices as Craftwright buys them (a vendor's, else the
+-- auction house's); nil without Craftwright or a recipe. { skill, makes, mats = { { id, n, each } }, total }
+function MW.CraftOf(id)
+  local CW = rawget(_G, "Craftwright")
+  local K = type(CW) == "table" and CW.Book and CW.Book.Known
+  if not (id and K and K.Makers and K.Recipe) then return nil end
+  local price = function(mid)
+    if CW.Profit and CW.Profit.BuyPrice then local ok, p = pcall(CW.Profit.BuyPrice, mid) if ok then return p end end
+    local _, _, typical = MW.Item(mid)
+    return typical
+  end
+  local best
+  for _, sp in ipairs(K.Makers(id) or {}) do
+    local r = K.Recipe(sp)
+    if r and r.reagents and #r.reagents > 0 then
+      local c = { skill = r.skill, makes = r.makes or 1, mats = {}, total = 0 }
+      for i = 1, #r.reagents, 2 do
+        local each = price(r.reagents[i])
+        c.mats[#c.mats + 1] = { id = r.reagents[i], n = r.reagents[i + 1], each = each }
+        if each and c.total then c.total = c.total + each * r.reagents[i + 1] else c.total = nil end
+      end
+      local per = c.total and c.total / c.makes
+      if not best or (per and (not best.per or per < best.per)) then c.per = per best = c end
+    end
+  end
+  return best
+end
+
 local function TooltipLines(tt, id)
   if not (DB and DB.tooltip and id and MW.On()) then return end
   local function row(left, right, c)
@@ -1962,9 +1993,23 @@ local function TooltipLines(tt, id)
     tt:AddDoubleLine("  " .. left, right, NAME[1], NAME[2], NAME[3], c[1], c[2], c[3])
   end
   local extra = ExtraRows(id)
-  local function Extra() for _, r in ipairs(extra) do row(r[1], r[2], TONE[r[3]] or VALUE) end end
+  -- Shift: what it's made from (MW.CraftOf), under everything else
+  local craft = IsShiftKeyDown and IsShiftKeyDown() and MW.CraftOf(id)
+  local function Craft()
+    if not craft then return end
+    row("Made from", (craft.skill or "a recipe") .. (craft.makes > 1 and (", makes " .. craft.makes) or ""), MUTED)
+    for _, m in ipairs(craft.mats) do
+      local name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(m.id)) or (GetItemInfo and GetItemInfo(m.id))
+        or (MW.Flips and MW.Flips.ItemName and MW.Flips.ItemName(m.id)) or ("Item " .. m.id)
+      row("  " .. m.n .. " " .. name, m.each and (MW.CoinMoney(m.each * m.n) .. (m.n > 1 and ("  " .. MW.Grey("(" .. MW.Money(m.each) .. " each)")) or ""))
+        or "no price", m.each and VALUE or MUTED)
+    end
+    row("Materials", craft.total and (MW.CoinMoney(craft.total) .. (craft.makes > 1 and ("  " .. MW.Grey("(" .. MW.Money(craft.total / craft.makes) .. " each)")) or ""))
+      or "not all priced", craft.total and VALUE or MUTED)
+  end
+  local function Extra() for _, r in ipairs(extra) do row(r[1], r[2], TONE[r[3]] or VALUE) end Craft() end
   local function OnlyExtra()
-    if #extra == 0 then return end
+    if #extra == 0 and not craft then return end
     tt:AddLine(" ")
     tt:AddLine("Marketwright", LABEL[1], LABEL[2], LABEL[3])
     Extra()
@@ -2037,6 +2082,17 @@ local function TooltipLines(tt, id)
   Extra()
 end
 
+-- Shift pressed or let go over an item: its tooltip again, with or without what it's made from (MW.CraftOf)
+MW.OnShift = function(key)
+  if not (key == "LSHIFT" or key == "RSHIFT") or not (DB and DB.tooltip and MW.On()) then return end
+  local tt = GameTooltip
+  if not (tt and tt.IsShown and tt:IsShown()) then return end
+  if tt.RefreshData then pcall(tt.RefreshData, tt) return end
+  local owner = tt.GetOwner and tt:GetOwner()
+  local enter = owner and owner.GetScript and owner:GetScript("OnEnter")
+  if enter then pcall(enter, owner) end
+end
+
 -- Hammerprice's item tooltip off while Marketwright's is on, unless you keep both (/mw hp).
 local function QuietHammerprice()
   local hp = rawget(_G, "Hammerprice")
@@ -2087,6 +2143,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
     if not ok then Log("%s error: %s", event, tostring(err)) if MW.Caught then MW.Caught(err, event) end end
   end
 end)
+
+On("MODIFIER_STATE_CHANGED", function(key) MW.OnShift(key) end)
 
 On("ADDON_LOADED", function(name)
   if name ~= "Marketwright" then return end
