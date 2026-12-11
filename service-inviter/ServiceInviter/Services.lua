@@ -176,6 +176,18 @@ function C.PartySize(text)
     return (n and n >= 2 and n <= 40) and n or nil
 end
 
+-- A buyer's bare "for 25": a number over 5 with no unit and no head-count word is an offer of that
+-- many silver (the owner, 11 Dec 2026, item 30, as with "wtb tb sum 25s"). Read for buyers only,
+-- never for a rival's ad, so a number with no unit cannot move your price. nil when there is none.
+function C.BareOffer(text)
+    local t = " " .. tostring(text or ""):lower():gsub("[^%w]", " ") .. " "
+    local n
+    for num, after in t:gmatch(" for (%d+) (%a*)") do
+        if not UNIT[after] and not HEADS[after] and tonumber(num) > 5 then n = tonumber(num) end
+    end
+    return n
+end
+
 -- Who in the group can do a service: members of the class at or above its level. For you,
 -- a spell list read from your spellbook wins over the level rule where it applies.
 -- A member whose level the game didn't give us is not ruled out by level.

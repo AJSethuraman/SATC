@@ -709,3 +709,6 @@ compares version numbers: the team's HI message only shows it.
 
 - **Selling off means off.** For 10 minutes after an ad, a whispered "inv" still invited with selling off. The owner
   picked *"off means off"*: no invite from a whisper while selling is off, ad or not. `tests/test_whisper_inv.py`.
+- **A buyer's bare "for 25" is 25 silver.** "wtb summon to TB for 25" (a number over 5, no unit, no "ppl") is read as
+  an offer; under your price it is a near miss, as the owner's 13 Nov rule on "wtb tb sum 25s" has it. Buyers only:
+  a rival's "WTS summons for 20" does not move your price. `Core.BareOffer`, `tests/test_bare_offer.py`.

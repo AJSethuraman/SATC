@@ -1684,7 +1684,8 @@ local function Handle(text, sender, guid)
     -- near miss, so you can still invite them yourself.
     if ok and svc then
         local price = Core.Setting(ServiceInviterDB, svc, dest).price
-        local offer = said(Core.OfferedPrice)
+        -- a bare "for 25" from a buyer is 25 silver (the owner, 11 Dec 2026), when they name no money
+        local offer = said(Core.OfferedPrice) or said(Core.BareOffer)
         if price and offer and offer < price then
             ok, why = false, "offers " .. Money(offer) .. ", under your " .. Money(price)
         end
