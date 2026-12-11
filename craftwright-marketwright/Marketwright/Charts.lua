@@ -27,6 +27,7 @@ C.BLOCKS = 12
 C.BLOCK3 = 3 * 3600  -- sold each 3 hours: the last 2 days, 16 blocks from 12a, 3a, 6a ... your time
 C.BLOCKS3 = 16
 
+local waiting = {}   -- items the page shown has no name from the game for yet; drawn again when one comes (below)
 local function ItemName(id)
   local name
   if C_Item and C_Item.GetItemNameByID then name = C_Item.GetItemNameByID(id) end
@@ -34,6 +35,7 @@ local function ItemName(id)
   -- not loaded yet this session (the owner's page said "Item 11590", 10 Dec 2026): the name Marketwright kept, and
   -- the game asked for it
   if not name and id then
+    waiting[id] = true
     local d = MW.Flips and MW.Flips.DB and MW.Flips.DB()
     name = d and d.names and d.names[id]
     if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
@@ -156,10 +158,11 @@ end
 local spanCache = {}
 local function Spans(from)
   local m = I.Market()
-  local out = {}
+  local out, live = {}, {}
   for pid, pr in pairs(m and m.pairs or {}) do
     if pr.a and pr.b and pr.b > from and pr.b > pr.a then
       local key = pid .. "@" .. pr.a .. "-" .. pr.b
+      live[key] = true
       local sold = spanCache[key]
       if not sold then
         local text = I.Unpack(pr.enc, pr.data)
@@ -167,8 +170,12 @@ local function Spans(from)
         spanCache[key] = sold
       end
       out[#out + 1] = { a = pr.a, b = pr.b, sold = sold }
+    elseif pr.a and pr.b then
+      live[pid .. "@" .. pr.a .. "-" .. pr.b] = true
     end
   end
+  -- a pair no longer kept (they go after a week): its sales forgotten too, or a long session only grew this
+  for key in pairs(spanCache) do if not live[key] then spanCache[key] = nil end end
   return out
 end
 
@@ -192,6 +199,7 @@ C.BlockStart = BlockStart
 -- An item's last 3 days in 6-hour blocks (opts.block, opts.blocks: another size and count): { start, now, size, blocks = { { t, hours (how long; the last one: so far),
 -- sold (about how many, nil: no scans then), mine, cover (hours seen) } }, prices = C.Points, sold, mine, net }. Sold
 -- in a block: the rate from the stretches that cover it (averaged where they overlap), over the whole block.
+-- opts.noPrices: without prices (C.Points unpacks every scan kept through the day), for a caller after the blocks only.
 function C.Blocks(id, opts)
   local now = I.Now()
   local size, count = opts and opts.block or C.BLOCK, opts and opts.blocks or C.BLOCKS
@@ -232,7 +240,7 @@ function C.Blocks(id, opts)
       out.sold = out.sold + b.sold
     end
   end
-  out.prices = C.Points(id, start, opts)
+  if not (opts and opts.noPrices) then out.prices = C.Points(id, start, opts) end
   return out
 end
 
@@ -252,9 +260,12 @@ function C.MyWeek()
     e.net, e.n = e.net + (sale.net or 0), e.n + (sale.n or 1)
     byDay[d] = e
     -- an item sold to a vendor (a vendor flip): a line of its own
-    local k = sale.vendor and (sale.name .. "|vendor") or sale.name
+    -- saved as "item 1234" before the game had its name (a sale to a vendor): its name now
+    local name = sale.name
+    if sale.id and type(name) == "string" and name:match("^item %d+$") then name = ItemName(sale.id) or name end
+    local k = sale.vendor and (name .. "|vendor") or name
     local it = byItem[k]
-    if not it then it = { name = sale.name, id = sale.id, n = 0, net = 0, costed = 0, vendor = sale.vendor } byItem[k] = it end
+    if not it then it = { name = name, id = sale.id, n = 0, net = 0, costed = 0, vendor = sale.vendor } byItem[k] = it end
     it.n, it.net = it.n + (sale.n or 1), it.net + (sale.net or 0)
     out.net, out.n = out.net + (sale.net or 0), out.n + (sale.n or 1)
     local c = sale.cost and { cost = sale.cost, n = sale.n or 1 } or costs[sale]
@@ -301,6 +312,8 @@ local FAINT_A = 0.45 -- a pale bar's strength: today's, still filling, and a day
 local GUT = 44     -- the graphs' left edge: room for the price scale (both graphs, so their days line up)
 local cf
 local shownId, shownOpts, chartMode   -- the item shown and how ("week", "days", "table"); nil id: your sales
+local shownMode   -- the view on screen now (chartMode is the one the next page opens on)
+local quiet       -- drawing the open page again for a name that came: not brought to the front
 
 local function DayName(day) return date("!%a", day * 86400) end
 local function HourName(t) return (date("%I%p", t):gsub("^0", ""):gsub("M$", ""):lower()) end
@@ -915,7 +928,9 @@ end
 --   verdict ("cheap", "about usual", "high"; nil without a usual), rangeLo, rangeHi, rangeDays;
 --   per, hours (MW.SoldPerDay), through (hours for what's up to sell through);
 --   mine (how many of yours are up), mineAt, ours (C.Ours, when you have some up);
---   sellAt (one step under the lowest; the lowest when it's yours), share, sellUnits, sellHours, vendor;
+--   sellAt (one step under the lowest; the lowest when it's yours), sellNotUnder ("match": the lowest is one step,
+--   the least a listing can be, so sellAt is the lowest; "over": the lowest is under one step), share, sellUnits,
+--   sellHours, vendor;
 --   buy = { { basis ("vendor", "resell", "craft"), under, now (the lowest is under it now) } };
 --   caveat (MW.SalesEvidence's line); week (C.Week); days (the days with anything scanned, newest first).
 function C.Panel(id, opts)
@@ -960,6 +975,7 @@ function C.Panel(id, opts)
     local mineLowest = p.ours and p.ours.myEach and p.ours.myEach <= low * (1 + 1e-9)
     p.sellAt = mineLowest and low or math.max(step, math.floor((low - step) / step) * step)
     p.sellIsMine = mineLowest or nil
+    if not mineLowest and p.sellAt >= low then p.sellNotUnder = p.sellAt > low and "over" or "match" end
   end
   p.sellUnits = p.mine > 0 and p.mine or stack
   if p.per and p.per > 0 then p.sellHours = p.sellUnits / (p.per * p.share) * 24 end
@@ -986,6 +1002,11 @@ function C.Panel(id, opts)
     if d.low or d.sold or (d.mine or 0) > 0 then p.days[#p.days + 1] = d end
   end
   return p
+end
+
+-- What follows "List at X" when X isn't under the lowest (it said "0c under the lowest", "-40c under the lowest").
+local function NotUnder(p)
+  return p.sellNotUnder == "over" and "Can't list lower." or "Matches the lowest."
 end
 
 -- The page's words: { { heading (on a section's first line), text, colour } }, a section at a time.
@@ -1036,6 +1057,7 @@ function C.PageLines(p, opts)
   -- selling
   if p.sellAt then
     add("TO SELL", p.sellIsMine and ("Keep " .. M(p.sellAt) .. ". Yours is the lowest.")
+      or (p.sellNotUnder and ("List at " .. M(p.sellAt) .. ". " .. NotUnder(p)))
       or ("List at " .. M(p.sellAt) .. ", " .. M(p.low - p.sellAt) .. " under the lowest."))
     if p.sellHours then
       local n = math.floor(1 / p.share + 0.5)
@@ -1320,7 +1342,8 @@ function C.Decide(p, opts)
   local out = {}
   -- SELL
   if p.sellAt then
-    local sub = p.sellIsMine and "Yours is the lowest." or (M(p.low - p.sellAt) .. " under the lowest.")
+    local sub = p.sellIsMine and "Yours is the lowest." or (p.sellNotUnder and NotUnder(p))
+      or (M(p.low - p.sellAt) .. " under the lowest.")
     if p.sellHours then
       local what = p.sellUnits > 1 and ("A stack of " .. p.sellUnits) or "One"
       if p.mine > 1 then what = "Your " .. MW.Commas(p.sellUnits) elseif p.mine == 1 then what = "Yours" end
@@ -1389,7 +1412,7 @@ function C.PriceLine(p, lots)
   -- no vendor mark: the owner, 7 Dec 2026, "in 'where the price sits' i think the vendor line is not that useful".
   -- The cards still say when a vendor pays more (SELL, FLIP)
   add(p.craft, M(math.floor((p.craft or 0) + 0.5)) .. " to craft", T.blue)
-  if p.sellAt and not p.sellIsMine then add(p.sellAt, "list " .. M(p.sellAt), T.accent, true) end
+  if p.sellAt and not p.sellIsMine and not p.sellNotUnder then add(p.sellAt, "list " .. M(p.sellAt), T.accent, true) end
   add(p.low, M(p.low or 0) .. " lowest", T.text)
   if p.typical and p.low and p.typical > p.low * 1.1 then add(p.typical, M(p.typical) .. " typical", T.dim, nil, "dot") end
   if #marks == 0 then return nil end
@@ -1741,7 +1764,7 @@ function C.ShowPage(id, opts, mode, p, y)
   if fs then
     blocks = fs.blocks
   else
-    blocks = C.Blocks(id, { block = C.BLOCK3, blocks = C.BLOCKS3 }).blocks
+    blocks = C.Blocks(id, { block = C.BLOCK3, blocks = C.BLOCKS3, noPrices = true }).blocks
   end
   local bSold, bLabels, bFaint, best = {}, {}, {}, nil
   for k, b in ipairs(blocks) do
@@ -1940,7 +1963,7 @@ function C.ShowPage(id, opts, mode, p, y)
   -- "Materials" line until 6 Dec 2026: the same figure, at each point's prices, now named and coloured as the mockup's)
   local refs = {}
   local key = { { T.text, "Lowest" }, { T.dim, "Typical" } }
-  if p.sellAt and not p.sellIsMine then refs[#refs + 1] = { p.sellAt, T.accent } key[#key + 1] = { T.accent, "List at" } end
+  if p.sellAt and not p.sellIsMine and not p.sellNotUnder then refs[#refs + 1] = { p.sellAt, T.accent } key[#key + 1] = { T.accent, "List at" } end
   if opts.cost then key[#key + 1] = { T.blue, "Craft cost" } end
   Legend(pg.h4.l, pg.key, y, mode == "days" and "PRICE, LAST 3 DAYS" or "PRICE, THIS WEEK", npts >= 2 and key or {})
   pg.h4.r:Hide()
@@ -2168,12 +2191,21 @@ function C.FitScreen()
   local h = cf:GetHeight()
   local s = 1
   if sh and sh > 0 and h and h > 0 and h > sh - C.SCREEN_ROOM then s = (sh - C.SCREEN_ROOM) / h end
+  -- open already (Week to Table, a longer page): its top left stays where it is. A place is counted in the window's
+  -- own scale, so a new scale alone moved it across the screen, also after you'd dragged it
+  local was = cf.GetScale and cf:GetScale() or 1
+  local l, t = cf.GetLeft and cf:GetLeft(), cf.GetTop and cf:GetTop()
   cf:SetScale(s)
+  if cf:IsShown() and type(was) == "number" and was > 0 and s ~= was and type(l) == "number" and type(t) == "number" then
+    cf:ClearAllPoints()
+    cf:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l * was / s, t * was / s)
+  end
   return s
 end
 
 -- An item's page: its words, then its graphs (mode "week" or "days") or its days' table ("table"). Without a mode,
--- the one shown last.
+-- the one shown last. Placed (Place) once its height and scale are set: placed first, it was put by the size of the
+-- page before and then moved by its own new scale.
 function C.Show(id, opts, mode)
   id = tonumber(id)
   if not id then return end
@@ -2187,9 +2219,9 @@ function C.Show(id, opts, mode)
   if mode == "writ" and not paired then mode = "week" end
   if mode ~= "days" and mode ~= "table" and mode ~= "writ" then mode = "week" end
   -- an item without a writ shows the week, and the next writ's page opens on the Writ view again
-  shownId, shownOpts = id, opts
+  shownId, shownOpts, shownMode = id, opts, mode
+  waiting = {}
   if not (want == "writ" and not paired) then chartMode = mode end
-  Place(opts.anchor)
   C.PageShown(true)
   C.WritHidden()
   cf.writBtn:SetShown(paired)
@@ -2229,8 +2261,9 @@ function C.Show(id, opts, mode)
     y = C.ShowWrit(id, item, writ, y - 4)
     cf:SetHeight(-y + 14)
     C.FitScreen()
+    Place(opts.anchor)
     cf:Show()
-    cf:Raise()
+    if not quiet then cf:Raise() end
     return
   end
   local p = C.Panel(id, opts)
@@ -2244,8 +2277,9 @@ function C.Show(id, opts, mode)
     cf.note:Hide()
     cf:SetHeight(-y + 14)
     C.FitScreen()
+    Place(opts.anchor)
     cf:Show()
-    cf:Raise()
+    if not quiet then cf:Raise() end
     return
   end
   C.PageHidden()
@@ -2281,8 +2315,9 @@ function C.Show(id, opts, mode)
   Fit(cf.note, note)
   cf:SetHeight(-(y - 6) + 26)
   C.FitScreen()
+  Place(opts.anchor)
   cf:Show()
-  cf:Raise()
+  if not quiet then cf:Raise() end
 end
 
 function C.ShowMySales(anchor)
@@ -2382,6 +2417,29 @@ function C.RightClick(id, owner)
   end
   return nil
 end
+
+-- A name the page was waiting on has come (its title or a writ's material read "Item 11590" until it was reopened):
+-- the same page drawn again where it is, once for a burst of them. Not Your sales (no item shown).
+local redraw = false
+local names = CreateFrame("Frame")
+pcall(names.RegisterEvent, names, "GET_ITEM_INFO_RECEIVED")
+names:SetScript("OnEvent", function(_, _, id, success)
+  if not (id and waiting[id]) then return end
+  waiting[id] = nil
+  -- the game has no such item: a redraw would ask again and loop on it for good
+  if success == false then return end
+  if redraw or not (C.Shown() and shownId) then return end
+  redraw = true
+  local function again()
+    redraw = false
+    if not (C.Shown() and shownId) then return end
+    local keep = chartMode   -- the view the next page opens on: not this redraw's to change
+    quiet = true
+    pcall(C.Show, shownId, shownOpts, shownMode)
+    quiet, chartMode = false, keep
+  end
+  if C_Timer and C_Timer.After then C_Timer.After(0.3, again) else again() end
+end)
 
 local aim
 local mouse = CreateFrame("Frame")

@@ -18,6 +18,11 @@ local ALPHA = 2 / (14 + 1)   -- a 14-day exponential average, a step a day
 local KEEP = 60 * 86400      -- an item not seen in this long is forgotten
 H.ALPHA = ALPHA
 local SHARE_EVERY = 12 * 3600
+-- A time this far ahead of the clock is another PC's clock; further ahead it's wrong, and never kept: a last price
+-- stamped ahead shut out every look of this copy's own until the clock passed it (as Sync's GotSnapshot allows).
+local AHEAD = 300
+-- Another source's usual price is taken only when it was last seen within this long of this copy's last look.
+local STALE = 7 * 86400
 local KIND, VERSION = "R", "1"
 
 local function Store()
@@ -33,7 +38,7 @@ function H.Note(id, low, typical, t, s)
   s = s or Store()
   local r = s[id]
   if not r then s[id] = { l = low, t = t, a = typical, d = 1 } return end
-  if r.t and t < r.t then return end
+  if r.t and t < r.t and r.t <= I.Now() + AHEAD then return end   -- a saved time ahead of the clock doesn't count
   if not r.a then
     r.a, r.d = typical, 1
   elseif not r.t or I.DayOf(t) ~= I.DayOf(r.t) then
@@ -58,9 +63,13 @@ function H.NoteSnapshot(items, at)
 end
 
 -- Another source's figures for an item: kept where it knows more. The newer last price wins; the usual price comes
--- from whichever has seen more days. The same figures twice change nothing.
-local function Merge(id, l, t, a, d, src)
-  local s = Store()
+-- from whichever has seen more days, unless it was last seen long before this copy's last look (STALE: a guildmate's
+-- 40 days that ended 55 days ago replaced a fresh 10). A last price with a time ahead of the clock is left out. The
+-- same figures twice change nothing. s: the history to write to (this auction house's, when not given).
+local function Merge(id, l, t, a, d, src, s)
+  s = s or Store()
+  if t and t > I.Now() + AHEAD then l, t = nil, nil end
+  if not (l or a) then return false end
   local r = s[id]
   if not r then
     s[id] = { l = l, t = t, a = a, d = d or 1, src = src }
@@ -68,7 +77,9 @@ local function Merge(id, l, t, a, d, src)
   end
   local changed = false
   if l and t and (not r.t or t > r.t) then r.l, r.t, changed = l, t, true end
-  if a and (not r.a or (d or 0) > (r.d or 0)) then r.a, r.d, changed = a, d or 1, true end
+  if a and (not r.a or ((d or 0) > (r.d or 0) and (not r.t or (t and t >= r.t - STALE)))) then
+    r.a, r.d, changed = a, d or 1, true
+  end
   return changed
 end
 H.Merge = Merge
@@ -80,6 +91,7 @@ H.Merge = Merge
 -- would either pc not have the right info"). The last lowest and when stay this copy's: its scans are the newest.
 H.FORGE_ENOUGH = 14
 function H.Get(id)
+  id = tonumber(id) or id   -- the store is keyed by number
   local r = Store()[id]
   local items = MW.ForgeItems and MW.ForgeItems()
   local e = items and items[tonumber(id) or id]
@@ -117,6 +129,7 @@ local function FromAuctionator(yield)
   local day0 = A and A.Constants and A.Constants.SCAN_DAY_0
   if not (db and type(db.db) == "table" and db.GetPriceHistory and day0) then return 0 end
   local n, seen = 0, 0
+  local s, now = Store(), I.Now()   -- this auction house's, however long it takes
   for key in pairs(db.db) do
     local id = type(key) == "string" and key:match("^%d+$") and tonumber(key)
     if id then
@@ -129,8 +142,11 @@ local function FromAuctionator(yield)
           if p and p > 0 then sum, days = sum + p, days + 1 end
         end
         local last = list[1].minSeen or list[1].maxSeen
+        -- stamped at the middle of Auctionator's day; a day still running, whose middle is ahead of the clock, at
+        -- its start: never ahead, never newer than a look of this copy's own since, and the same at every import
         local t = tonumber(list[1].rawDay) and (tonumber(list[1].rawDay) * 86400 + day0 + 43200)
-        if days > 0 and Merge(id, last, t, sum / days, days, "auctionator") then n = n + 1 end
+        if t and t > now then t = t - 43200 end
+        if days > 0 and Merge(id, last, t, sum / days, days, "auctionator", s) then n = n + 1 end
       end
       seen = seen + 1
       if yield and seen % 50 == 0 then yield() end
@@ -157,7 +173,7 @@ local function FromAuctioneer(yield)
         or ("|cffffffff|Hitem:" .. id .. ":0:0:0:0:0:0:0|h[" .. id .. "]|h|r")
       local ok, v, count = pcall(get, link)
       if ok and type(v) == "number" and v > 0 then
-        if Merge(id, nil, nil, v, 1, "auctioneer") then n = n + 1 end
+        if Merge(id, nil, nil, v, 1, "auctioneer", s) then n = n + 1 end
       end
     end
     if yield and i % 100 == 0 then yield() end
@@ -201,7 +217,7 @@ function H.Text()
   local now, listed = I.Now(), NotListed()
   local lines = { MW.MarketKey() .. "\t" .. VERSION }
   for id, r in pairs(Store()) do
-    if not listed[id] and (not r.t or now - r.t < KEEP) and (r.a or r.l) then
+    if not listed[id] and (not r.t or (now - r.t < KEEP and r.t <= now + AHEAD)) and (r.a or r.l) then
       lines[#lines + 1] = id .. "," .. math.floor(r.l or 0) .. "," .. math.floor(r.t or 0) .. ","
         .. math.floor(r.a or 0) .. "," .. (r.d or 0)
     end
@@ -231,16 +247,20 @@ local function Got(sender, text)
   for id, l, t, a, d in (rest or ""):gmatch("(%d+),(%d+),(%d+),(%d+),(%d+)") do
     l, t, a = tonumber(l), tonumber(t), tonumber(a)
     -- seen during a neutral auction house visit by an older copy: not this market's
-    if (MW.Neutral() or not MW.NeutralVisit(t)) and Merge(tonumber(id), l > 0 and l or nil, t > 0 and t or nil, a > 0 and a or nil, tonumber(d), "guild") then n = n + 1 end
+    if (MW.Neutral() or not MW.NeutralVisit(t)) and Merge(tonumber(id), l > 0 and l or nil, t > 0 and t or nil, a > 0 and a or nil, math.min(tonumber(d) or 1, 99), "guild") then n = n + 1 end
   end
   I.Log("history: %s sent prices of %d items we didn't have", sender, n)
   if n > 0 then MW.Changed() end
 end
 
--- Forget what hasn't been seen in two months.
+-- Forget what hasn't been seen in two months. A time saved ahead of the clock (before Merge refused them): up to a
+-- day ahead was Auctionator's midday stamp, brought back to now; further is a wrong time, and the record goes.
 function H.Prune()
   local now, s = I.Now(), Store()
-  for id, r in pairs(s) do if r.t and now - r.t > KEEP then s[id] = nil end end
+  for id, r in pairs(s) do
+    if r.t and (now - r.t > KEEP or r.t > now + 86400) then s[id] = nil
+    elseif r.t and r.t > now + AHEAD then r.t = now end
+  end
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -269,11 +289,19 @@ local function Resets()
   return m.resets
 end
 
-function H.Looked(ids, at)
+-- part: a sweep's added page, which holds only its own rows. Gear sold in versions can have some on each page, so
+-- an item met again in the same sweep adds to what the pages before had and keeps the lower price: page two alone
+-- read as most of it gone at a higher price.
+local seen = {}
+function H.Looked(ids, at, part)
   at = at or I.Now()
   local key = MW.MarketKey and MW.MarketKey()
-  if key ~= lastKey then lastB, lastQ, lastT, lastKey = {}, {}, {}, key end
-  for id, e in pairs(ids) do
+  if key ~= lastKey then lastB, lastQ, lastT, lastKey = {}, {}, {}, key seen = {} end
+  if not part then seen = {} end
+  for id, e0 in pairs(ids) do
+    local e, was = e0, seen[id]
+    if part and was then e = { b = math.min(e0.b, was.b), q = (e0.q or 0) + was.q } end
+    seen[id] = { b = e.b, q = e.q or 0 }
     local b0, q0, t0 = lastB[id], lastQ[id], lastT[id]
     if b0 and e.b >= b0 * H.RESET_PRICE and at - t0 <= H.RESET_GAP then
       local gone = q0 - (e.q or 0)
@@ -302,7 +330,7 @@ function H.Reset(id)
   return r
 end
 
-if MW.OnBrowseAll then MW.OnBrowseAll(function(ids) H.Looked(ids) end, "resets") end
+if MW.OnBrowseAll then MW.OnBrowseAll(function(ids, part) H.Looked(ids, nil, part) end, "resets") end
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
