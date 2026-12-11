@@ -704,3 +704,8 @@ compares version numbers: the team's HI message only shows it.
 - Tests: `tests/test_house.py`. The stubs now return nil for a frame's own unset fields (lower case), as the game
   does; the layout recorder does the same.
 
+
+## 1.0.2 (11 Dec 2026): the owner's answers of 11 Dec
+
+- **Selling off means off.** For 10 minutes after an ad, a whispered "inv" still invited with selling off. The owner
+  picked *"off means off"*: no invite from a whisper while selling is off, ad or not. `tests/test_whisper_inv.py`.

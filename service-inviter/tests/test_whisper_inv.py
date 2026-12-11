@@ -20,7 +20,11 @@ def test_inv_in_trade_still_needs_auto_invite():
 
 
 def test_not_while_selling_is_off():
+    """Off means off, even within 10 minutes of an ad (the owner, 11 Dec 2026, item 29)."""
     g = world(LOCK, "summons = { price = 35 }")
-    g.run('ServiceInviterDB.role = "lock" ServiceInviterDB.opts = { marks = false, enabled = false }')
+    g.run('ServiceInviterDB.role = "lock" ServiceInviterDB.opts = { marks = false }')
+    g.run("ServiceInviter_Test.PostAd()")
+    assert [m for ch, to, m in g.sent() if ch == "CHANNEL"], "the ad must have gone out for this test to mean anything"
+    g.run('ServiceInviterDB.opts.enabled = false')
     g.event("CHAT_MSG_WHISPER", "inv", "Kaldrok", "", "", "", "", "", "", "")
     assert list(g.g.INVITED.values()) == []

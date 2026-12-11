@@ -1605,9 +1605,11 @@ end
 local function Handle(text, sender, guid)
     if paused then return end
     local now0 = GetTime()
-    local adOpen = lastAdAt and (now0 - lastAdAt) < AD_ANSWER_WINDOW
+    -- Selling off means off, even within 10 minutes of an ad (the owner, 11 Dec 2026: "off means
+    -- off"); until then a whispered "inv" after an ad still invited with selling off
+    local adOpen = Opt("enabled") and lastAdAt and (now0 - lastAdAt) < AD_ANSWER_WINDOW
     -- test mode listens even with Selling off: it never invites anyone anyway
-    if not (Opt("enabled") or Opt("kwon") or ServiceInviterDB.dryrun or (adOpen and curChannel == "whisper")) or not sender or sender == "" then D("skip: addon off or no sender") return end
+    if not (Opt("enabled") or Opt("kwon") or ServiceInviterDB.dryrun) or not sender or sender == "" then D("skip: addon off or no sender") return end
     if Opt("skipafk") and UnitIsAFK and UnitIsAFK("player") then D("skip: you are AFK (see 'Skip while I'm AFK')") return end
     local short = Ambiguate and Ambiguate(sender, "none") or sender
     if Jobs.IsWorker(short) then D("skip: " .. short .. " is one of your workers") return end
