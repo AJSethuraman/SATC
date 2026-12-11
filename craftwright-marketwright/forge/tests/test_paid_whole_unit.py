@@ -19,3 +19,7 @@ def test_one_whole_unit_is_enough():
 def test_units_with_no_price_seen_do_not_count_toward_the_unit():
     # an hour's sales with no lowest seen say nothing about a price, so they can't make up the whole unit
     assert analyze.paid([(5, None), (0.5, 900)]) is None
+
+def test_fractions_that_make_one_unit_still_count_after_rounding():
+    # the hourly estimates are floats: 0.01 + 0.29 + 0.70 adds to 0.9999999999999999, and that is one whole unit
+    assert analyze.paid([(0.01, 160), (0.29, 160), (0.70, 156)]) == 160
