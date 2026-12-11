@@ -61,7 +61,7 @@ l = SU.Of(101)
 check(l and l[#l][2] == 7, "the Horde's looks untouched by Booty Bay's (got " .. tostring(l and l[#l][2]) .. ")")
 
 -- old looks go, every auction house's; no more than SU.MAX of one
-for i = 1, SU.MAX + 3 do SU.Note(103, i, 10, SERVER + 3600 + i) end
+for i = 1, SU.MAX + 3 do SU.Note(103, i, 10, SERVER + 3600 + i * SU.GAP) end
 check(#SU.Of(103) == SU.MAX and SU.Of(103)[1][2] == 4, "the newest " .. SU.MAX .. " kept")
 SU.Prune(SERVER + SU.KEEP + 1800)
 check(SU.Of(101) == nil and SU.Of(103) ~= nil, "a look over 3 days old: dropped; a newer: kept")

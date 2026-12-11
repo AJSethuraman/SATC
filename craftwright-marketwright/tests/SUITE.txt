@@ -129,3 +129,6 @@ unit_fix_mwcore_misc.lua
 unit_fix_mwflips_handover.lua
 unit_fix_mwflips_house.lua
 unit_fix_mwflips_vendor.lua
+unit_fix_mwresell_daycap.lua
+unit_fix_mwresell_supplythin.lua
+unit_fix_mwresell_sweepshort.lua

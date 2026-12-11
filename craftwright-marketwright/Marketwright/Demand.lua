@@ -53,6 +53,8 @@ D.JUMP_MAX = 8       -- jumps waiting at most, the most worth kept: half of them
 D.JUMP_KEEP = 90     -- seconds a jump waits for its search before it's too old to tell anything
 D.JUMP_FOLLOW = 120  -- seconds after its search an item is searched once more
 D.SWEEP_SHORT = 0.9  -- a sweep with under this share of the items the one before had stopped part way (as Record's)
+D.SWEEP_SHORT_RUN = 3    -- unless the list shrank: the third short sweep running at about one size is its size now,
+D.SWEEP_SHRINK_MIN = 0.5 -- as is one when the last whole sweep is too old to compare; never one under this share
 D.GEAR_EVERY = 1200  -- seconds between two searches of one item on the watch list
 D.GEAR_MAX = 20      -- items on the watch list (one search in D.GEAR_TURN, 12 seconds each: 20 in 20 minutes)
 D.GEAR_LEAST = 1000000   -- copper: sold one at a time and listed from this up (100g), it's watched without a pin
@@ -62,6 +64,7 @@ local wants = {}     -- [source] = { id, ... }
 local lastAt = {}    -- [id] = GetTime() of the last full answer for it, anyone's search
 local nextAt, cur, list, listAt = 0, nil, nil, nil
 local sweepNow, sweepWas = nil, nil   -- this sweep's items so far and the last whole one's: { at, t, b = {}, q = {} }
+local shortN, shortRun = nil, 0       -- the last short sweep's size, and how many short ones running ended near it
 local jumps = {}                       -- [id] = { worth, at (GetTime), follow = true for the second search, due }
 local jumpTurn = false                 -- the last search was a jump's: the rotation has the next turn if one is due
 local gear, gearAt = nil, nil          -- the watch list, and when it was worked out
@@ -266,13 +269,26 @@ function D.JumpWorth(b0, q0, b1, q1)
 end
 
 -- A sweep reached the end of the list: against the whole one before, what jumped waits for its search.
-function D.Swept()
+function D.Swept(whole)
   local now, was = sweepNow, sweepWas
   sweepNow = nil
   if not now then return end
+  -- one that ended because a page never came stopped part way (AH tells its listeners): never the list's size
+  if whole == false then return end
   now.t = GetTime()
   -- one that came up short of the one before (a page never came) stopped part way: it can't say what left
-  if was and now.n < was.n * D.SWEEP_SHORT then return end
+  if was and now.n < was.n * D.SWEEP_SHORT then
+    -- unless the list itself shrank. Until 11 Dec 2026 the mark never came down, and after an evening's sweep no
+    -- sweep of a smaller list late at night was whole again that session: no jumps, and the watch list stood still.
+    -- As Record's: sweeps that keep ending at the same smaller size are the list's size now. And one with nothing
+    -- to be compared with (the last whole one is older than D.JUMP_FRESH) can call nothing a jump. Never one under
+    -- half the list: that stopped part way.
+    shortRun = (shortN and math.abs(now.n - shortN) <= shortN * (1 - D.SWEEP_SHORT)) and shortRun + 1 or 1
+    shortN = now.n
+    local stale = now.t - was.t > D.JUMP_FRESH
+    if now.n < was.n * D.SWEEP_SHRINK_MIN or not (stale or shortRun >= D.SWEEP_SHORT_RUN) then return end
+  end
+  shortN, shortRun = nil, 0
   sweepWas, gear = now, nil   -- and the watch list is worked out from this one
   if not (D.On() and was and now.t - was.t <= D.JUMP_FRESH) then return end
   for id, q0 in pairs(was.q) do
@@ -381,7 +397,7 @@ end
 function D.Start()
   if MW.AH and MW.AH.OnResults then MW.AH.OnResults(function(_, id, _, full) D.Answered(id, full) end) end
   if MW.OnBrowseAll then MW.OnBrowseAll(function(ids, part) pcall(D.Looked, ids, part) end, "jumps") end
-  if MW.AH and MW.AH.OnSwept then MW.AH.OnSwept(function() pcall(D.Swept) end) end
+  if MW.AH and MW.AH.OnSwept then MW.AH.OnSwept(function(_, _, whole) pcall(D.Swept, whole) end) end
   C_Timer.NewTicker(1, function()
     local ok, err = pcall(D.Pump)
     if not ok then I.Log("measure: %s", tostring(err)) end
@@ -392,6 +408,7 @@ end
 function D.Reset()
   wants, lastAt, nextAt, cur, list, listAt = {}, {}, 0, nil, nil, nil
   sweepNow, sweepWas, jumps, jumpTurn = nil, nil, {}, false
+  shortN, shortRun = nil, 0
   gear, gearAt, sinceGear = nil, nil, 0
 end
 

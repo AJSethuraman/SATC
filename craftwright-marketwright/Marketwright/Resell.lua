@@ -254,7 +254,9 @@ end
 -- price move, 1 or 100), budget (the most to spend), min (the least it must make), cut, vendor (what a vendor that
 -- keeps it in stock charges: nothing is bought over it, nor relisted at it or over), paid (the highest it really sold
 -- at in the last day: nothing is bought or relisted over it and R.OVER_PAID), most (the most units to buy: what sells
--- in a day) }. A vendor's price is never a
+-- in a day. The cheap ones left at the last price bought from sell before yours, so with them it's no more than
+-- that either: until 11 Dec 2026 it took 138 of 1,108 bananas and relisted them over the other 970) }. A vendor's
+-- price is never a
 -- price to relist under: it isn't a listing. Until 8 Dec 2026 it was, when nobody was listed over what's bought, and
 -- showed 340 Gyrochronatom at 8s 55c to relist at 29s 99c, a copper under a vendor's 30s. The owner: "the price
 -- isn't even an AH price, there is no reason to even consider 30s".
@@ -273,7 +275,7 @@ end
 -- seller's price), wallQty (how many are listed at it), ahead (cheap ones the budget left, cheaper than yours),
 -- ladder { price, qty }, ref, bands = { { hi, qty } a band of R.BANDS: listed at or under hi and over the band before },
 -- sellers, sellersAll (R.Sellers of what's bought), wallSellers, wallAll (of the price relisted under) }, or nil and why
--- ("usual", "none", or "small" with the plan).
+-- ("usual", "none", "slow" when the day's sales are what held it, or "small" with the plan).
 function R.Plan(ls, ref, o)
   o = o or {}
   local cut, step = o.cut or R.CUT, math.max(1, o.step or 1)
@@ -296,6 +298,7 @@ function R.Plan(ls, ref, o)
   local paid = (o.paid or 0) > 0 and math.floor(o.paid * (1 + R.OVER_PAID)) or nil
   if paid and paid < top then top = paid end
   local most = o.most and math.max(0, math.floor(o.most)) or math.huge
+  local slow = most <= 0 and levels[1] ~= nil and levels[1].price <= top   -- the day's sales held back a cheap one
   for k, lv in ipairs(levels) do
     if lv.price > top then break end   -- nothing dearer makes R.EACH, relisted at top or under: stop looking
     local take = math.min(lv.qty, most - n)
@@ -308,7 +311,10 @@ function R.Plan(ls, ref, o)
     local relist = wall and math.floor((wall - step) / step) * step or 0
     local net = math.floor(relist * (1 - cut))
     local profit = n * net - cost
-    if wall and profit > 0 and R.Makes(lv.price, net) and (not best or profit > best.profit) then
+    -- yours sell after the cheap ones left at this price: all of them within a day's sales, or it's no plan
+    local held = n + lv.qty - take > most
+    if held and wall and profit > 0 and R.Makes(lv.price, net) then slow = true end
+    if not held and wall and profit > 0 and R.Makes(lv.price, net) and (not best or profit > best.profit) then
       local copy = {}
       for i, x in ipairs(ladder) do copy[i] = { price = x.price, qty = x.qty } end
       best = { n = n, cost = cost, top = lv.price, relist = relist, net = net, worth = n * net, profit = profit,
@@ -317,7 +323,7 @@ function R.Plan(ls, ref, o)
     end
     if take < lv.qty then break end
   end
-  if not best then return nil, "none" end
+  if not best then return nil, slow and "slow" or "none" end
   best.ref = ref
   best.bands = R.Bands(levels, ref)
   best.sellers, best.sellersAll = R.Sellers(ls, 0, best.top)
@@ -352,7 +358,7 @@ function R.ParseShare(text)
   return n
 end
 
--- The share in words, for settings and chat: "25%" or "all your gold".
+-- The share in words, for settings: "25%", or "Off" with no limit.
 function R.ShareText(v)
   if v == nil then v = R.Share() end
   return v and (v .. "%") or "Off"
@@ -373,7 +379,9 @@ end
 
 -- The plan's settings now: the price step, the most to spend (the share of your gold, and your own most), the least,
 -- and from the Forge, when it has them: the most it really sold at in the last day, and how many sell in a day (once
--- it's watched R.HRS hours or more: fewer is too few to hold a buy to). The
+-- it's watched R.HRS hours or more: fewer is too few to hold a buy to), less what you bought of it to resell in the
+-- last day (R.Bought): until 11 Dec 2026 each buy was held to a day's sales on its own, and a day's sales could be
+-- bought again as soon as the row left the panel. The
 -- owner, 10 Dec 2026, of 211 Explosive Sheep to relist at 22s 04c (the most paid that day 19s 99c) and 1,108 Tel'Abim
 -- Bananas (138 sell a day): "would clearly not be worth scalping, based on demand and sales today".
 function R.Opts(id)
@@ -390,6 +398,13 @@ function R.Opts(id)
   local sold, hrs
   if MW.ForgeSold then sold, hrs = MW.ForgeSold(id) end
   if not (sold and (hrs or 0) >= R.HRS) then sold = nil end
+  if sold then
+    local since = I.Now() - 86400
+    for _, b in ipairs(type(d.resellBought) == "table" and d.resellBought or {}) do
+      if type(b) == "table" and b.id == id and (tonumber(b.t) or 0) > since then sold = sold - (tonumber(b.n) or 0) end
+    end
+    if sold < 0 then sold = 0 end
+  end
   return { step = step, budget = budget, min = R.Least(), vendor = R.Vendor(id),
            paid = MW.ForgePaid and MW.ForgePaid(id) or nil, most = sold }
 end
@@ -591,7 +606,7 @@ function R.Live(row, kind, ls, go, quiet)
   if kind ~= "commodity" or not Apply(row, ls, ref) then
     row.gone, row.live = true, nil
     if F.S.flipReady == row then F.S.flipReady = nil end
-    if not quiet then F.Msg("None cheap enough now: " .. F.ItemName(row.id), "bad") end
+    if not quiet then F.Msg((row.why == "slow" and "More than sell in a day now: " or "None cheap enough now: ") .. F.ItemName(row.id), "bad") end
     F.Changed()
     return
   end
@@ -617,7 +632,7 @@ function R.ChatLine(id, p, usual)
     .. ". Relist at " .. Money(p.relist) .. " for +" .. Money(p.profit) .. "."
 end
 
--- The panel's rows: ready ones first, then the most profit; none older than R.KEEP unless bought.
+-- The panel's rows: ready ones first, then the most profit; none older than R.KEEP unless ready to buy.
 function R.Rows()
   if not (R.On() and AHOpen()) then return {} end
   local now = I.Now()
@@ -703,7 +718,7 @@ function R.TipLines(row)
     end
   end
   if row.done then add("Bought", tostring(row.got or 0), "good")
-  elseif row.gone then add("Gone", "none cheap enough") end
+  elseif row.gone then add("Gone", row.why == "slow" and "more than sell in a day" or "none cheap enough") end
   return out
 end
 
@@ -802,9 +817,10 @@ function R.Slash(msg)
       or ("ignoring " .. table.concat(parts, ", ") .. ". /mw resell ignored clear brings them back.")))
     return
   end
-  F.Say("resell: " .. (R.On() and ("on, " .. R.Words()) or "off") .. ". Stackables listed cheap under the rest, "
-    .. "checked at every full scan and when the sweep sees one listed cheaper, bought to list again under the next "
-    .. "seller. Shift-click one to ignore it for a day. /mw resell on, off, ignored")
+  -- short lines, one fact each; how it works is on the setting's tooltip
+  F.Say("resell: " .. (R.On() and ("on, " .. R.Words()) or "off") .. ".")
+  F.Say("Shift-click a resell to ignore it for a day.")
+  F.Say("/mw resell on, off, ignored")
 end
 
 if MW.OnLook then

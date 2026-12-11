@@ -12,7 +12,10 @@ local SU = {}
 MW.Supply = SU
 
 SU.KEEP = 3 * 86400   -- looks older than this are dropped
-SU.MAX = 12           -- and no more than this many kept of an item
+SU.MAX = 24           -- and no more than this many kept of an item
+SU.GAP = 1800         -- kept looks are this far apart or more, but for the newest: at the auction house a look comes
+--                       about once a minute, and until 11 Dec 2026 the newest 12 of those were all that was kept: 11
+--                       minutes, so nothing was left for Craftwright to compare with over 6 hours or a day
 
 local function Store(key)
   local DB = MarketwrightDB
@@ -37,7 +40,10 @@ function SU.Note(id, q, b, t, key)
   local list = s[id] or {}
   local last = list[#list]
   if last and last[1] >= t then return end
-  list[#list + 1] = { t, q, b }
+  -- the newest look is always the last. It stays as a kept look only when it's SU.GAP after the one before it;
+  -- else this one takes its place
+  local prev = list[#list - 1]
+  if prev and last[1] - prev[1] < SU.GAP then list[#list] = { t, q, b } else list[#list + 1] = { t, q, b } end
   while #list > SU.MAX or (list[1] and t - list[1][1] > SU.KEEP) do table.remove(list, 1) end
   s[id] = list
 end

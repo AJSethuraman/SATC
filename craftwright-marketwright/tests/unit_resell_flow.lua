@@ -403,12 +403,14 @@ local part = R.Row(201)
 local pt = part and R.TipLines(part) or {}
 local function has(l, r) for _, x in ipairs(pt) do if x[1] == l and x[2] == r then return true end end return false end
 check(part and part.n == 50 and has("Cheaper than yours", "100") and has("Days to sell", "0.5"), "50 of 150: 100 cheaper than yours, 0.5 days")
--- no more bought than sell in a day (the Forge's 40, watched 18 hours); watched under R.HRS, not held to it
+-- no more bought than sell in a day (the Forge's 40, watched 18 hours), and 150 cheap ones are more than that: 40
+-- of them would sit behind the other 110, so it's no resell (until 11 Dec 2026: 40 bought); watched under R.HRS, not
+-- held to it
 SOLD[201] = { 40, 18 }
 R.Clear()
 MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 150 }, { price = 4500, qty = 30 } }, true)
 Advance(0.5)
-check(R.Row(201) and R.Row(201).n == 40, "40 a day: 40 bought (got " .. tostring(R.Row(201) and R.Row(201).n) .. ")")
+check(R.Row(201) == nil, "40 a day, 150 cheap: no resell (got " .. tostring(R.Row(201) and R.Row(201).n) .. ")")
 SOLD[201] = { 40, 5 }
 R.Clear()
 MW.AH.Deliver("commodity", 201, { { price = 2000, qty = 150 }, { price = 4500, qty = 30 } }, true)

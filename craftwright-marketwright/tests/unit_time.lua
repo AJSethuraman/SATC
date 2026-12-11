@@ -131,14 +131,15 @@ check(CW.UI.ProfitText(12340000, 14.5) == "1234g (1450%)", "a big one in whole g
 check(CW.UI.TurnText(12.4) == "12" and CW.UI.TurnText(1.44) == "1.4" and CW.UI.TurnText(0.354) == "0.35" and CW.UI.TurnText(0.001) == "<.01", "the turn")
 check(CW.UI.WaitText(0.75) == "18h" and CW.UI.WaitText(2.5) == "2.5d" and CW.UI.WaitText(12.3) == "12d" and CW.UI.WaitText(400) == "99d+", "the wait")
 
--- the market moving: Iron Strut's afternoon, 2,528 listed, then 920 a quarter hour on, then 428
+-- the market moving: Iron Strut's afternoon, 2,528 listed, then 920 half an hour on, then 428 (looks half an hour
+-- apart: Marketwright.Supply keeps one look in SU.GAP and the newest)
 local Mv = CW.Move
 local t = SERVER - 3600
-Mv.Note(7777, 2528, 900, t) Mv.Note(7777, 920, 950, t + 840) Mv.Note(7777, 428, 990, t + 1800)
-Mv.Note(7777, 428, 990, t + 1800)   -- the same look again: once
+Mv.Note(7777, 2528, 900, t) Mv.Note(7777, 920, 950, t + 1800) Mv.Note(7777, 428, 990, t + 3600)
+Mv.Note(7777, 428, 990, t + 3600)   -- the same look again: once
 local mv = Mv.Of(7777, 3000)
 check(mv.looks == 3, "three looks kept")
-check(mv.flag == "drain" and mv.gone == 2100, "being bought out: 2,100 gone in half an hour (got " .. tostring(mv.flag) .. ")")
+check(mv.flag == "drain" and mv.gone == 2100, "being bought out: 2,100 gone in an hour (got " .. tostring(mv.flag) .. ")")
 check(math.abs(mv.avg - (2528 + 920 + 428) / 3) < 1e-9, "listed on average")
 -- slow and piling up: 100, then 130 two hours on, 10 sell a day
 Mv.Note(7778, 100, 500, t - 7200) Mv.Note(7778, 130, 470, t)

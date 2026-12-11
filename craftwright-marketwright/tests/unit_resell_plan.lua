@@ -136,11 +136,15 @@ p = R.Plan(sheep, 1950, { step = 1, paid = 1999 })
 check(p == nil, "the most paid 19s 99c: nothing relisted over 21s 98c, no resell")
 p = R.Plan(sheep, 1950, { step = 1, paid = 2005 })
 check(p and p.relist == 2204, "the most paid 20s 05c: up to 22s 05c, so 22s 04c stands (got " .. tostring(p and p.relist) .. ")")
--- no more bought than sell in a day: 138 of 1,108 cheap ones
-p = R.Plan({ L(149, 1108), L(500, 50) }, 600, { step = 1, most = 138 })
-check(p and p.n == 138 and p.cost == 138 * 149 and p.ahead == 970, "138 a day: 138 bought, 970 cheaper left (got " .. tostring(p and p.n) .. ")")
-p = R.Plan({ L(149, 100), L(300, 100), L(500, 50) }, 600, { step = 1, most = 138.7 })
+-- no more bought than sell in a day, and none where the cheap ones left would sell before yours: 138 of 1,108 would
+-- sit behind the other 970 (until 11 Dec 2026 that was a plan; more in unit_fix_mwresell_daycap.lua)
+local why
+p, why = R.Plan({ L(149, 1108), L(500, 50) }, 600, { step = 1, most = 138 })
+check(p == nil and why == "slow", "138 a day, 1,108 cheap: no resell (got " .. tostring(p and p.n) .. ")")
+p = R.Plan({ L(149, 100), L(300, 38), L(500, 50) }, 600, { step = 1, most = 138.7 })
 check(p and p.n == 138 and #p.ladder == 2 and p.ladder[2].qty == 38, "across two prices: 100 and 38 (got " .. tostring(p and p.n) .. ")")
+p = R.Plan({ L(149, 100), L(300, 39), L(500, 50) }, 600, { step = 1, most = 138.7 })
+check(p and p.n == 100 and p.relist == 299, "139 at 138.7 a day: the first 100, under the 3s (got " .. tostring(p and p.n) .. ")")
 p = R.Plan({ L(149, 100), L(500, 50) }, 600, { step = 1, most = 0 })
 check(p == nil, "none sold in a day: nothing bought")
 

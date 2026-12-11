@@ -325,6 +325,6 @@ R.Ignore = realIgnore
 -- /mw resell says how
 SAID = {}
 SlashCmdList.MARKETWRIGHT("resell")
-check(SAID[1] and SAID[1]:find("Shift-click one to ignore it for a day. /mw resell on, off, ignored", 1, true), "/mw resell says how (got " .. tostring(SAID[1]) .. ")")
+check(SAID[2] == "Shift-click a resell to ignore it for a day." and SAID[3] == "/mw resell on, off, ignored", "/mw resell says how (got " .. tostring(SAID[2]) .. ")")
 
 print(fails == 0 and "unit_resell_watch OK" or ("unit_resell_watch: " .. fails .. " failed"))
