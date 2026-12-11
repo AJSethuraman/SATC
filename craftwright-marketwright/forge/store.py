@@ -29,9 +29,10 @@ CREATE TABLE IF NOT EXISTS sweeps (market TEXT, t INTEGER, full INTEGER, pages I
 CREATE TABLE IF NOT EXISTS sweep_rows (market TEXT, t INTEGER, id INTEGER, low INTEGER, listed INTEGER,
   PRIMARY KEY (market, t, id));
 CREATE TABLE IF NOT EXISTS search_spans (market TEXT, a INTEGER, b INTEGER, PRIMARY KEY (market, a, b));
-CREATE TABLE IF NOT EXISTS searches (market TEXT, t INTEGER, id INTEGER, kind TEXT, listings TEXT,
+CREATE TABLE IF NOT EXISTS searches (market TEXT, t INTEGER, id INTEGER, kind TEXT, listings TEXT, by TEXT,
   PRIMARY KEY (market, t, id));
-CREATE TABLE IF NOT EXISTS buys (market TEXT, id INTEGER, t INTEGER, n INTEGER, PRIMARY KEY (market, id, t, n));
+CREATE TABLE IF NOT EXISTS buys (market TEXT, id INTEGER, t INTEGER, n INTEGER, k INTEGER DEFAULT 0,
+  PRIMARY KEY (market, id, t, n, k));
 CREATE TABLE IF NOT EXISTS vendor (id INTEGER, since INTEGER, last INTEGER, sell INTEGER, PRIMARY KEY (id, since));
 """
 
@@ -70,6 +71,19 @@ class Store:
             with self.db:
                 self._drop_account_copies()
                 self.db.execute('PRAGMA user_version = 3')
+        # an archive from before a search said whose it was (by), and before two like buys in one second were kept
+        # as two (k: which of them). What it has stays: its searches with no name, its buys each the first.
+        if self.db.execute('PRAGMA user_version').fetchone()[0] < 4:
+            with self.db:
+                if 'by' not in [r[1] for r in self.db.execute('PRAGMA table_info(searches)')]:
+                    self.db.execute('ALTER TABLE searches ADD COLUMN by TEXT')
+                if 'k' not in [r[1] for r in self.db.execute('PRAGMA table_info(buys)')]:
+                    self.db.execute('ALTER TABLE buys RENAME TO buys_before_k')
+                    self.db.execute('CREATE TABLE buys (market TEXT, id INTEGER, t INTEGER, n INTEGER, '
+                                    'k INTEGER DEFAULT 0, PRIMARY KEY (market, id, t, n, k))')
+                    self.db.execute('INSERT INTO buys SELECT market, id, t, n, 0 FROM buys_before_k')
+                    self.db.execute('DROP TABLE buys_before_k')
+                self.db.execute('PRAGMA user_version = 4')
 
     def close(self):
         self.db.close()
@@ -140,13 +154,18 @@ class Store:
                     out['scans'] += self._raw_scan(market, _int(p['t']), account, p.get('enc'), p.get('data'),
                                                    _int(p.get('auctions')))
             # your own auction house buys (Marketwright keeps 30 days of them, for what things cost you): a buy
-            # leaves the house as a sale does, and isn't the market's demand (analyze.own_buys)
+            # leaves the house as a sale does, and isn't the market's demand (analyze.own_buys). Two stacks of one
+            # size bought in one second are two buys: k is which of them it is in this file (0, 1, ...). The same
+            # lots are in every later file, so a file adds only the ones it has more of.
             for market, items in (db.get('lots') or {}).items():
                 for i, lots in (items.items() if isinstance(items, dict) else ()):
+                    seen = {}
                     for r in (lots.values() if isinstance(lots, dict) else lots or ()):
                         if isinstance(r, dict) and r.get('how') == 'bought' and _int(r.get('t')) and _int(r.get('n')):
-                            self.db.execute('INSERT OR IGNORE INTO buys VALUES (?,?,?,?)',
-                                            (market, _int(i), _int(r['t']), _int(r['n'])))
+                            lot = (_int(r['t']), _int(r['n']))
+                            k = seen[lot] = seen.get(lot, -1) + 1
+                            self.db.execute('INSERT OR IGNORE INTO buys (market, id, t, n, k) VALUES (?,?,?,?,?)',
+                                            (market, _int(i), lot[0], lot[1], k))
             os.makedirs(self.raw_dir, exist_ok=True)
             gz = os.path.join(self.raw_dir, name + '.gz')
             with gzip.open(gz, 'wb') as f:
@@ -203,19 +222,22 @@ class Store:
             market, a, z = f[0], _int(f[1] if len(f) > 1 else None), _int(f[2] if len(f) > 2 else None)
             if a is not None and z is not None:
                 self.db.execute('INSERT OR IGNORE INTO search_spans VALUES (?,?,?)', (market, a, z))
-            rows, last = [], {}
+            rows, last, by = [], {}, b.get('by')
             for line in rest.split('\n'):
                 p = line.split(',', 3)
                 if len(p) == 4 and _int(p[0]) is not None and _int(p[1]) is not None:
                     t, i, listings = _int(p[0]), _int(p[1]), p[3]
                     if listings == SAME:
-                        # the same as this batch's last search of it, even one that found nothing ("")
-                        listings = last[i] if i in last else self._listings_before(market, i, t)
+                        # the same as this batch's last search of it, even one that found nothing (""); else as
+                        # the last stored from the same character: the game means its own last search this session,
+                        # and another PC's search of the item in between is not that
+                        listings = last[i] if i in last else self._listings_before(market, i, t, by)
                         if listings is None:
                             continue   # what it was the same as never came: nothing to go on
                     last[i] = listings
-                    rows.append((market, t, i, p[2], listings))
-            self.db.executemany('INSERT OR REPLACE INTO searches VALUES (?,?,?,?,?)', rows)
+                    rows.append((market, t, i, p[2], listings, by))
+            self.db.executemany('INSERT OR REPLACE INTO searches (market, t, id, kind, listings, by) '
+                                'VALUES (?,?,?,?,?,?)', rows)
             return 0
         return 0
 
@@ -229,9 +251,11 @@ class Store:
             return
         db.execute('INSERT OR IGNORE INTO vendor VALUES (?,?,?,?)', (i, t, t, sell))
 
-    def _listings_before(self, market, i, t):
-        r = self.db.execute('SELECT listings FROM searches WHERE market = ? AND id = ? AND t < ? ORDER BY t DESC LIMIT 1',
-                            (market, i, t)).fetchone()
+    def _listings_before(self, market, i, t, by=None):
+        """The newest search of the item before t that `by` made, or one stored before searches said whose they
+        were (by NULL: an archive not made again since)."""
+        r = self.db.execute('SELECT listings FROM searches WHERE market = ? AND id = ? AND t < ? AND '
+                            '(by IS NULL OR by = ?) ORDER BY t DESC LIMIT 1', (market, i, t, by)).fetchone()
         return r[0] if r else None
 
     def _snapshot(self, text, enc, data):

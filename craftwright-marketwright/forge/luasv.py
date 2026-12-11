@@ -12,7 +12,8 @@ import re
 _TOKEN = re.compile(r'''
     (?P<ws>\s+|--[^\n]*)
   | "(?P<str>(?:[^"\\]|\\.|\\\n)*)"
-  | (?P<num>-?(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|inf|nan))
+  | (?P<num>-?(?:1\.\#(?:INF|IND|QNAN|SNAN)|0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?
+                |(?:inf|nan)(?![A-Za-z0-9_])))
   | (?P<name>[A-Za-z_][A-Za-z0-9_]*)
   | (?P<punct>[{}\[\]=,;])
 ''', re.VERBOSE | re.DOTALL)
@@ -34,6 +35,8 @@ def _unescape(raw):
 
 def _number(text):
     t = text.lower()
+    if '#' in t:    # how a Windows build writes them: 1.#INF, -1.#INF, -1.#IND, 1.#QNAN
+        return float('-inf' if t == '-1.#inf' else 'inf' if t == '1.#inf' else 'nan')
     if t.lstrip('-') in ('inf', 'nan'):
         return float(t)
     if '0x' in t:
@@ -80,6 +83,13 @@ def _tokens(text):
 
 
 def loads(text):
+    try:
+        return _loads(text)
+    except IndexError:      # the tokens ran out inside a table or after an "="
+        raise ParseError('the file ends early')
+
+
+def _loads(text):
     toks = _tokens(text)
     i, n = 0, len(toks)
     out = {}

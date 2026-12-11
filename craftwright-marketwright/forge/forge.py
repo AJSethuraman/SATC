@@ -194,6 +194,9 @@ def apply_update(inbox, data, code_dir=HERE, log=print):
         except signing.Refused as e:
             _refuse(data, path, e, log)
             continue
+        except Exception as e:   # junk of a kind not thought of: moved aside too, or it stops every pass from here on
+            _refuse(data, path, 'could not be opened: %r' % e, log)
+            continue
         backup = os.path.join(data, 'code-backup', str(t))
         os.makedirs(backup, exist_ok=True)
         for name in sorted(os.listdir(code_dir)):
@@ -324,6 +327,9 @@ def requests(inbox, data, send_to, send=None, log=print):
         except signing.Refused as e:
             _refuse(data, path, e, log)
             continue
+        except Exception as e:   # as for an update: one bad file is never met twice
+            _refuse(data, path, 'could not be opened: %r' % e, log)
+            continue
         _set_last(data, 'request', r['t'])
         done = os.path.join(data, 'requests-done')
         os.makedirs(done, exist_ok=True)
@@ -390,7 +396,8 @@ def tick(inbox, data, send_to, log=print):
 
 
 def rebuild(data, log=print):
-    """The archive made again from every file kept in <data>\\raw, oldest first. Returns how many were read."""
+    """The archive made again from every file kept in <data>\\raw, and any in <data>\\inbox-done that never got
+    there, oldest first. Returns how many were read; with none read the archive there is stays."""
     import gzip
     import tempfile
     raw = os.path.join(data, 'raw')
@@ -399,6 +406,12 @@ def rebuild(data, log=print):
         m = NAME.match(os.path.basename(gz)[:-3])
         if m:
             files.append((int(m.group('t')), m.group('acct') or 'default', gz))
+    # and each file received that never reached raw: one the rules of its day could not read is in inbox-done only,
+    # and it is the one a changed rule is for. Read here, it is kept in raw as the rest are.
+    for path in glob.glob(os.path.join(data, 'inbox-done', 'Marketwright-*.lua')):
+        m = NAME.match(os.path.basename(path))
+        if m and not os.path.exists(os.path.join(raw, os.path.basename(path) + '.gz')):
+            files.append((int(m.group('t')), m.group('acct') or 'default', path))
     new = os.path.join(data, 'archive.rebuild.sqlite')
     if os.path.exists(new):
         os.remove(new)
@@ -407,19 +420,28 @@ def rebuild(data, log=print):
     try:
         with tempfile.TemporaryDirectory() as tmp:
             for t, acct, gz in sorted(files):
-                path = os.path.join(tmp, os.path.basename(gz)[:-3])
-                with gzip.open(gz, 'rb') as f, open(path, 'wb') as out:
-                    out.write(f.read())
+                packed = gz.endswith('.gz')
+                path = os.path.join(tmp, os.path.basename(gz)[:-3]) if packed else gz
                 try:
+                    if packed:
+                        with gzip.open(gz, 'rb') as f, open(path, 'wb') as out:
+                            out.write(f.read())
                     got = st.ingest(path, acct, mtime=t)
                     n += 1
                     log('rebuild: %s: %d batches, %d scans' % (os.path.basename(path), got['batches'], got['scans']))
                 except Exception as e:
                     log('rebuild: could not read %s: %s' % (os.path.basename(path), e))
-                os.remove(path)
+                if packed and os.path.exists(path):
+                    os.remove(path)
     finally:
         st.close()
     cur = os.path.join(data, 'archive.sqlite')
+    if not n:
+        # nothing read (the wrong --data, a drive not there, a rule that reads no file): an empty archive is never
+        # put in the place of the one there is, and a second try can't then write over the only .old
+        os.remove(new)
+        log('rebuild: no file could be read from %s: the archive is left as it was' % raw)
+        return 0
     if os.path.exists(cur):
         os.replace(cur, cur + '.old')
     os.replace(new, cur)

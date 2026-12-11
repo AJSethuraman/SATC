@@ -23,19 +23,34 @@ import analyze
 DAY = 86400
 
 
-def supply(store, market=None):
+def supply(store, market=None, since=None):
     """Each item's listed count from the newest full scan that had it, and each day's middle typical and listed:
-    { id: (listed, listed_t, [[day, typical, listed], ...]) }. One auction house's scans with `market`."""
+    { id: (listed, listed_t, [[day, typical, listed], ...]) }. One auction house's scans with `market`. With `since`
+    (a time), only the days from that time's day on, and only those days' rows are read: the archive keeps every scan
+    ever sent, and whoever wants the last few days shouldn't walk all of it. The listed count is the newest whenever
+    it was."""
     sql = 'SELECT si.t, si.id, si.typical, si.listed FROM scan_items si'
-    args = ()
+    where, args = [], []
     if market:
         # each scan once: ours are in `scans` twice, its prices (s) and its listings (p), with the same by and t
-        sql += " JOIN scans s ON s.by = si.by AND s.t = si.t AND s.kind = 's' WHERE s.market = ?"
-        args = (market,)
+        sql += " JOIN scans s ON s.by = si.by AND s.t = si.t AND s.kind = 's'"
+        where, args = ['s.market = ?'], [market]
     newest = {}
     per_day = defaultdict(lambda: defaultdict(lambda: ([], [])))
-    for t, i, typical, listed in store.db.execute(sql, args):
-        if listed is not None and t >= newest.get(i, (0, 0))[0]:
+    days_where, days_args = list(where), list(args)
+    if since is not None:
+        days_where.append('si.t >= ?')
+        days_args.append(int(since) // DAY * DAY)
+        # the newest listed, asked for on its own: one row an item
+        q = 'SELECT si.id, MAX(si.t), si.listed FROM scan_items si' + sql.partition('scan_items si')[2]
+        q += ' WHERE ' + ' AND '.join(where + ['si.listed IS NOT NULL']) + ' GROUP BY si.id'
+        for i, t, listed in store.db.execute(q, args):
+            newest[i] = (t, listed)
+            per_day[i]      # an item with no scan in those days still has its listed count
+    if days_where:
+        sql += ' WHERE ' + ' AND '.join(days_where)
+    for t, i, typical, listed in store.db.execute(sql, days_args):
+        if since is None and listed is not None and t >= newest.get(i, (0, 0))[0]:
             newest[i] = (t, listed)
         typs, lis = per_day[i][t // DAY]
         if typical and typical > 0:
@@ -83,18 +98,24 @@ def scan_listed(store, market=None, now_day=None):
 
 def _scan_rows(store, market=None, now_day=None):
     """{ id: [(t, typical, listed), ...] }, the scans that scans() and scan_listed() are of."""
-    sql = 'SELECT si.t, si.id, si.typical, si.listed FROM scan_items si'
-    args = ()
+    src = ' FROM scan_items si'
+    where, args = ['si.typical > 0'], []
     if market:
-        sql += " JOIN scans s ON s.by = si.by AND s.t = si.t AND s.kind = 's' WHERE s.market = ?"
-        args = (market,)
-    rows = [r for r in store.db.execute(sql, args) if r[2] and r[2] > 0]
-    if not rows:
-        return {}
-    last = now_day if now_day is not None else max(r[0] for r in rows) // DAY
+        src += " JOIN scans s ON s.by = si.by AND s.t = si.t AND s.kind = 's'"
+        where, args = where + ['s.market = ?'], [market]
+    # only those days' rows are read: the archive keeps every scan ever sent, and this is asked at every brain
+    last = now_day
+    if last is None:
+        newest = store.db.execute('SELECT MAX(si.t)' + src + ' WHERE ' + ' AND '.join(where), args)
+        newest = next(iter(newest))[0]
+        if newest is None:
+            return {}
+        last = newest // DAY
     since = (last - SCAN_DAYS + 1) * DAY
+    where, args = where + ['si.t >= ?', 'si.t < ?'], args + [since, (last + 1) * DAY]
     out = defaultdict(dict)
-    for t, i, typical, listed in rows:
+    for t, i, typical, listed in store.db.execute('SELECT si.t, si.id, si.typical, si.listed' + src + ' WHERE '
+                                                  + ' AND '.join(where), args):
         if since <= t < (last + 1) * DAY:
             out[i][t] = (typical, listed)      # two copies of one scan (a guildmate's passed on twice) count once
     return {i: [(t, typ, n) for t, (typ, n) in sorted(pts.items())[-SCAN_CAP:]] for i, pts in out.items()}

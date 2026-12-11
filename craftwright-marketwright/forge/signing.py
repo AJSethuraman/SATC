@@ -20,6 +20,7 @@ import os
 import re
 import secrets
 import zipfile
+import zlib
 
 JOBS = ('status', 'backtest', 'rebuild', 'market', 'gaps', 'archive')
 NAME = re.compile(r'^forge/[a-z_]+\.(py|md)$', re.IGNORECASE)
@@ -55,7 +56,8 @@ def sign(key, data):
 
 
 def _check(key, data, sig):
-    return hmac.compare_digest(sign(key, data), (sig or '').strip())
+    # as bytes: two strs are compared only when both are ASCII, and a signature that isn't is a TypeError, not a no
+    return hmac.compare_digest(sign(key, data).encode('ascii'), (sig or '').strip().encode('utf-8', 'replace'))
 
 
 def _sha(data):
@@ -86,6 +88,13 @@ def open_update(key, path):
         z = zipfile.ZipFile(path)
     except (OSError, zipfile.BadZipFile) as e:
         raise Refused('not a zip: %s' % e)
+    try:
+        return _open_update(key, z)
+    except (OSError, EOFError, KeyError, NotImplementedError, RuntimeError, zipfile.BadZipFile, zlib.error) as e:
+        raise Refused('a zip that cannot be read: %s' % e)   # a member damaged, cut short, or locked with a password
+
+
+def _open_update(key, z):
     with z:
         names = set(z.namelist())
         if 'manifest.json' not in names or 'manifest.sig' not in names:

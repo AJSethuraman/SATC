@@ -158,10 +158,12 @@ def main(argv=None, send=None, downloads=None, log=None):
             # the brain belongs to the game, not to an account: put in and taken in once a pass
             g = next(iter(watching.values()), None) or GamePC(a.wow, '', a.forge, downloads=downloads, send=send,
                                                               log=log, me=a.me)
+            # a brain that came while this wasn't running goes in first: a starter written before it is the newer
+            # file, and the real one then waits in Downloads for the Forge's next
+            g.pull()
             g.starter()
             for w in watching.values():
                 w.push()
-            g.pull()
         except Exception as e:
             log('error: %s' % e)
         if a.once:
