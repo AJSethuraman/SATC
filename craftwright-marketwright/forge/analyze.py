@@ -233,6 +233,7 @@ HOURS = 168           # sales each hour for the item page's charts: the last 7 d
 HOURS_MIN = 1         # ... only for an item that sells this many a day or more, to keep the brain small
 PAID_HOURS = 24       # `paid`: the highest price that really sold, over the last this many hours of `h`
 PAID_SHARE = 0.10     # ... "really": at least this share of those hours' sales went at it or higher
+PAID_MIN = 1          # ... and none at all under this many units counted sold in those hours (owner, 11 Dec 2026)
 USUAL_ALPHA = 2 / (14 + 1)   # the usual price: as Marketwright's (History.lua ALPHA), a step a day
 USUAL_KEEP = 60       # days of typical prices it's from, at most (History.lua forgets an item after 60 days)
 USUAL_DAYS_MAX = 99   # the day count as Marketwright caps it
@@ -840,14 +841,14 @@ def market_items(store, mk, now=None, info=None):
 
 def paid(sales):
     """[(units sold, the lowest price listed then)] -> the highest price at or over which PAID_SHARE of the units sold,
-    or None with none sold. The game sells the cheapest first, so what sold in an hour went at that hour's lowest or
+    or None with under PAID_MIN units sold. The game sells the cheapest first, so what sold in an hour went at that hour's lowest or
     near it. A relist is held to this (Marketwright's resell): the owner, 9 Dec 2026, of SAF-T Dynamite suggested at
     1s 99c after days at 1s 56c to 1s 65c, "the suggested relisting price does not appear like i would sell", and of
     holding it to the usual price instead, "this is too dependent on the typical price". One stray buy at a high
     price isn't a price: 10 of 1,500 at 2s say nothing, 400 at 1s 65c or more do."""
     sales = [(n, p) for n, p in sales if n > 0 and p]
     total = sum(n for n, _ in sales)
-    if total <= 0:
+    if total < PAID_MIN - 1e-9:     # a fifth of one estimated unit at 9s set it (OPEN-QUESTIONS 11 Dec 2026, #15)
         return None
     got = 0
     for n, p in sorted(sales, key=lambda x: -x[1]):
