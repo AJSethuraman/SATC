@@ -161,6 +161,8 @@ function Inv.SaleCosts(sales)
   return out
 end
 
+-- The mailbox at the last look of this visit: how many mails the server has, and how many of each kind were in view.
+local mailSeen
 local function NoteSales()
   if not (GetInboxNumItems and GetInboxInvoiceInfo and GetInboxHeaderInfo) then return end
   local r = Rec()
@@ -197,6 +199,32 @@ local function NoteSales()
   end
   local first = r.inbox == nil
   r.inbox = r.inbox or {}
+  r.inboxBuy = r.inboxBuy or {}
+  -- Mails taken or deleted since the last look come off the counts: the server has fewer, and no more went from view
+  -- than left the server (a list still loading, or shown afresh, loses mails from view with the server's count as it
+  -- was: those stay counted). Until 11 Dec 2026 the counts only went up while the server held more than was shown,
+  -- so with 30 sales alike and 25 in view, the 5 that came into view once those were taken were never counted.
+  local shown, total = GetInboxNumItems()
+  shown = shown or 0
+  total = total or shown
+  local p = mailSeen
+  if p and p.rec == r and not first and total < p.total then
+    local fell = 0
+    for k, n in pairs(p.sold) do fell = fell + math.max(0, n - (now_[k] or 0)) end
+    for k, n in pairs(p.bought) do fell = fell + math.max(0, n - (boughtNow[k] or 0)) end
+    if fell <= p.total - total then
+      for _, c in ipairs({ { p.sold, now_, r.inbox }, { p.bought, boughtNow, r.inboxBuy } }) do
+        for k, n in pairs(c[1]) do
+          local d = n - (c[2][k] or 0)
+          if d > 0 and c[3][k] then
+            local left = c[3][k] - d
+            c[3][k] = left > 0 and left or nil
+          end
+        end
+      end
+    end
+  end
+  mailSeen = { rec = r, total = total, sold = now_, bought = boughtNow }
   for k, n in pairs(now_) do
     local had = r.inbox[k] or 0
     if first then
@@ -218,7 +246,6 @@ local function NoteSales()
     end
   end
   -- what you bought: a lot each, the same way (a mail of its kind more than last time is a new one)
-  r.inboxBuy = r.inboxBuy or {}
   for k, n in pairs(boughtNow) do
     local e = bought[k]
     table.sort(e.came)
@@ -228,11 +255,12 @@ local function NoteSales()
     end
   end
   -- the mailbox seen whole: what's in it now; still loading, or more on the server than it shows: what's gone from
-  -- view may just not be shown yet, so the counts only go up
-  local shown, total = GetInboxNumItems()
-  if (total or shown or 0) <= (shown or 0) and not first then
-    r.inbox = now_
-    r.inboxBuy = boughtNow
+  -- view may just not be shown yet, so the counts only go up (but for what was taken, above)
+  if total <= shown and not first then
+    r.inbox = {}
+    r.inboxBuy = {}
+    for k, n in pairs(now_) do r.inbox[k] = n end
+    for k, n in pairs(boughtNow) do r.inboxBuy[k] = n end
   else
     for k, n in pairs(now_) do if n > (r.inbox[k] or 0) then r.inbox[k] = n end end
     for k, n in pairs(boughtNow) do if n > (r.inboxBuy[k] or 0) then r.inboxBuy[k] = n end end
@@ -244,6 +272,8 @@ end
 -- vendor, for what the vendor paid (no cut), and what those cost when Craftwright says (what it paid for them at the
 -- auction house). Without a cost, it's matched against the auction house's mail for buying it, like any sale; but
 -- what you buy that comes straight to your bags (commodities) sends no mail.
+local function StandIn(name, id) return type(name) == "string" and name:lower() == "item " .. tostring(id) end
+
 function Inv.NoteVendorSale(id, n, got, name, cost)
   local r = Rec()
   if not (r and id and n and n > 0 and got) then return end
@@ -251,7 +281,10 @@ function Inv.NoteVendorSale(id, n, got, name, cost)
   local t = I.Now()
   local key = "vendor|" .. id .. "|" .. t
   while r.sales[key] do key = key .. "+" end
-  name = name or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or ("item " .. id)
+  -- "Item 4242" is what the caller passes when nothing had the name yet: the game's name, if it has one by now
+  if not name or StandIn(name, id) then
+    name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or name or ("item " .. id)
+  end
   r.sales[key] = { t = t, name = name, id = id, n = n, gross = got, net = got, vendor = true,
                    cost = type(cost) == "number" and cost >= 0 and math.floor(cost + 0.5) or nil }
 end
@@ -275,7 +308,14 @@ function Inv.Sales(fromDay, toDay, all, vendor)
   for _, r in ipairs(list) do
     for _, sale in pairs(r and r.sales or {}) do
       local d = I.DayOf(sale.t or 0)
-      if d >= fromDay and d <= toDay and (vendor or not sale.vendor) then out[#out + 1] = sale end
+      if d >= fromDay and d <= toDay and (vendor or not sale.vendor) then
+        -- a vendor sale noted before the game knew the item's name: named now, and kept that way
+        if sale.vendor and sale.id and StandIn(sale.name, sale.id) then
+          local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(sale.id)
+          if name and name ~= "" then sale.name = name end
+        end
+        out[#out + 1] = sale
+      end
     end
   end
   table.sort(out, function(a, b) return a.t < b.t end)
@@ -332,15 +372,22 @@ local function GBStore(key)
   return DB.gbank[key]
 end
 
--- The tabs the server has sent are read: one with anything in it, or the one on screen (empty is empty then).
--- Tabs the server has answered for since the bank opened: one that comes back empty is empty (not just unsent).
-local gbLoaded, gbLastAsked = {}, nil
+-- The tabs the server has sent are read: one with anything in it, or one it has answered for twice since the bank
+-- opened and both times with nothing in it (empty, not just unsent).
+-- The event that says a tab came doesn't say which. Until 11 Dec 2026 every tab was asked for 0.3 seconds apart and
+-- an event was put down to the last one asked, so with answers slower than that a tab not yet in was taken as empty,
+-- kept, and sent to the whole guild as empty when the bank was shut early; the tab on screen was taken as empty at
+-- the first look, the same way. Now one tab is asked for at a time, the next when that one's event has come, and an
+-- empty one is asked for a second time: an event that was no answer (a guildmate moving something) is then followed
+-- by the real one before the tab counts as empty.
+local gbLoaded, gbAsked, gbWait, gbEmpty = {}, nil, {}, {}   -- gbLoaded[tab]: events since it was asked for
+local gbVisit, gbAskN = 0, 0
+local GB_NEXT, GB_NO_ANSWER = 0.1, 2   -- seconds: before the next tab is asked for; before one with no answer is passed over
 
 function Inv.ReadGuildBank()
   if not (atGB and GetNumGuildBankTabs and GetGuildBankItemLink and GetGuildBankItemInfo) then return end
   local g = GBStore(GuildKey())
   if not g then return end
-  local current = GetCurrentGuildBankTab and GetCurrentGuildBankTab()
   for tab = 1, GetNumGuildBankTabs() or 0 do
     local _, _, viewable = GetGuildBankTabInfo(tab)
     if viewable then
@@ -354,7 +401,8 @@ function Inv.ReadGuildBank()
           any = true
         end
       end
-      if any or tab == current or gbLoaded[tab] then
+      gbEmpty[tab] = not any
+      if any or (gbLoaded[tab] or 0) >= 2 then
         g.tabs[tab] = { at = I.Now(), items = counts }
         gbChanged = true
       end
@@ -362,13 +410,32 @@ function Inv.ReadGuildBank()
   end
 end
 
--- Asks the server for every tab you can see, a moment apart; each comes as GUILDBANKBAGSLOTS_CHANGED.
+-- Asks the server for the next tab waiting, when none is being waited on; its answer comes as
+-- GUILDBANKBAGSLOTS_CHANGED. One that gets no answer is passed over, so the ones after it are still asked for.
+local function AskNext(visit)
+  if not atGB or visit ~= gbVisit or gbAsked then return end
+  local tab = table.remove(gbWait, 1)
+  if not tab then return end
+  gbAsked = tab
+  gbAskN = gbAskN + 1
+  local n = gbAskN
+  QueryGuildBankTab(tab)
+  C_Timer.After(GB_NO_ANSWER, function()
+    if n == gbAskN and gbAsked == tab then gbAsked = nil AskNext(visit) end
+  end)
+end
+
+-- The bank opened: every tab you can see is asked for, one at a time.
 local function QueryTabs()
+  gbVisit = gbVisit + 1
+  gbLoaded, gbAsked, gbWait, gbEmpty = {}, nil, {}, {}
   if not (GetNumGuildBankTabs and QueryGuildBankTab) then return end
   for tab = 1, GetNumGuildBankTabs() or 0 do
     local _, _, viewable = GetGuildBankTabInfo(tab)
-    if viewable then C_Timer.After(0.3 * tab, function() if atGB then gbLastAsked = tab QueryGuildBankTab(tab) end end) end
+    if viewable then gbWait[#gbWait + 1] = tab end
   end
+  local visit = gbVisit
+  C_Timer.After(0.3, function() AskNext(visit) end)
 end
 
 function Inv.GuildBank()
@@ -424,14 +491,21 @@ local handlers = {
   BANKFRAME_CLOSED = function() Inv.ReadBank() atBank = false end,
   BAG_UPDATE_DELAYED = function() if atBank then Inv.ReadBank() end end,
   PLAYERBANKSLOTS_CHANGED = function() if atBank then Inv.ReadBank() end end,
-  MAIL_SHOW = function() atMail = true end,
+  MAIL_SHOW = function() atMail = true mailSeen = nil end,
   MAIL_INBOX_UPDATE = function() Inv.ReadMail() end,
   MAIL_CLOSED = function() Inv.ReadMail() atMail = false end,
-  GUILDBANKFRAME_OPENED = function() atGB = true gbLoaded, gbLastAsked = {}, nil QueryTabs() C_Timer.After(0.5, Inv.ReadGuildBank) end,
+  GUILDBANKFRAME_OPENED = function() atGB = true QueryTabs() C_Timer.After(0.5, Inv.ReadGuildBank) end,
   GUILDBANKBAGSLOTS_CHANGED = function()
     if atGB then
-      if gbLastAsked then gbLoaded[gbLastAsked] = true end
+      local tab = gbAsked
+      if tab then gbAsked = nil gbLoaded[tab] = (gbLoaded[tab] or 0) + 1 end
       Inv.ReadGuildBank()
+      if tab then
+        -- came back empty: asked for once more before it counts as empty
+        if gbEmpty[tab] and gbLoaded[tab] < 2 then table.insert(gbWait, 1, tab) end
+        local visit = gbVisit
+        C_Timer.After(GB_NEXT, function() AskNext(visit) end)
+      end
     end
   end,
   GUILDBANKFRAME_CLOSED = function()
@@ -442,7 +516,7 @@ local handlers = {
   -- the newer clients open the guild bank through the interaction manager
   PLAYER_INTERACTION_MANAGER_FRAME_SHOW = function(kind)
     local gb = Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.GuildBanker
-    if gb and kind == gb and not atGB then atGB = true gbLoaded, gbLastAsked = {}, nil QueryTabs() C_Timer.After(0.5, Inv.ReadGuildBank) end
+    if gb and kind == gb and not atGB then atGB = true QueryTabs() C_Timer.After(0.5, Inv.ReadGuildBank) end
   end,
   PLAYER_INTERACTION_MANAGER_FRAME_HIDE = function(kind)
     local gb = Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.GuildBanker

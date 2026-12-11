@@ -54,6 +54,19 @@ end
 
 local function Run(cmd) SlashCmdList.MARKETWRIGHT(cmd) end
 
+-- Taller than the screen (846, and a screen is 768 at the game's usual size): drawn smaller to fit, so the top with
+-- its close and ON/OFF buttons and the bottom rows are never off screen. Full size when it fits. Looked at each time
+-- it opens, so a change of screen or UI size is picked up.
+local SCREEN_ROOM = 40
+function Set.FitScreen()
+  if not win then return 1 end
+  local sh = UIParent and UIParent.GetHeight and UIParent:GetHeight()
+  local s = 1
+  if type(sh) == "number" and sh > SCREEN_ROOM and H > sh - SCREEN_ROOM then s = (sh - SCREEN_ROOM) / H end
+  win:SetScale(s)
+  return s
+end
+
 local function Build()
   win = Kit.Window("MarketwrightSettings", W, H, nil)
   local head = win.head
@@ -300,7 +313,7 @@ local function Build()
   win.hint:SetPoint("RIGHT", -P, 0)
   Kit.Fit(win.hint, "/mw opens this window")
 
-  win:SetScript("OnShow", function() Set.Sync() end)
+  win:SetScript("OnShow", function() Set.FitScreen() Set.Sync() end)
   win.ticker = 0
   win:SetScript("OnUpdate", function(self, dt)
     self.ticker = self.ticker + (dt or 0)

@@ -268,12 +268,14 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 
 local ev = CreateFrame("Frame")
-local pending
-local function Soon(fn, delay)
-  if pending then return end
-  pending = true
+-- One of each kind waiting at a time ("window": the profession window's list; "scan": the spellbook). Until 11 Dec
+-- 2026 they shared one mark, so a recipe learned while the window's read waited was not read until the next login.
+local pending = {}
+local function Soon(what, fn, delay)
+  if pending[what] then return end
+  pending[what] = true
   C_Timer.After(delay or 1, function()
-    pending = false
+    pending[what] = nil
     local ok, err = pcall(fn)
     if not ok then I.Log("crafters error: %s", tostring(err)) end
   end)
@@ -296,6 +298,6 @@ ev:SetScript("OnEvent", function(_, e)
     return
   end
   if not I.DB() then return end
-  if e == "TRADE_SKILL_SHOW" or e == "TRADE_SKILL_LIST_UPDATE" then Soon(ReadWindow, 1)
-  else Soon(C.Scan, 2) end
+  if e == "TRADE_SKILL_SHOW" or e == "TRADE_SKILL_LIST_UPDATE" then Soon("window", ReadWindow, 1)
+  else Soon("scan", C.Scan, 2) end
 end)

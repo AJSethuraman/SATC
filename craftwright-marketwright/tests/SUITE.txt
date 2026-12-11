@@ -136,3 +136,6 @@ unit_fix_mwindex_flags.lua
 unit_fix_mwindex_window.lua
 unit_fix_mwcharts_history.lua
 unit_fix_mwcharts_page.lua
+unit_fix_mwshare_inventory.lua
+unit_fix_mwshare_misc.lua
+unit_fix_mwshare_sync.lua

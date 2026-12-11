@@ -30,7 +30,10 @@ local outId = math.random(1, 9999)   -- so a relog's messages don't share ids wi
 local askedAt
 local incoming = {}       -- [sender .. "#" .. id] = { total, parts, got, at }
 local peers = {}          -- [name] = last heard (GetTime())
-local heard = { snapshot = 0, pairs = {} }   -- what guildmates sent since a hello, so we don't send it again
+-- What guildmates sent, and when (GetTime()), so we don't send it again to someone who said hello before that. Until
+-- 11 Dec 2026 this was emptied at every hello and reply, so a second hello made a timer still waiting forget it.
+local heard = { snapshot = 0, snapshotAt = 0, pairs = {} }
+local HOLD = 5            -- while a guildmate's prices are coming in after a hello, ours wait: looked at again this often
 local helloAt
 local pausedUntil = 0     -- nothing goes out before this (GetTime()): the chat server's away, or a send failed
 local chatDown = false    -- the game says it lost the chat server (addon messages go through it)
@@ -90,7 +93,9 @@ end
 -- urgent: true goes ahead of everything but what's urgent already (small, and wanted now: a hello, "I collect");
 -- "soon" goes behind those and ahead of the rest (the Forge's figures: a few hundred messages, and a guildmate who logs
 -- off before the sales counts ahead of them are out never gets them. 8 Dec 2026: a hello had queued about 55 sets of
--- counts, some 40 minutes of sending, and the figures went to the back). done(): called once the last of it is sent.
+-- counts, some 40 minutes of sending, and the figures went to the back). "soon" also waits for what is partway out
+-- already: a few hundred messages in the middle of it are a silence longer than STALE, so every guildmate dropped the
+-- part they had and the rest went out for nothing. done(): called once the last of it is sent.
 local function Queue(kind, key, make, scanAt, urgent, done)
   if not On() or (MW.On and not MW.On()) then return end   -- Marketwright turned off: nothing of ours goes out
   local g = Queued(key)
@@ -115,7 +120,7 @@ local function Queue(kind, key, make, scanAt, urgent, done)
     at = 1
     while queue[at] do
       local g = groups[tonumber(queue[at]:match("^(%d+):"))]
-      if not (g and (g.urgent == true or (urgent == "soon" and g.urgent))) then break end
+      if not (g and (g.urgent == true or (urgent == "soon" and (g.urgent or (g.sent or 0) > 0)))) then break end
       at = at + 1
     end
   end
@@ -157,15 +162,20 @@ local function Pump()
       fails = fails + 1
       I.Log("sync: a message wasn't sent (%d), %d in a row: waiting", r, fails)
       if fails < 3 then pausedUntil = now + 30 * fails return end
-      fails = 0
-    else
-      fails = 0
     end
-    table.remove(queue, 1)
+    fails = 0
     tokens = tokens - 1
     local id, i, total = msg:match("^(%d+):(%d+):(%d+):")
     local g = id and groups[tonumber(id)]
-    if g then
+    if r ~= 0 and g then
+      -- and the rest of what it was part of goes with it: nobody can put that together without this piece, so it
+      -- isn't sent, and isn't said to be out (no done())
+      local n = Drop(function(x) return x ~= g end)
+      I.Log("sync: %s wasn't sent: gave up, %d messages left unsent", tostring(g.key), n)
+    else
+      table.remove(queue, 1)
+    end
+    if r == 0 and g then
       g.sent = tonumber(i)
       if i == total then
         groups[tonumber(id)] = nil
@@ -291,7 +301,7 @@ local function GotSnapshot(sender, text)
   if scanAt > I.Now() + 300 then return end
   -- an older copy's scan of a neutral auction house, sent as your faction's: not this market's
   if not MW.Neutral() and MW.NeutralVisit(scanAt) then I.Log("sync: %s's scan was at a neutral auction house; left out", Short(by or sender)) return end
-  heard.snapshot = math.max(heard.snapshot, scanAt)
+  if scanAt >= heard.snapshot then heard.snapshot, heard.snapshotAt = scanAt, GetTime() end
   -- ours waiting to go out is no newer than this: guildmates have this one now
   local n = Drop(function(g) return g.kind ~= "S" or (g.scanAt or 0) > scanAt end)
   for _, g in pairs(groups) do if g.kind == "S" and (g.scanAt or 0) <= scanAt then g.again = nil end end
@@ -322,9 +332,9 @@ local function GotPair(sender, text)
   local market, id, a, b, by, v = f[1], f[2], tonumber(f[3]), tonumber(f[4]), f[5], tonumber(f[6])
   if market ~= MW.MarketKey() or not (id and a and b) or b <= a then return end
   local m = I.Market()
-  if I.HasPair(m, id) then heard.pairs[id] = true return end
+  if I.HasPair(m, id) then heard.pairs[id] = GetTime() return end
   if I.Now() - b > I.KEEP_DAYS * I.DAY or b - a > I.MAX_GAP then return end
-  if not MW.Neutral() and (MW.NeutralVisit(a) or MW.NeutralVisit(b)) then heard.pairs[id] = true return end
+  if not MW.Neutral() and (MW.NeutralVisit(a) or MW.NeutralVisit(b)) then heard.pairs[id] = GetTime() return end
   if (v or 1) < I.SALES_V then
     -- counted an older way: skipped. A copy counted the current way (from whoever scanned, if they've updated) is
     -- still welcome, so this one doesn't stop anyone sending theirs.
@@ -339,7 +349,7 @@ local function GotPair(sender, text)
     end
     return
   end
-  heard.pairs[id] = true
+  heard.pairs[id] = GetTime()
   if m.skipPairs then m.skipPairs[id] = nil end
   if I.AddSales(m, a, b, I.SoldFromText(sold), "from " .. Short(by or sender), id, by, v) then
     I.Prune(m)
@@ -355,13 +365,13 @@ local function GotDiff(sender, text)
   local market, id, a, b, by, veryLong = f[1], f[2], tonumber(f[3]), tonumber(f[4]), f[5], tonumber(f[6]) or 4
   if market ~= MW.MarketKey() or not (id and a and b) or b <= a then return end
   local m = I.Market()
-  if I.HasPair(m, id) then heard.pairs[id] = true return end
+  if I.HasPair(m, id) then heard.pairs[id] = GetTime() return end
   if I.Now() - b > I.KEEP_DAYS * I.DAY or b - a > I.MAX_GAP then return end
-  if not MW.Neutral() and (MW.NeutralVisit(a) or MW.NeutralVisit(b)) then heard.pairs[id] = true return end
+  if not MW.Neutral() and (MW.NeutralVisit(a) or MW.NeutralVisit(b)) then heard.pairs[id] = GetTime() return end
   local prev, cur = MW.DiffRows(body)
   local owners = (body or ""):find(":%d+:%d+:[^;|\n]", 1) ~= nil
   local sold = I.Sold(prev, cur, b - a, veryLong, owners)
-  heard.pairs[id] = true
+  heard.pairs[id] = GetTime()
   if m.skipPairs then m.skipPairs[id] = nil end
   if I.AddSales(m, a, b, sold, "from " .. Short(by or sender) .. "'s listings", id, by, I.SALES_V) then
     I.Prune(m)
@@ -383,13 +393,24 @@ local function GotHello(sender, text, reply)
   end
   local have = {}
   for id in (list or ""):gmatch("[^,]+") do have[id] = true end
-  heard.snapshot = 0
-  heard.pairs = {}
-  C_Timer.After(2 + math.random() * 6, function()
+  local since = GetTime()
+  -- our prices, unless a guildmate has sent theirs since the hello and they're no older. A full set takes minutes and
+  -- counts as heard only once the last of it is in, so while one that started after the hello is still coming in,
+  -- ours waits: until 11 Dec 2026 every guildmate with a newer scan sent all of it to the one newcomer. It ends when
+  -- theirs is in (no older: ours isn't sent), turns out older, or stops partway (dropped as stale): then ours goes.
+  local function Prices()
     local m = I.Market()
-    if m.scanAt and m.scanAt > scanAt + 60 and heard.snapshot < m.scanAt then SendSnapshot() end
+    if not (m.scanAt and m.scanAt > scanAt + 60) then return end
+    if heard.snapshot >= m.scanAt and heard.snapshotAt >= since then return end
+    for _, e in pairs(incoming) do
+      if e.kind == "S" and e.began >= since then C_Timer.After(HOLD, Prices) return end
+    end
+    SendSnapshot()
+  end
+  C_Timer.After(2 + math.random() * 6, function()
+    Prices()
     for _, id in ipairs(PairIds()) do
-      if not have[id] and not heard.pairs[id] then SendPair(id) end
+      if not have[id] and (heard.pairs[id] or -1) < since then SendPair(id) end
     end
   end)
 end
@@ -413,8 +434,9 @@ local function Piece(sender, msg)
   if not (id and i and total) or total > 2000 or i > total then return end
   local key = sender .. "#" .. id
   local e = incoming[key]
-  if not e or e.total ~= total then e = { total = total, parts = {}, got = 0, at = GetTime() } incoming[key] = e end
+  if not e or e.total ~= total then e = { total = total, parts = {}, got = 0, at = GetTime(), began = GetTime() } incoming[key] = e end
   if not e.parts[i] then e.parts[i], e.got = part, e.got + 1 end
+  if i == 1 then e.kind = part:sub(1, 1) end   -- the kind is the first letter of the first piece; the rest needs all of it
   e.at = GetTime()
   if e.got < total then return end
   incoming[key] = nil
