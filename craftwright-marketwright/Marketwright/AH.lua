@@ -49,7 +49,7 @@ MW.AH = AH
 local SORTS = { { sortOrder = 0, reverseSort = false } }   -- by price
 local MAX_MORE = 10      -- batches asked for past the first, for a busy item
 local TIMEOUT = 8        -- seconds since a search was sent or its last batch came: answer with what came
-local TIMEOUT_ALL = 20   -- seconds a search may take in all, however its batches keep coming
+local TIMEOUT_ALL = 12   -- seconds a search may take in all, however its batches keep coming (owner, 11 Dec 2026)
 
 -- An item's name, for the log (its number only when no name can be found). Asked for when the line is written:
 -- Flips.lua loads after this file.

@@ -1,5 +1,5 @@
 -- Searches (Marketwright/AH.lua), fixes of 11 Dec 2026:
---   a busy item whose batches keep arriving isn't cut off 8 s after it was sent: the 8 s is since its last batch (20 s
+--   a busy item whose batches keep arriving isn't cut off 8 s after it was sent: the 8 s is since its last batch (12 s
 --     in all at most), so it's read to the end and answered once, whole;
 --   a search that did run out of time is answered once: a batch that comes after isn't delivered as a second answer;
 --   the log's lines for a buy, a post and a timed-out search say the item's name, and a post's price as money.
@@ -91,15 +91,16 @@ AH.Search(4306)
 Advance(3)
 check(#got == 1 and got[1].full and got[1].n == 2, "the next search of it: answered as usual (got " .. #got .. ")")
 
--- batches that keep coming slowly: 20 s in all at most
+-- batches that keep coming slowly: 12 s in all at most (20 s until the owner's pick of 11 Dec 2026: a flip check
+-- queued behind one busy item waited that long)
 got, GAP, TOTAL[2589] = {}, 6, 50
 t0 = GetTime()
 AH.Search(2589)
-Advance(19)
-check(#got == 0, "19 s in, a batch every 6 s: still reading")
+Advance(11)
+check(#got == 0, "11 s in, a batch every 6 s: still reading")
 Advance(3)
-check(#got == 1 and got[1].full == false and got[1].at - t0 <= 21.5, "20 s in all: answered with what came (got " .. #got .. ")")
-check(logged("search Linen Cloth: no full answer in 20 s"), "and the log says 20 s (got " .. tostring(MarketwrightDB.log[#MarketwrightDB.log]) .. ")")
+check(#got == 1 and got[1].full == false and got[1].at - t0 <= 13.5, "12 s in all: answered with what came (got " .. #got .. ")")
+check(logged("search Linen Cloth: no full answer in 12 s"), "and the log says 12 s (got " .. tostring(MarketwrightDB.log[#MarketwrightDB.log]) .. ")")
 Advance(30)
 check(#got == 1, "the batches still on their way: no second answer (got " .. #got .. ")")
 GAP = 1.5
