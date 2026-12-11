@@ -119,3 +119,8 @@ unit_tipstack.lua
 unit_tipcraft.lua
 unit_mwsupply.lua
 unit_otherquiet.lua
+unit_fix_mwah_heldsaved.lua
+unit_fix_mwah_late.lua
+unit_fix_mwah_record.lua
+unit_fix_mwah_search.lua
+unit_fix_mwah_sweep.lua

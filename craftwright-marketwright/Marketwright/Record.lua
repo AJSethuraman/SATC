@@ -129,8 +129,20 @@ end
 -- Sweeps: what changed since the sweep before. The first after loading has every item it reached (there's nothing to
 -- compare). A sweep that stopped part way (you searched, a page never came, you closed the house) still counts for
 -- the items it reached: they're recorded, and nothing it didn't reach is called gone.
+-- Each auction house has its own memory (a neutral one's listings are its own): before 11 Dec 2026 there was one for
+-- the session, so a neutral house's first sweep was "what changed since your faction's", and a search there "=" when
+-- it matched your faction's.
 
-local cur, base   -- this sweep's items so far { [id] = { b, q } } (and .at); every item's last figures from sweeps
+local cur   -- this sweep so far: .items { [id] = { b, q } }, .at, .pages, .key (its house), .t (its last page's time)
+-- [market] = { base (every item's last figures from sweeps), wholeN (how many items the last whole sweep had),
+--   shortN, shortRun (the last short sweep's size, and how many short ones running ended near it),
+--   rows, line (searches: an item's last listings, and when its last line was written) }
+local mem = {}
+local function Mem(key)
+  local m = mem[key]
+  if not m then m = { shortRun = 0, rows = {}, line = {} } mem[key] = m end
+  return m
+end
 
 -- A sweep with under this share of the items the last whole one had stopped part way: on 6 Dec one ended after 1 page
 -- of 62 (a page that doesn't come in 10 s ends it).
@@ -138,8 +150,6 @@ Record.SWEEP_SHORT = 0.9
 Record.SWEEP_V = 2
 
 local function Count(t) local n = 0 for _ in pairs(t or {}) do n = n + 1 end return n end
-local wholeN   -- how many items the last whole sweep had
-local shortN, shortRun = nil, 0   -- the last short sweep's size, and how many short ones running ended near it
 Record.SWEEP_SHORT_RUN = 3        -- the third short sweep in a row at about the same size is the list's size now
 Record.SWEEP_SHRINK_MIN = 0.5     -- but a list doesn't halve in a session: under this share is always part way
 
@@ -148,14 +158,18 @@ local function Write(c, whole)
   if not c then return end
   local n = Count(c.items)
   if n == 0 then return end
+  local key = c.key or MW.MarketKey()
+  local m = Mem(key)
+  local base, wholeN = m.base, m.wholeN
   if whole and wholeN and n < wholeN * Record.SWEEP_SHORT then
     -- short against the last whole sweep: stopped part way, unless the list itself shrank. Sweeps that keep ending at
     -- the same smaller size are the list's size now (before 6 Dec 2026 wholeN never came down, and no sweep was whole
     -- again that session, so nothing was ever called gone)
-    shortRun = (shortN and math.abs(n - shortN) <= shortN * (1 - Record.SWEEP_SHORT)) and shortRun + 1 or 1
-    shortN = n
+    local shortN = m.shortN
+    m.shortRun = (shortN and math.abs(n - shortN) <= shortN * (1 - Record.SWEEP_SHORT)) and m.shortRun + 1 or 1
+    m.shortN = n
     -- never from a sweep under half the list: one that stops on page 1 three times running isn't the list shrinking
-    if shortRun < Record.SWEEP_SHORT_RUN or n < wholeN * Record.SWEEP_SHRINK_MIN then whole = false end
+    if m.shortRun < Record.SWEEP_SHORT_RUN or n < wholeN * Record.SWEEP_SHRINK_MIN then whole = false end
   end
   local first = base == nil
   local kind = (first and whole) and "full" or (whole and "changes" or "part")
@@ -165,12 +179,13 @@ local function Write(c, whole)
     if first or not was or was[1] ~= e[1] or was[2] ~= e[2] then lines[#lines + 1] = id .. "," .. e[1] .. "," .. e[2] end
   end
   base = base or {}
+  m.base = base
   if whole then
     -- only a sweep to the end of the list can say what's gone
     if not first then
       for id in pairs(base) do if not c.items[id] then lines[#lines + 1] = id .. ",0,0" base[id] = nil end end
     end
-    wholeN, shortN, shortRun = n, nil, 0
+    m.wholeN, m.shortN, m.shortRun = n, nil, 0
   else
     I.Log("record: a sweep stopped part way (%d items%s): kept what it reached", n, wholeN and (" of about " .. wholeN) or "")
   end
@@ -180,7 +195,9 @@ local function Write(c, whole)
   if A and A.LastSweep then pages = select(4, A.LastSweep()) end   -- not through "and": that keeps only the first
   if not whole then pages = c.pages or pages end
   -- the last field: the sweep version (2, since 0.7.22: every item in the list). The Forge leaves out sweeps without it.
-  Record.Add("w", table.concat({ MW.MarketKey(), I.Now(), kind, pages or 0, Record.SWEEP_V }, "\t"), lines)
+  -- its time: when its last page was read. One cut short is written later (the next sweep's first page, the house
+  -- closing: 25 minutes on in one case), and the Forge files every row at this time.
+  Record.Add("w", table.concat({ key, c.t or I.Now(), kind, pages or 0, Record.SWEEP_V }, "\t"), lines)
 end
 
 -- a sweep that never reached its end: what it has so far
@@ -196,23 +213,26 @@ function Record.Looked(ids, kind)
   local at, pages
   if A and A.Sweeping then at, pages = A.Sweeping() end
   if not at then return end   -- your own browsing: not the whole list
-  if cur and cur.at ~= at then Record.SweepCut() end   -- the one before never finished
-  if not cur then cur = { at = at, items = {} } end
+  local key = MW.MarketKey()
+  if cur and (cur.at ~= at or cur.key ~= key) then Record.SweepCut() end   -- the one before never finished
+  if not cur then cur = { at = at, key = key, items = {} } end
   cur.pages = pages or cur.pages
+  cur.t = I.Now()
   -- a page at a time; an item met again (another page, or the whole list so far) takes the newer figures
   for id, e in pairs(ids or {}) do cur.items[id] = { e.b, e.q } end
 end
 
-function Record.Swept(_, _)
+-- whole false: it ended without reaching the end of the list (a page never came)
+function Record.Swept(_, _, whole)
   local c = cur
   cur = nil
-  Write(c, true)
+  Write(c, whole ~= false)
 end
 
 ---------------------------------------------------------------------------------------------------------------------
 -- Searches: an item's listings, with who sells them, when they've changed since its last search.
 
-local lastRows, lastLine, qlines, qfirst, qlast = {}, {}, {}, nil, nil
+local qlines, qfirst, qlast, qkey = {}, nil, nil, nil   -- qkey: the house the lines waiting are from
 
 local function RowsText(ls)
   local out = {}
@@ -227,14 +247,18 @@ function Record.FlushSearches()
   if #qlines == 0 then return end
   local lines = qlines
   qlines = {}
-  Record.Add("q", table.concat({ MW.MarketKey(), qfirst or I.Now(), qlast or I.Now() }, "\t"), lines)
-  qfirst, qlast = nil, nil
+  Record.Add("q", table.concat({ qkey or MW.MarketKey(), qfirst or I.Now(), qlast or I.Now() }, "\t"), lines)
+  qfirst, qlast, qkey = nil, nil, nil
 end
 
 function Record.Searched(kind, id, ls, full)
   if not (full and id) then return end
   local text = RowsText(ls or {})
   local now = I.Now()
+  local key = MW.MarketKey()
+  if qkey and qkey ~= key then Record.FlushSearches() end   -- another house's, still waiting: out under its name
+  local m = Mem(key)
+  local lastRows, lastLine = m.rows, m.line
   if lastRows[id] == text then
     -- nothing changed: "=", so the Forge counts the time as watched with nothing sold. Only the collector's: the
     -- Forge reads "=" as the same as that item's last search from anyone, and a guildmate's last isn't always that
@@ -246,7 +270,7 @@ function Record.Searched(kind, id, ls, full)
   end
   lastLine[id] = now
   qlines[#qlines + 1] = now .. "," .. id .. "," .. (kind == "commodity" and "c" or "i") .. "," .. text
-  qfirst, qlast = qfirst or now, now
+  qfirst, qlast, qkey = qfirst or now, now, key
   if #qlines >= Record.Q_MAX or now - qfirst >= Record.Q_EVERY then Record.FlushSearches() end
 end
 
@@ -363,11 +387,32 @@ function Record.SendHeldB()
 end
 
 -- The collector: a guildmate's sweep or searches into the outbox, under their name, and "got it".
+-- Kept once: the same one comes again when our "got it" was lost (they send from the oldest again each time they hear
+-- "I collect"). "Got it" is said every time, or they'd never drop it. Known by its header and size as well as its
+-- number: their numbers start over when their saved file is wiped, and each PC of theirs has its own.
+-- The outbox is saved and the session's memory isn't, so each one taken is marked in the outbox too (`from`): one
+-- that comes again after a /reload is known while the first is still waiting there for the Forge.
+local heldSeen = {}   -- [by .. "@" .. number] = its header and size: in the outbox this session
 local function GotHeldB(sender, text)
   if not Record.Collector() then return end
   local by, k, n, header, body = text:match("^([^\t]+)\t(%a)\t(%d+)\n([^\n]*)\n?(.*)$")
   if not (by and (k == "w" or k == "q")) then return end
-  Record.Add(k, header, body, by)
+  local key, what = Short(by) .. "@" .. n, k .. "\t" .. header .. "\t" .. #body
+  local mark = (key .. " " .. what):gsub("%c", " ")
+  local have = heldSeen[key] == what
+  if not have then
+    local o = Outbox()
+    for _, x in ipairs(o and o.b or {}) do
+      if x.from == mark then have = true break end
+    end
+  end
+  heldSeen[key] = what
+  if not have then
+    local seq = Record.Add(k, header, body, by)
+    local o = Outbox()
+    local x = seq and o and o.b[#o.b]
+    if x and x.n == seq then x.from = mark end
+  end
   local S = MW.Sync
   if S and S.Send then S.Send(K_GOT_B, Short(by) .. "@" .. n, function() return by .. "\t" .. n end) end
 end
@@ -667,7 +712,7 @@ function Record.Start()
   -- every item in the house's list, not only those Marketwright prices (MW.OnLook's): see MW.NoteBrowse
   if MW.OnBrowseAll then MW.OnBrowseAll(function(ids) pcall(Record.Looked, ids, "browse") end, "record") end
   local A = MW.AH
-  if A and A.OnSwept then A.OnSwept(function(took, seen) pcall(Record.Swept, took, seen) end) end
+  if A and A.OnSwept then A.OnSwept(function(took, seen, whole) pcall(Record.Swept, took, seen, whole) end) end
   if A and A.OnResults then A.OnResults(function(kind, id, ls, full) pcall(Record.Searched, kind, id, ls, full) end) end
   local S = MW.Sync
   if S and S.Register then
@@ -703,4 +748,4 @@ ev:SetScript("OnEvent", function(_, e)
 end)
 
 -- for tests
-function Record.Reset() wholeN, shortN, shortRun = nil, nil, 0 cur, base, lastRows, lastLine, qlines, qfirst, qlast, recorded, collector, collectorAt, sending, sendingB = nil, nil, {}, {}, {}, nil, nil, {}, nil, nil, nil, nil end
+function Record.Reset() mem, heldSeen, qkey = {}, {}, nil cur, qlines, qfirst, qlast, recorded, collector, collectorAt, sending, sendingB = nil, {}, nil, nil, {}, nil, nil, nil, nil end
