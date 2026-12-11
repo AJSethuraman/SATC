@@ -380,7 +380,7 @@ Step = function()
             if run.kind == "gwithdraw" then
                 -- no room in the bags: stop here, as the bank does, rather than send every stack to be refused
                 if run.full or not BagRoom(run.itemID, true) then
-                    if #run.pending == 0 then return Finish("No room. " .. run.summary()) end
+                    if #run.pending == 0 then return Finish("No room. " .. run.summary(true)) end
                     table.insert(run.queue, 1, s)          -- wait for the moves in flight to settle first
                     break
                 end
@@ -404,7 +404,7 @@ Step = function()
                 for _ = 1, #run.targets + 1 do
                     local bag, slot = EmptySlot(run.targets, tried)
                     if not bag then
-                        if #run.pending == 0 then return Finish("No room. " .. run.summary()) end
+                        if #run.pending == 0 then return Finish("No room. " .. run.summary(true)) end
                         table.insert(run.queue, 1, s)      -- wait for the moves in flight, then see if room opened
                         placed = nil
                         break
@@ -456,11 +456,12 @@ local function Start(kind, itemID, queue, targets, tab, firstBag, firstSlot, mor
         base = CountInBags(itemID), kind = kind, itemID = itemID, queue = queue, targets = targets, tab = tab, done = 0, units = 0, failed = 0, pending = {},
     }
     if debug then Dbg("queued " .. #queue .. " stack" .. (#queue == 1 and "" or "s") .. " of " .. Name() .. " (" .. kind .. ")") end
-    run.summary = function()
+    -- noRoom: the line already starts "No room.", so the full bags are not said again
+    run.summary = function(noRoom)
         local t = verb .. " " .. run.units .. " " .. Name() .. " from " .. run.done .. (more and " more stack" or " stack") .. (run.done == 1 and "" or "s") .. "."
         if run.failed > 0 then
             t = t .. " " .. run.failed .. " could not be moved."
-            if (kind == "withdraw" or kind == "gwithdraw") and not EmptySlot(BagIDs(), {}) then t = t .. " Your bags are full." end
+            if (kind == "withdraw" or kind == "gwithdraw") and not noRoom and not EmptySlot(BagIDs(), {}) then t = t .. " Your bags are full." end
             if kind == "gdeposit" and run.tab and not GuildEmptySlot(run.tab, {}) then t = t .. " This tab is full." end
             if kind == "deposit" and not EmptySlot(run.targets, {}) then t = t .. " The bank is full." end
         end

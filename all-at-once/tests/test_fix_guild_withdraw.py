@@ -79,3 +79,27 @@ def test_the_games_own_withdraw_is_not_credited_to_a_stuck_stack():
         g = stuck_stack_and_the_games_own_click(acts)
         assert g.count("bags", LINEN) == 40 and g.count("guild", LINEN) == 20, "what really happened"
         assert any("Withdrew 40 Linen Cloth from 2 stacks. 1 could not be moved." in line for line in g.out), (acts, g.out)
+
+
+def stuck_stack_then_full_bags(free_slots):
+    g = make(0.3)
+    for bag in range(5):
+        fill(g, bag, BOAR, 5, range(1, 17))               # every bag slot taken
+    for i in range(free_slots):
+        g.lua_do(f"BAGS[{4 - i // 16}][{16 - i % 16}] = nil")
+    for slot in (1, 2, 3):
+        g.guild_put(slot, LINEN, 20)
+    g.lua_do("GSTUCK[1] = true")                          # another guildie holds slot 1: it will not come out
+    g.at("guild")
+    g.hold("alt")
+    g.right_click_guild(1)
+    g.run(120)
+    return g
+
+
+def test_no_room_is_said_once():
+    """A stuck stack, then the bags fill: the line starts "No room." and used to end "Your bags are full." too."""
+    control = stuck_stack_then_full_bags(free_slots=4)
+    assert control.out == ["|cff66ccffAll At Once:|r Withdrew 40 Linen Cloth from 2 stacks. 1 could not be moved."], control.out
+    g = stuck_stack_then_full_bags(free_slots=1)
+    assert g.out == ["|cff66ccffAll At Once:|r No room. Withdrew 20 Linen Cloth from 1 stack. 1 could not be moved."], g.out

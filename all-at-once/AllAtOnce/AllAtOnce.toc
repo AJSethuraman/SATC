@@ -2,7 +2,7 @@
 ## Title: All At Once
 ## Notes: Alt + right-click an item to sell, bank or guild-bank every stack of it at once.
 ## Author: AJ
-## Version: 1.0.1
+## Version: 1.0.2
 ## SavedVariables: AllAtOnceDB
 
 AllAtOnce.lua
