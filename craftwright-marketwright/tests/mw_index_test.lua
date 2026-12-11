@@ -560,7 +560,7 @@ gs = Card(SERVER - 530)
 check(gs.now == 21944 and not gs.searched and gs.listed == 756, "a scan no newer than the Forge's last: the Forge's (got " .. tostring(gs.now) .. ")")
 SCAN = { nil, 0, nil, lastScan + 300 }
 gs = Card(SERVER - 525)
-check(gs.now == 21944 and gs.listed == 756, "a newer scan that didn't have it: no price from it")
+check(gs.now == 21944 and gs.listed == 0 and gs.gone and not gs.searched, "a newer scan that didn't have it: no price from it, and none listed: it sold out (got " .. tostring(gs.listed) .. ")")
 -- the newest of the scan and the search
 SCAN, SEARCH = { 18000, 912, 19000, lastScan + 300 }, { b = 34000, q = 40, v = 35000, t = lastScan + 600 }
 gs = Card(SERVER - 520)

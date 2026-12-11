@@ -186,22 +186,34 @@ for _, e in ipairs(W.LIST) do
 end
 
 local PREFIX = "Craftsman's Writ: "
-local function NameOf(id)
-  local n = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)
-  if not n and GetItemInfo then n = GetItemInfo(id) end
-  if not n and MW.Flips and MW.Flips.ItemName then
-    n = MW.Flips.ItemName(id)
-    if n == "?" or n == "Item " .. id then n = nil end
+-- An item the list doesn't have by number, by its name: { has = true } when a writ wants it, { want = name } for a
+-- writ, false for neither, nil while the game hasn't its name. One name lookup and nothing else: the market window
+-- asks about every item the Forge prices, about 7,000, every few seconds, and until 11 Dec 2026 each was looked up
+-- four ways and asked to load. Kept once the name is known.
+local BYNAME = {}
+local function ByName(id)
+  local m = BYNAME[id]
+  if m ~= nil then return m end
+  local n
+  if C_Item and C_Item.GetItemNameByID then n = C_Item.GetItemNameByID(id) elseif GetItemInfo then n = GetItemInfo(id) end
+  if type(n) ~= "string" or n == "" then return nil end
+  m = false
+  if W.NAMES[n] then
+    m = { has = true }
+  elseif n:sub(1, #PREFIX) == PREFIX and W.NAMES[n:sub(#PREFIX + 1)] then
+    m = { want = n:sub(#PREFIX + 1) }
   end
-  return n
+  BYNAME[id] = m
+  return m
 end
 
 function W.Has(id)
   id = tonumber(id)
   if not id then return nil end
   if W.IDS[id] then return true end
-  local name = NameOf(id)
-  return name and W.NAMES[name] or nil
+  if W.BYWRIT[id] then return nil end
+  local m = ByName(id)
+  return m and m.has or nil
 end
 
 function W.WritFor(id)
@@ -213,9 +225,10 @@ function W.Wants(id)
   id = tonumber(id)
   local want = id and W.BYWRIT[id]
   if not want then
-    local name = NameOf(id)
-    want = name and name:sub(1, #PREFIX) == PREFIX and name:sub(#PREFIX + 1)
-    if not (want and W.NAMES[want]) then return nil end
+    if not id or W.IDS[id] then return nil end
+    local m = ByName(id)
+    want = m and m.want
+    if not want then return nil end
   end
   return want, W.ITEM[want]
 end
@@ -267,7 +280,13 @@ end
 
 W.flag = MW.Flags.Add({
   key = "writ", name = "Craftsman's Writ", icon = 264030,
-  Has = function(id) return W.Has(id) or W.Wants(id) ~= nil end,
+  -- by number first; an item not on the list, by one look at its name
+  Has = function(id)
+    id = tonumber(id)
+    if not id then return false end
+    if W.IDS[id] or W.BYWRIT[id] then return true end
+    return ByName(id) and true or false
+  end,
   Head = function() return "Writs: 1 each." end,
   Tip = function(id)
     local want = W.Wants(id)

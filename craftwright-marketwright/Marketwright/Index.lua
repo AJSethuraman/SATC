@@ -22,7 +22,8 @@
 --
 --   Marketwright.Index.Compute()   { goods, byId, sectors, all, today, chains and profs (nil without Craftwright),
 --                                   Good(id) }, or
---                                   nil and why ("forge": no Forge figures; "days": none day by day yet)
+--                                   nil and why ("forge": no Forge figures; "days": none day by day yet; "guild":
+--                                   a guildmate's copy of the figures, which never has them day by day)
 --   Marketwright.Index.Show(tab)    the window; tab "sectors", "chains" or "movers" (default the one shown last)
 
 local MW = Marketwright
@@ -123,9 +124,14 @@ function X.Path(pts, today)
 end
 
 -- The card's line for it. searched (Good's g.searched): the price is this PC's search, newer than the Forge's last scan,
--- and the line says so, and what that scan said when it was different.
-function X.PathText(h, searched)
+-- and the line says so, and what that scan said when it was different. gone (Good's g.gone): this copy's newest full
+-- scan, newer than both, had none listed.
+function X.PathText(h, searched, gone)
   local M = MW.Money
+  if gone then
+    local from = gone.from and not MW.IsMe(gone.from) and (tostring(gone.from):gsub("%-.*$", ""))
+    return (from and (from .. "'s") or "This PC's") .. " scan " .. MW.Ago(gone.t) .. " had none listed."
+  end
   if searched then
     local say = "From this PC's search " .. MW.Ago(searched.t) .. "."
     if searched.by == "scan" then
@@ -180,9 +186,12 @@ local function Good(c, id)
     -- went on with the Forge's 2g 98s from an hour before, its spread +5g 2s where it was +2g 86s (the owner:
     -- "today's needs to be basically live"). A full scan has every listing, so supply is its count too. Yesterday
     -- stays the middle of yesterday's scans.
+    -- And when that scan didn't have the item at all, it has sold out: 0 listed from that scan (gone), the price the
+    -- last one known. Until 11 Dec 2026 it kept the Forge's older count, so what had just sold out wasn't under Short
+    -- supply. Only a scan of today's, newer than the Forge's last scan of the item and any search of yours.
     local pts = MW.ForgeScans and MW.ForgeScans(id)
     local scanAt = pts and pts[#pts] and pts[#pts][1]
-    local searched
+    local searched, gone
     local lt = t and t[3] and listed or nil     -- today's supply, to set beside yesterday's
     local se = MW.Searched and MW.Searched(id)
     if se and (tonumber(se.v) or 0) > 0 and se.t and (not scanAt or se.t > scanAt) then
@@ -193,6 +202,10 @@ local function Good(c, id)
       if (tonumber(sv) or 0) > 0 and st and (not scanAt or st > scanAt) and (not searched or st > searched.t) then
         searched = { t = st, now = tonumber(sv), by = "scan", from = from }
         if (tonumber(sq) or 0) > 0 then listed, lt = sq, sq end
+      elseif (tonumber(sv) or 0) <= 0 and (tonumber(sq) or 0) <= 0 and st and scanAt and st > scanAt
+             and math.floor(st / 86400) == c.today and (not searched or st > searched.t) then
+        gone = { t = st, from = from }
+        listed, lt = 0, 0
       end
     end
     if searched then
@@ -203,7 +216,7 @@ local function Good(c, id)
       local sold = MW.ForgeSold(id)
       local usual = tonumber(e.usual)
       g = { id = id, now = now, was = y and y[2] or nil, sold = sold, usual = usual, listed = listed,
-            lt = lt, ly = y and y[3] or nil, searched = searched }
+            lt = lt, ly = y and y[3] or nil, searched = searched, gone = gone }
       g.p = Pct(g.now, g.was)
       g.lp = Pct(g.lt, g.ly)
       g.cover = (listed and sold and sold > 0) and listed / sold or nil
@@ -381,7 +394,11 @@ function X.Compute()
       if not c.today or last > c.today then c.today = last end
     end
   end
-  if not c.today then return nil, "days" end
+  if not c.today then
+    -- a guildmate's copy of the figures (MW.Record: sales and usual prices only) never has them day by day
+    local f = MarketwrightDB and type(MarketwrightDB.forge) == "table" and MarketwrightDB.forge[MW.MarketKey()]
+    return nil, (type(f) == "table" and f.items == items) and "guild" or "days"
+  end
   c.goods, c.byId = {}, {}
   local secs = {}
   c.all = Sector("All goods")
@@ -1011,11 +1028,12 @@ local function CardOf(p, d, g)
   local s = cd.stats
   Fit(s[1].value, MW.Money(g.now) .. " " .. Paint(X.PctText(g.p), Tone(g.p)))
   Fit(s[1].sub, "yesterday " .. (g.was and MW.Money(g.was) or "-"))
-  Fit(cd.path, X.PathText(g.path, g.searched) or ((MW.ForgeScans and MW.ForgeScans(g.id)) and "No scan today has it." or "The Forge hasn't sent each scan's price yet."))
+  Fit(cd.path, X.PathText(g.path, g.searched, g.gone) or ((MW.ForgeScans and MW.ForgeScans(g.id)) and "No scan today has it." or "The Forge hasn't sent each scan's price yet."))
   Ink(cd.path, (g.path and g.path.lone and not g.searched) and T.warn or T.dim)
-  Fit(s[2].value, MW.Commas(Round(g.sold or 0)))
-  Fit(s[2].sub, X.Gold(g.gold) .. " of it")
-  Fit(s[3].value, Paint(MW.Commas(g.listed or 0) .. " · " .. X.Span(g.cover), CoverTone(g.cover)))
+  -- a flagged item that isn't a good may have no sales figure, or no scan today: "-", as its row says, not 0
+  Fit(s[2].value, g.sold and MW.Commas(Round(g.sold)) or "-")
+  Fit(s[2].sub, g.sold and (X.Gold(g.gold) .. " of it") or "no sales figure yet")
+  Fit(s[3].value, Paint((g.listed and MW.Commas(g.listed) or "-") .. " · " .. X.Span(g.cover), CoverTone(g.cover)))
   Fit(s[3].sub, "yesterday " .. (g.ly and MW.Commas(g.ly) or "-"))
   local tone = ToneOf(SIGNAL_TONE[g.why])
   Fit(cd.badge, g.why or "No signal")
@@ -1047,6 +1065,13 @@ local function CardOf(p, d, g)
   local st = X.st.used
   if st.of ~= g.id then st.of, st.off = g.id, 0 end
   local list = X.UsedIn(d, g.id)
+  -- a craft the game hasn't named yet is left out till it has (ItemName asks, and the window is drawn again): the
+  -- book is every recipe, so plenty aren't loaded, and a row is never "item 1234"
+  if list then
+    local named = {}
+    for _, e in ipairs(list) do if ItemName(e.id) then named[#named + 1] = e end end
+    list = named
+  end
   local any = list and #list > 0
   cd.usedHead:SetShown(any and true or false) cd.usedCount:SetShown(any and true or false)
   cd.usedSay:SetShown(any and true or false) cd.used:SetShown(any and true or false)
@@ -1074,7 +1099,7 @@ local function CardOf(p, d, g)
   cd.used:ClearAllPoints() cd.used:SetPoint("TOPLEFT", 8, y - 32)
   local entries = {}
   for _, e in ipairs(list) do
-    local name = ItemName(e.id) or ("item " .. e.id)
+    local name = ItemName(e.id) or ""
     local good = d.byId[e.id]
     entries[#entries + 1] = {
       cells = { name = { name .. "  " .. Paint(e.skill or "", T.faint) },
@@ -1527,7 +1552,8 @@ local function DrawMovers(p, d)
                 p = { MW.Money(g.now) .. " " .. Paint(X.PctText(g.p), Tone(g.p)), T.text, "yday " .. (g.was and MW.Money(g.was) or "-") },
                 lp = { X.Many(g.listed) .. " " .. Paint(X.PctText(g.lp), lTone), T.text, "yday " .. X.Many(g.ly) },
                 sold = { X.Many(g.sold), T.dim },
-                moved = { (g.moved > 0 and "+" or "-") .. X.Gold(math.abs(g.moved)), Tone(g.p) },
+                -- under 1g in silver and copper: whole gold said "+0g"
+                moved = { math.abs(g.moved) >= 10000 and ((g.moved > 0 and "+" or "-") .. X.Gold(math.abs(g.moved))) or X.Signed(g.moved), Tone(g.p) },
                 why = { g.why or "No signal", tone = SIGNAL_TONE[g.why] } },
       id = g.id,
       pick = function() OpenPage(g.id) end,
@@ -1612,7 +1638,10 @@ function X.Draw()
   for key, p in pairs(wf.panels) do p:SetShown(d ~= nil and key == X.tab) end
   wf.empty:SetShown(d == nil) wf.empty2:SetShown(d == nil)
   if not d then
-    if X.why == "days" then
+    if X.why == "guild" then
+      Fit(wf.empty, "The market window works on the Forge PC only.")
+      Fit(wf.empty2, "This copy gets the Forge's sales figures, not its day-by-day prices.")
+    elseif X.why == "days" then
       Fit(wf.empty, "The Forge hasn't sent its day-by-day figures yet.")
       Fit(wf.empty2, "They come with its next answer: /reload once it has sent one.")
     else

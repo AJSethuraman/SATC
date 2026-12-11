@@ -109,7 +109,12 @@ H.flag = MW.Flags.Add({
     if on then return "on now" end
     return s and ("from " .. Day(s)) or "holiday"
   end,
-  Line = function(id) local h = H.Of(id) return h.name .. ". " .. H.Say(h) end,
+  -- the name alone when its next date isn't known
+  Line = function(id)
+    local h = H.Of(id)
+    local say = H.Say(h)
+    return h.name .. "." .. (say ~= "" and (" " .. say) or "")
+  end,
   Head = function()
     local h, s, e, on = H.Next()
     if not h then return "" end

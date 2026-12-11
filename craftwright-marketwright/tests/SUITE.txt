@@ -132,3 +132,5 @@ unit_fix_mwflips_vendor.lua
 unit_fix_mwresell_daycap.lua
 unit_fix_mwresell_supplythin.lua
 unit_fix_mwresell_sweepshort.lua
+unit_fix_mwindex_flags.lua
+unit_fix_mwindex_window.lua
