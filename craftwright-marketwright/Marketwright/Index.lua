@@ -1595,6 +1595,9 @@ function X.Source(d)
   local f = MarketwrightDB and type(MarketwrightDB.forge) == "table" and MarketwrightDB.forge[MW.MarketKey()]
   local at = (br and tonumber(br.at)) or (f and tonumber(f.at))
   local what = (br and tonumber(br.scans)) and (br.scans .. " scans" .. ((tonumber(br.days) or 0) > 0 and (" over " .. br.days .. (br.days == 1 and " day" or " days")) or "")) or "every copy's scans"
+  -- over 3 days old: its age first, in yellow (the owner, 11 Dec 2026: kept in use, but say how old)
+  local old = MW.ForgeOld and MW.ForgeOld()
+  if old then return Paint("Forge: " .. old .. ".", T.warn) .. " From " .. what .. ". Days run on UTC." end
   return "From the Forge: " .. what .. (at and (", " .. MW.Ago(at)) or "") .. ". Days run on UTC."
 end
 

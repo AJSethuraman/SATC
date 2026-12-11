@@ -191,7 +191,7 @@ function R.Known(id)
   if MW.ForgeSold then sold, hrs = MW.ForgeSold(id) end   -- both answers: "a and f()" keeps only the first
   local sh, wh = R.SaleHours(id)
   return { usual = usual, days = days, sold = sold, hrs = hrs, supply = R.Supply(id), saleHours = sh, watchedHours = wh,
-           paid = MW.ForgePaid and MW.ForgePaid(id) or nil }
+           paid = MW.ForgePaid and MW.ForgePaid(id) or nil, paidAt = MW.ForgeAt and MW.ForgeAt() or nil }
 end
 
 -- Listed at `low` where the lowest was `was`: cheap enough that one bought and relisted a step under `was` would make
@@ -701,7 +701,10 @@ function R.TipLines(row)
     add("From", R.SellersText(p.sellers, p.sellersAll) or "sellers not known")
     add("Relist at", Money(p.relist), p.relist > usual and "warn" or nil)
     -- what it really sold at in the last day: in yellow when the relist is over it, or when it isn't known
-    if k.paid then add("Sold up to", Money(k.paid) .. ", last day", p.relist > k.paid and "warn" or nil)
+    -- from Forge figures over a day old (a guildmate's copy may be 3 days old): their age, in yellow, not "last day"
+    local paidOld = k.paid and k.paidAt and I.Now() - k.paidAt > 86400
+    if paidOld then add("Sold up to", Money(k.paid) .. ", " .. MW.Ago(k.paidAt), "warn")
+    elseif k.paid then add("Sold up to", Money(k.paid) .. ", last day", p.relist > k.paid and "warn" or nil)
     else add("Sold up to", "not known", "warn") end
     -- the price it's relisted under: how many are there, and whose. One seller or two aren't a market's price: they
     -- can list under you again, or be gone by the time yours sell

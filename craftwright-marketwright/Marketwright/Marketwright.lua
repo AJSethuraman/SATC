@@ -510,6 +510,28 @@ function MW.ForgeItems()
   return nil
 end
 
+-- When the Forge's figures in use (MW.ForgeItems) were made, epoch seconds: the brain's, or the guildmate's copy's.
+-- nil when there are none in use or they carry no time.
+function MW.ForgeAt()
+  local items = MW.ForgeItems()
+  if not items then return nil end
+  local br = MW.Brain
+  local mine = br and type(br.markets) == "table" and br.markets[MarketKey()]
+  if mine == items then return tonumber(br.at) end
+  local f = DB and type(DB.forge) == "table" and DB.forge[MarketKey()]
+  return f and f.items == items and tonumber(f.at) or nil
+end
+
+-- "6 days old" once the figures in use are over MW.FORGE_OLD old, else nil. The gaming PC uses its own figures at
+-- any age (the owner, 11 Dec 2026: keep them and every cap, but say how old they are past 3 days).
+MW.FORGE_OLD = 3 * 86400
+function MW.ForgeOld()
+  local at = MW.ForgeAt()
+  if not at or Now() - at <= MW.FORGE_OLD then return nil end
+  local d = math.floor((Now() - at) / DAY)
+  return d .. (d == 1 and " day old" or " days old")
+end
+
 -- One item's Forge figure: sales a day, hours watched, the share from long gaps. nil (and the hours so far) until
 -- MW.FORGE_HRS hours of watching are behind it.
 function MW.ForgeSold(id)
@@ -2090,6 +2112,8 @@ local function TooltipLines(tt, id)
       -- under MW.FORGE_HRS: minutes scaled to a day are noise (20 gone in 6 min is not 4,800 a day)
       row("Sells", "watched " .. H(hrs) .. " so far", MUTED)
     end
+    local old = MW.ForgeOld()
+    if old then row("Forge", old, TONE.warn) end
     local b = forge[id]
     if type(b) == "table" then
       if (tonumber(b.reups) or 0) > 0 then row("Re-posted", b.reups .. (b.reups == 1 and " time" or " times")) end
