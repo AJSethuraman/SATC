@@ -90,11 +90,10 @@ def test_a_bar_typed_into_a_message_is_doubled_before_it_is_sent():
 
 
 def test_a_bar_in_a_streak_name_is_doubled_in_the_party_line():
-    """"Post tiers to party" builds its own line from the streak's name and never goes through Yell(), so it needs its own
-    care. A streak renamed "First|Blood" (the editor takes it; the counter doubles the bar when it shows the name) puts a
-    lone bar into party chat."""
+    """A streak renamed "First|Blood" (the editor takes it; the counter doubles the bar when it shows the name) must not
+    put a lone bar into party chat. Written for "Post tiers to party" (retired 11 Dec 2026); the Group channel took its job."""
     l = world("IsInGroup=function() return true end", db="{tiers={{n=1,t='First|Blood',s='',c=1}}}")
-    r = ev(l, "DB.say=true DB.chYell=false T=T+100 BLOW('Some Body') FLUSH() return SENT[1].ch .. ': ' .. SENT[1].msg")
+    r = ev(l, "DB.chGroup=true DB.chYell=false T=T+100 BLOW('Some Body') FLUSH() return SENT[1].ch .. ': ' .. SENT[1].msg")
     assert r.startswith("PARTY: "), r
     assert ev(l, "return PIPES_OK(SENT[1].msg)"), "sent with a lone bar: %r" % r
 

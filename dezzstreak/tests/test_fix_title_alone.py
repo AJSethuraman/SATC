@@ -103,13 +103,7 @@ def test_post_tiers_to_party_does_not_repeat_a_streak_line_the_party_was_just_se
     assert sent == "PARTY: First Blood! Me is on a 1 kill streak!", sent
 
 
-def test_post_tiers_to_party_still_posts_when_the_streak_line_went_elsewhere():
-    l = world(GROUP)
-    sent = ev(l, "DB.say=true DB.chYell=true T=T+100 BLOW('Some Body') " + DRAIN)
-    assert sent == "YELL: First Blood! Me is on a 1 kill streak! // PARTY: Me: FIRST BLOOD (1 kill)", sent
-    l = world(GROUP)  # the streak yell switched off: the Group channel sent nothing, so the party line still goes
-    sent = ev(l, "DB.say=true DB.chYell=false DB.chGroup=true DB.yellTier=false DB.yell=false T=T+100 BLOW('Some Body') " + DRAIN)
-    assert sent == "PARTY: Me: FIRST BLOOD (1 kill)", sent
+# "Post tiers to party" itself was retired on 11 Dec 2026 (the owner's answer to item 26): tests/test_owner_answers_dec11.py
 
 
 def test_caps_never_touches_the_bytes_of_an_accented_name():

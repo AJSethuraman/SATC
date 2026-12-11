@@ -16,6 +16,9 @@ Install: copy the `DezzStreak` folder to `...\_forever_\Interface\AddOns\`. Test
 - Buttons, tabs, checkboxes, the minimap button, the close glyph and the confirm box are the kit's. `FlatButton`, `TabButton` and `CheckBox` only keep DezzStreak's way of placing them. The minimap button still saves to `DB.mmAngle` and `DB.mmShow`.
 - Every reset asks first through `Kit.Confirm` and says what it keeps: Reset all stats, Reset session (button and `/dezz resetsession`), Defaults (keeps stats, records, streak names, theme and colours, positions), and the streak editor's Reset to defaults.
 
+## 1.0.3 (11 Dec 2026)
+The owner's answers to items 26 to 28 of `guild-addons/OPEN-QUESTIONS-2026-12-11.md` (`tests/test_owner_answers_dec11.py`). "Post tiers to party" (`DB.say`) is retired: a saved `say=true` turns the Group channel (`chGroup`) on once at load and `say` is cleared, so unticking Group afterwards sticks. The old `Name: FIRST BLOOD (n kills)` party line is gone with it.
+
 ## 1.0.2 (8 Dec 2026)
 The owner: "it has 4 nearby on the thing when i see legit 10". The list counts every nameplate it is given (`tests/test_scan_saved.py` puts 8 on screen and all fill rows), so the missing ones had no nameplate or were refused by `ReadUnit`. `/dezz scan` now also says how many nameplates the game lists against how many are on the nearby list, and keeps its lines in `DB.lastScan` (`at`, `lines`) so they can be read from the saved file after a /reload. Not yet known which it is.
 

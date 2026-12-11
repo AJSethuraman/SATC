@@ -131,11 +131,10 @@ def ev(l, body):
 
 # ---------------------------------------------------------------- findings
 def test_say_option_must_not_queue_party_chat_during_preview():
-    """/dezz test (and the minimap shift-click) is a preview: nothing may be sent. Yell() and Guild() honour `testing`,
-    but RegisterKill's own 'Post tiers to party' (DB.say) push goes straight into pendingYell, so the next key press sends
-    real PARTY chat for a fake streak."""
+    """/dezz test (and the minimap shift-click) is a preview: nothing may be sent. Written for 'Post tiers to party'
+    (DB.say), whose push went straight into pendingYell; retired 11 Dec 2026, so the Group channel is held to it now."""
     l = world("IsInGroup=function() return true end")
-    n = ev(l, """DB.say=true DB.chYell=false DB.chGuild=false
+    n = ev(l, """DB.say=true DB.chGroup=true DB.chYell=false DB.chGuild=false
         SlashCmdList.DEZZSTREAK('test 5')
         for i=1,15 do FLUSH() end
         local n=0 for _,s in ipairs(SENT) do if s.ch=='PARTY' then n=n+1 end end return n""")

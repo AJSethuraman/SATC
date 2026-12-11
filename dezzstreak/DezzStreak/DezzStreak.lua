@@ -46,7 +46,7 @@ end)
 local DEFAULTS = {
     enabled = true,
     banner = true, flash = true, counter = true, sound = true, voice = true,
-    yell = true, yellHigh = true, say = false, endmsg = true, locked = false,
+    yell = true, yellHigh = true, endmsg = true, locked = false,
     yellEvery = 5, highMin = 3, window = 12,
     scale = 1, cscale = 1,
     lang = "Darnassian",
@@ -1164,15 +1164,7 @@ local function RegisterKill(victimName, victimGUID, isTest, fakeEntry, late)
     curMulti = mt and mt[6] or ""
     curTitle = (mt and mt[6]) or (hitTier and hitTier[6]) or (streak .. " Kill Streak")
     Announce(streak, multi >= 2 and multi or nil, shownName, newHigh, listed, newSession)
-    local sentTier = YellRules(victimName, newHigh, listed, hitTier, mt)
-    -- "Post tiers to party": skipped when the streak line itself just went to the group (the Group channel), or the party gets the tier twice
-    if DB.say and not testing and IsInGroup() and not (sentTier and DB.chGroup) then
-        local hit = TierFor(streak)
-        if hit then
-            pendingYell[#pendingYell + 1] = { ch = "GROUP", msg = ("%s: %s (%d %s)"):format(DezzStreak_PName(), hit[2], streak, streak == 1 and "kill" or "kills"), t = GetTime() }
-            while #pendingYell > 10 do table.remove(pendingYell, 1) end
-        end
-    end
+    YellRules(victimName, newHigh, listed, hitTier, mt)
 end
 
 local function OnDeath()
@@ -2699,6 +2691,11 @@ local function OnEventInner(self, event, arg1, ...)
                 if DB["ch" .. c] ~= nil then DB["kch" .. c] = DB["ch" .. c] end
             end
         end
+        -- "Post tiers to party" is gone (11 Dec 2026): anyone who had it ticked gets the Group channel instead, once
+        if DB.say ~= nil then
+            if DB.say == true then DB.chGroup = true end
+            DB.say = nil
+        end
         for k, v in pairs(DEFAULTS) do if DB[k] == nil then DB[k] = v end end
         DB.clickMark, DB.markIcon, DB.markVariant = nil, nil, nil -- the marker settings of 1.3.1 and older; the feature is gone
         if not DB.migYell1 then -- the streak-tier and multi-kill yells were added switched off, so a kill said nothing: turn them on once
@@ -3146,7 +3143,7 @@ local function BuildConfig()
     }
     local HEAR = {
         { "Game sound", "sound" }, { "Spoken callouts", "voice" }, { "Streak-ended message", "endmsg" },
-        { "Post tiers to party", "say" }, { "Minimap button", "mmShow", function() MMRefresh() end },
+        { "Minimap button", "mmShow", function() MMRefresh() end },
     }
     for i, sd in ipairs(SEE) do CheckBox(D, refreshers, sd[1], sd[2], 0, -18 - (i - 1) * 28, 176, sd[3]) end
     for i, sd in ipairs(HEAR) do CheckBox(D, refreshers, sd[1], sd[2], 214, -18 - (i - 1) * 28, 176, sd[3]) end
