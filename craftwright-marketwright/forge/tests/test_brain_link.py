@@ -39,7 +39,7 @@ def test_brain_loads_in_lua(tmp_path):
     b = lua.globals().MarketwrightBrain
     assert b.v == 1 and b.collector is True and b.at == 1796500000
     assert b.outbox == 1796400000 and b.acked == 6
-    assert b.scans == 5   # ours twice, prices and listings, and the guildmate's
+    assert b.scans == 3   # ours two, each once (not its prices and its listings apart), and the guildmate's
     e = b['markets'][fx.MARKET][2589]
     assert e.sold == round(5 * 86400 / 60, 1) and e.typ == 61 and e.low == 61
     with open(tmp_path / 'MarketwrightBrain' / 'MarketwrightBrain.toc') as f:

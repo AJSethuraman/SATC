@@ -30,7 +30,7 @@ def test_all_gone_could_be_sold():
 
 
 def test_a_partial_buy_at_the_cheapest_is_the_units_bought():
-    assert backtest.cheapest_split(L((20, 100, 2), (20, 110, 2)), L((15, 100, 2), (20, 110, 2)), GAP) == {7: (5, 0, 110)}
+    assert backtest.cheapest_split(L((20, 100, 2), (20, 110, 2)), L((15, 100, 2), (20, 110, 2)), GAP) == {7: (5, 0, 100)}
 
 
 def test_one_at_a_time_items_are_left_out():

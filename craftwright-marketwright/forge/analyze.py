@@ -144,7 +144,10 @@ def _read(kind, before, after, dt=None):
     cheap, taken, unknown = [], {}, 0
     for p, q in sorted(a.items()):
         gone = q - b.get(p, 0)
-        if gone <= 0 or p in mb or (top is not None and p > top) or _expiring(kind, left.get(p)):
+        # cut: dearer than the dearest kept; and at it, one at a time, where each listing is a row and some of the
+        # rows at that price may be the ones cut (a commodity's row is the whole price, so its dearest is whole)
+        if gone <= 0 or p in mb or _expiring(kind, left.get(p)) or (
+                top is not None and (p > top or (kind != 'c' and p == top))):
             continue
         if lowest is None or p <= lowest:
             cheap.append((p, gone))
@@ -167,7 +170,10 @@ def search_changes(kind, before, after, dt=None):
 
 
 def search_stats(rows):
-    """rows: [(t, kind, listings text)] for one item, any order. Returns (sold, takedowns, reups, sellers)."""
+    """rows: [(t, kind, listings text)] for one item, any order. Returns (sold, takedowns, reups, sellers).
+    Sold and takedowns only from two searches SEARCH_GAP or less apart, as search_split: further apart, a dearer
+    listing gone is as likely sold or reposted as taken down. A re-up is still seen by a later search than that:
+    it needs only the seller back at a new price within REUP of a takedown that was seen."""
     rows = sorted(rows)
     sold = takedowns = reups = 0
     sellers = set()
@@ -179,7 +185,7 @@ def search_stats(rows):
         for ns in names.values():
             sellers |= ns
         if prev is not None:
-            s, down = search_changes(kind, prev[1], ls, t - prev[0])
+            s, down = search_changes(kind, prev[1], ls, t - prev[0]) if t - prev[0] <= SEARCH_GAP else (0, [])
             sold += s
             for o in down:
                 takedowns += 1
@@ -293,6 +299,25 @@ def item_share(s, d, share_all):
     return (d + SHARE_MIN * share_all) / (s + d + SHARE_MIN)
 
 
+def search_shares(per, bought=None):
+    """The share of what left between two full scans that was taken down, as the searches saw it. per: { id: [(t,
+    kind, listings)] }; bought(i, a, b): your own buys of i between two searches. Returns ({ id: share }, the share
+    across all items or None, { id: (sold, taken down) }). Only what a full scan can't tell from a sale (cheap_only):
+    the dearer ones gone are out of its count already. One place, so the backtest checks the share the Forge uses."""
+    per_sd, sold_all, down_all = {}, 0, 0
+    for i, rows in per.items():
+        s, d = search_split(rows, (lambda a, b, i=i: bought(i, a, b)) if bought else None, cheap_only=True)
+        per_sd[i] = (s, d)
+        sold_all, down_all = sold_all + s, down_all + d
+    share_all = down_all / (sold_all + down_all) if sold_all + down_all >= GLOBAL_MIN else None
+    share_item = {}
+    for i, (s, d) in per_sd.items():
+        sh = item_share(s, d, share_all)
+        if sh is not None:
+            share_item[i] = sh
+    return share_item, share_all, per_sd
+
+
 def search_units(kind, before, after, cheap_only=False, dt=None):
     """Two searches of one item, dt seconds apart: (units sold, units taken down), by price (see _read: units gone
     under a price that may not be the same listings are in neither). cheap_only: taken down
@@ -363,14 +388,16 @@ def _unmatched(before, after):
     return _match(before, after)[0]
 
 
-def _bought_down(gone, new, gap):
+def _bought_down(gone, new, gap, whole=True):
     """Units sold of one item at one price each. gone: [(count, band)] of listings no longer there whole; new: [(count,
     band)] of listings there after that weren't before. A commodity auction partly bought stays listed at its price each
     with fewer units and no more time left, so a new one smaller than one gone, and no longer-lived, is what's left of
     it: only the difference was sold, and none of it ran out. Gold Power Core, 8 Dec 2026: a 508 became a 507 and a
     59 a 57, and all 567 were counted sold for 3. A gone listing not matched counts whole, as before, unless it could
     have run out. Each new listing is what's left of one gone listing at most, matched largest first to the one that
-    counts the fewest units: never more counted than could be."""
+    counts the fewest units: never more counted than could be. whole=False: only what was bought of the listings
+    partly bought; a gone listing not matched counts nothing (listing_gap: one dearer than a listing still there)."""
+    count_whole = whole
     whole = [n if BAND_LEAST[band] >= gap else 0 for n, band in gone]
     used = [False] * len(gone)
     units = 0
@@ -383,7 +410,13 @@ def _bought_down(gone, new, gap):
             k = best[1]
             used[k] = True
             units += gone[k][0] - m
-    return units + sum(w for w, u in zip(whole, used) if not u)
+    return units + (sum(w for w, u in zip(whole, used) if not u) if count_whole else 0)
+
+
+def _remnant(gone, new):
+    """Whether a listing in `new` is what's left of one in `gone` partly bought, at one price each ([(count, band)]
+    both): the test _bought_down matches them by. Such a price is still listed, though no listing at it is whole."""
+    return any(n > m and band >= mb for m, mb in new for n, band in gone)
 
 
 def listing_gap(a, b, gap, banded=False, cheapest=True):
@@ -395,7 +428,8 @@ def listing_gap(a, b, gap, banded=False, cheapest=True):
     never more counted than could be. banded: a listing in the later scan with more time left than one in the
     earlier is a new one, not that one still there (_match); without it, one sold and one of the same count and
     price posted since cancel out. A smaller listing at the same price each is what's left of one partly bought
-    (_bought_down): each, since a scan's buyout is the whole auction's (508 at 25s 70c: 1,305,560)."""
+    (_bought_down): each, since a scan's buyout is the whole auction's (508 at 25s 70c: 1,305,560). Its price is
+    still listed, so a listing gone whole dearer than it was taken down too."""
     out = {}
     for i, groups in a.items():
         later = b.get(i, {})
@@ -414,8 +448,17 @@ def listing_gap(a, b, gap, banded=False, cheapest=True):
             gone[each] += [(key[0], band) for band in g]
             new[each] += [(key[0], band) for band in f]
         # one at a time (gear): a buyer picks which, so nothing's ruled out by price
-        floor = min(stayed) if cheapest and stayed and any(n > 1 for n, _ in groups) else None
-        units = sum(_bought_down(g, new[p], gap) for p, g in gone.items() if g and (floor is None or p <= floor))
+        many = cheapest and any(n > 1 for n, _ in groups)
+        floor = min(stayed) if many and stayed else None
+        # A price whose listing was partly bought is there in both scans too: it's the cheapest's usual state, and
+        # a listing gone whole above it was taken down like any above one that stayed (508 at 10c became 507, and
+        # the 100 at 12c that left were counted sold). What was bought of another partly bought above it still
+        # counts: Gold Power Core, 8 Dec 2026, a 508 at 25s 70c became a 507 while a 59 at 25s 60c became a 57,
+        # three sold.
+        part = [p for p, g in gone.items() if g and new.get(p) and _remnant(g, new[p])] if many else []
+        low = min(part) if part else None
+        units = sum(_bought_down(g, new[p], gap, low is None or p <= low)
+                    for p, g in gone.items() if g and (floor is None or p <= floor))
         if units:
             out[i] = units
     return out
@@ -497,7 +540,7 @@ def _p_scans(db, mk, since):
     return out
 
 
-GAP_RULES = 4   # the version of listing_gap's rules: a pair worked out under another is worked out again. 2: partial buys; 3: by price each; 4: cheapest first (8 Dec 2026)
+GAP_RULES = 5   # the version of listing_gap's rules: a pair worked out under another is worked out again. 2: partial buys; 3: by price each; 4: cheapest first (8 Dec 2026); 5: a partly bought listing is still there
 
 
 def _listing_gaps(store, mk, pairs, p_times, banded=False):
@@ -614,7 +657,6 @@ def market_items(store, mk, now=None, info=None):
         k += 1
 
     # --- the share of gone that was taken down, from the searches
-    share_item, sold_all, down_all = {}, 0, 0
     per = defaultdict(list)
     for t, i, kind, text in db.execute('SELECT t, id, kind, listings FROM searches WHERE market = ? AND t >= ?',
                                        (mk, since)):
@@ -622,11 +664,9 @@ def market_items(store, mk, now=None, info=None):
         ls = [x[0] for x in parse_listings(text) if not _own(x[2])]
         if ls:
             lows_at[i].append((t, min(ls)))
-    per_sd, looked, alone = {}, {}, set()
+    share_item, share_all, _ = search_shares(per, bought)
+    looked, alone = {}, set()
     for i, rows in per.items():
-        # only what a full scan can't tell from a sale: the dearer ones gone are out of its count already
-        s, d = search_split(rows, lambda a, b, i=i: bought(i, a, b), cheap_only=True)
-        per_sd[i] = (s, d)
         ls = search_looks(rows, lambda a, b, i=i: bought(i, a, b))
         if ls:
             looked[i] = ls
@@ -637,12 +677,6 @@ def market_items(store, mk, now=None, info=None):
             # long gaps: once there's enough of the look that can be trusted, the other isn't mixed in.
             if max(rows)[1] != 'c' and sum(t1 - t0 for t0, t1, _ in ls) >= SEARCHED_ONE:
                 alone.add(i)
-        sold_all, down_all = sold_all + s, down_all + d
-    share_all = down_all / (sold_all + down_all) if sold_all + down_all >= GLOBAL_MIN else None
-    for i, (s, d) in per_sd.items():
-        sh = item_share(s, d, share_all)
-        if sh is not None:
-            share_item[i] = sh
 
     def down_share(i):
         # none learned yet: none taken off. The cheapest rule (listing_gap) already took out the dearer ones gone,
@@ -657,8 +691,11 @@ def market_items(store, mk, now=None, info=None):
     if own:
         for (a, b), units in own.items():
             for i, at in total.items():
+                drop = at.get(a, 0) - at.get(b, 0)
+                if drop <= 0:       # most items in most pairs: no need to sum its buys
+                    continue
                 mine = bought(i, a, b)
-                drop = at.get(a, 0) - at.get(b, 0) - mine
+                drop -= mine
                 if drop > 0:
                     ratio_num[i] += max(0, units.get(i, 0) - mine) * (1 - down_share(i))
                     ratio_den[i] += drop
@@ -678,7 +715,7 @@ def market_items(store, mk, now=None, info=None):
     h0 = (looks[-1] // 3600 - (HOURS - 1)) * 3600 if looks else 0   # the first of the last 168 hours
     for i in set(total) | {i for u in own.values() for i in u} | set(looked):
         at = total.get(i, {})
-        looks = looked.get(i, ())
+        srch = looked.get(i, ())    # this item's searches close together: [(t0, t1, units sold)]
         measured = estimated = close_est = 0.0
         hourly = [0.0] * HOURS
         for a, b in usable:
@@ -695,7 +732,7 @@ def market_items(store, mk, now=None, info=None):
                 continue                    # its searches alone (above)
             # the seconds of the pair this item's searches looked through are theirs to count (below): the pair
             # keeps the rest of its seconds' worth
-            s *= 1 - sum(y - x for x, y in _overlaps(looks, a, b)) / (b - a)
+            s *= 1 - sum(y - x for x, y in _overlaps(srch, a, b)) / (b - a)
             if not s:
                 continue
             if (a, b) in own and b - a <= SHORT_GAP:
@@ -706,12 +743,12 @@ def market_items(store, mk, now=None, info=None):
                     close_est += s      # a guildmate's scans close together: totals only
             if b > h0 and b - a <= SHORT_GAP:
                 _hourly(a, b, s, h0, hourly)    # the hours' counts: only what was read as it went (`watched`)
-        for t0, t1, n in looks:
+        for t0, t1, n in srch:
             if n and t1 > h0:
                 _hourly(t0, t1, n, h0, hourly)
         e = out.setdefault(i, {'lows': []})
         e['measured'], e['estimated'], e['close_est'] = measured, estimated, close_est
-        e['searched'] = sum(n for _, _, n in looks)
+        e['searched'] = sum(n for _, _, n in srch)
         e['hourly'] = (h0, hourly)
         # the highest price that really sold lately: each hour's sales at the lowest seen in that hour
         hour_low = {}
@@ -761,17 +798,17 @@ def market_items(store, mk, now=None, info=None):
             continue
         # the item's own seconds: the scans', with those its searches looked through taken out and the searches'
         # put in (so a search outside any pair of scans that counts adds its seconds and its sales)
-        looks = looked.get(i, ())
+        srch = looked.get(i, ())
         w_i, c_i = weighed, c_close if close_only else c_all
-        if looks:
-            c_s = sum(t1 - t0 for t0, t1, _ in looks)
+        if srch:
+            c_s = sum(t1 - t0 for t0, t1, _ in srch)
             if i in alone:
                 w_i, c_i = 0.0, 0
             else:
                 for a, b in counted:
-                    for x, y in _overlaps(looks, a, b):
+                    for x, y in _overlaps(srch, a, b):
                         w_i, c_i = w_i - _spread(x, y, w), c_i - (y - x)
-            w_i, c_i = w_i + sum(_spread(t0, t1, w) for t0, t1, _ in looks), c_i + c_s
+            w_i, c_i = w_i + sum(_spread(t0, t1, w) for t0, t1, _ in srch), c_i + c_s
             if round(c_s / 3600, 1) > 0:
                 e['hrs_srch'] = round(c_s / 3600, 1)     # the hours of `hrs` its searches looked through
         if w_i > 0:
@@ -783,16 +820,16 @@ def market_items(store, mk, now=None, info=None):
             e['est'] = round(est / sold, 2) if sold else 0
             if e['sold'] >= HOURS_MIN:
                 e['h'] = e['hourly']
-                if looks:
+                if srch:
                     # the seconds of each hour this item was read as it went: the scans close together, and its
                     # searches (once each where the two overlap; its searches alone for one that reads by them)
                     secs = [0] * HOURS if i in alone else list(close_secs)
-                    for t0, t1, _ in looks:
+                    for t0, t1, _ in srch:
                         _seconds(t0, t1, h0, secs)
                     if i not in alone:
                         for a, b in usable:
                             if b - a <= SHORT_GAP:
-                                for x, y in _overlaps(looks, a, b):
+                                for x, y in _overlaps(srch, a, b):
                                     _seconds(x, y, h0, secs, -1)
                     if secs != close_secs:
                         e['hw'] = (h0, secs)
@@ -857,13 +894,17 @@ def items(store, market=None, now=None, info=None):
             o.update({k: v for k, v in e.items() if k not in ('days',)})
             days[i] |= e['days']
 
-    # searches: takedowns, re-ups, sellers, and the lowest when it's newest
+    # searches: takedowns, re-ups, sellers, and the lowest when it's newest. The three counts are of the last WINDOW,
+    # as the sales are (counted back from now, or with no now from the newest scan or sweep, as market_items does):
+    # over every search ever kept they only grew, and took longer to work out each day
+    since = (now or max([r[0] or 0 for r in db.execute(
+        'SELECT MAX(t) FROM sweeps ' + where + ' UNION SELECT MAX(t) FROM scans ' + where, args * 2)] + [0])) - WINDOW
     per = defaultdict(list)
     for t, i, kind, text in db.execute('SELECT t, id, kind, listings FROM searches ' + where, args):
         per[i].append((t, kind, text))
         days[i].add(t // DAY)
     for i, rows in per.items():
-        sold, takedowns, reups, sellers = search_stats(rows)
+        sold, takedowns, reups, sellers = search_stats([r for r in rows if r[0] >= since])
         e = out.setdefault(i, {})
         e['takedowns'], e['reups'], e['sellers'] = takedowns, reups, sellers
         t_last = max(r[0] for r in rows)

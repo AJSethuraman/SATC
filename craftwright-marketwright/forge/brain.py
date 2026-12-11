@@ -107,8 +107,12 @@ def text(store, account, now=None, market=None, pc=None):
     markets = [market] if market else sorted(
         {r[0] for r in store.db.execute('SELECT market FROM sweeps UNION SELECT market FROM searches '
                                         'UNION SELECT market FROM scans') if r[0]})
-    scans = store.db.execute('SELECT COUNT(*) FROM scans').fetchone()[0]
-    days = store.db.execute("SELECT COUNT(DISTINCT t / 86400) FROM scans").fetchone()[0]
+    # each scan once (ours is kept twice, its prices 's' and its listings 'p'), and only this brain's markets
+    marks = ','.join('?' * len(markets))
+    scans = store.db.execute('SELECT COUNT(*) FROM (SELECT DISTINCT by, t, market FROM scans WHERE market IN (%s))'
+                             % marks, markets).fetchone()[0]
+    days = store.db.execute('SELECT COUNT(DISTINCT t / 86400) FROM scans WHERE market IN (%s)' % marks,
+                            markets).fetchone()[0]
     head = ['v = 1', 'at = %d' % now, 'collector = true', 'scans = %d' % scans, 'days = %d' % days]
     if obid is not None and acked is not None:
         head += ['outbox = %d' % obid, 'acked = %d' % acked]
@@ -125,6 +129,11 @@ def text(store, account, now=None, market=None, pc=None):
             busy[mk] = ','.join(_num2(x) for x in info['busy'])
         if not stats:
             continue
+        # `paid` is the last PAID_HOURS of the scans, which end with the newest scan's hour: written long after
+        # that, it isn't the last day's and isn't sent (the game says "last day" of it)
+        if info.get('cover') and info['cover'][0] + (analyze.HOURS + analyze.PAID_HOURS) * 3600 < now:
+            for e in stats.values():
+                e.pop('paid', None)
         # supply: how many are listed now, and each day's price and listed (the market window's figures)
         for i, (listed, _t, daily) in export.supply(store, mk).items():
             e = stats.get(i)

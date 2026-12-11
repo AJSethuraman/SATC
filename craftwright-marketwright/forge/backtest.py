@@ -10,7 +10,9 @@
 
     python backtest.py --data C:\\Users\\<you>\\Marketwright-Forge [--market -Horde] [--names The,Alt]
 
-Reads archive.sqlite and the newest saved file in raw\\ (for your sales); changes nothing. The owner, 6 Dec 2026:
+Reads archive.sqlite and the newest saved file in raw\\ (for your sales). No scan, search or sale is changed; what
+left between each pair of our scans is kept in the archive once worked out (its gaps and gaps_banded tables), as the
+Forge itself keeps it. The owner, 6 Dec 2026:
 "Back testing in this case indicates knowing our calcs are reasonable in real world".
 """
 import argparse
@@ -57,7 +59,7 @@ def against_searches(store, mk, buys=None):
     for i, srch in _searched(db, mk).items():
         r = {'id': i, 'pairs': 0, 'minutes': 0, 'search_sold': 0, 'search_down': 0, 'own': 0, 'forge_gone': 0,
              'forge_sold': 0.0, 'banded': 0, 'old_sold': 0.0, 'close_search': 0, 'close_forge': 0.0}
-        sh = share.get(i, share.get(None))
+        sh = share.get(i, share.get(None)) or 0.0    # none learned: none taken off (market_items' down_share)
         sh_old = old.get(i, old.get(None))
         for a, b in sorted(gaps):
             inside = [x for x in srch if a - EDGE <= x[0] <= b + EDGE]
@@ -75,11 +77,11 @@ def against_searches(store, mk, buys=None):
             r['pairs'] += 1
             r['minutes'] += round((b - a) / 60)
             r['forge_gone'] += gone
-            r['forge_sold'] += gone * (1 - sh) if sh is not None else 0
+            r['forge_sold'] += gone * (1 - sh)
             r['old_sold'] += gone * (1 - sh_old) if sh_old is not None else 0
             if b - a <= analyze.SHORT_GAP:     # the pairs sales a day now come from (analyze.RATE_CLOSE)
                 r['close_search'] += pair_sold
-                r['close_forge'] += gone * (1 - sh) if sh is not None else 0
+                r['close_forge'] += gone * (1 - sh)
         if r['pairs']:
             for k in ('forge_sold', 'old_sold', 'close_forge'):
                 r[k] = round(r[k], 1)
@@ -91,19 +93,21 @@ def against_searches(store, mk, buys=None):
 
 
 def _shares(db, mk):
-    """The takedown share the Forge uses: per item (None: across all), as analyze.market_items works it out."""
+    """The takedown share the Forge uses: per item (None: across all, when there is one), worked out by the same
+    analyze.search_shares as analyze.market_items: from the searches of the last analyze.WINDOW before the newest
+    scan or sweep, your own buys (the archive's) taken off, and only the relists a full scan can't tell from a
+    sale, since listing_gap's cheapest rule has the dearer ones gone out of `gone` already."""
+    since = max([r[0] or 0 for r in db.execute(
+        'SELECT MAX(t) FROM sweeps WHERE market = ? UNION SELECT MAX(t) FROM scans WHERE market = ?', (mk, mk))]
+        + [0]) - analyze.WINDOW
     per = defaultdict(list)
-    for t, i, kind, text in db.execute('SELECT t, id, kind, listings FROM searches WHERE market = ?', (mk,)):
+    for t, i, kind, text in db.execute('SELECT t, id, kind, listings FROM searches WHERE market = ? AND t >= ?',
+                                       (mk, since)):
         per[i].append((t, kind, text))
-    sd = {i: analyze.search_split(r) for i, r in per.items()}
-    S, D = sum(s for s, _ in sd.values()), sum(d for _, d in sd.values())
-    out = {}
-    if S + D >= analyze.GLOBAL_MIN:
-        out[None] = D / (S + D)
-    for i, (s, d) in sd.items():
-        sh = analyze.item_share(s, d, out.get(None))
-        if sh is not None:
-            out[i] = sh
+    buys = analyze.own_buys(db, mk)
+    out, share_all, _ = analyze.search_shares(per, lambda i, a, b: sum(n for t, n in buys.get(i, ()) if a < t <= b))
+    if share_all is not None:
+        out[None] = share_all
     return out
 
 
@@ -180,10 +184,11 @@ def against_own(store, mk, names, sales, mail_late=3 * 3600):
             if len(p) >= 6 and p[5] in names:
                 try:
                     key = (int(p[0]), int(p[1]), int(float(p[2])))
-                except ValueError:
+                    band = int(p[4])
+                except (ValueError, OverflowError):
                     continue
                 mine[key] += 1
-                bands[key] = int(p[4])
+                bands[key] = band
         if prev is not None and t - prev[0] <= analyze.LONG_MAX:
             for key, n in prev[1].items():
                 gone = n - mine.get(key, 0)
@@ -225,16 +230,23 @@ def cheapest_split(a, b, gap):
             gone[each] += [(key[0], band) for band in g]
             new[each] += [(key[0], band) for band in f]
         floor = min(stayed) if stayed else None
+        # a price whose listing was partly bought is still there too: a listing gone whole above it was pulled, and
+        # what was bought of another partly bought above it could be sold (as analyze.listing_gap)
+        part = [p for p, g in gone.items() if g and new.get(p) and analyze._remnant(g, new[p])]
+        low = min(part) if part else None
         sale = pulled = 0
         for p, g in gone.items():
             if g:
                 u = analyze._bought_down(g, new[p], gap)
                 if floor is not None and p > floor:
                     pulled += u
+                elif low is not None and p > low:
+                    bought = analyze._bought_down(g, new[p], gap, False)
+                    sale, pulled = sale + bought, pulled + u - bought
                 else:
                     sale += u
         if sale or pulled:
-            out[i] = (sale, pulled, floor)
+            out[i] = (sale, pulled, min(stayed + part) if stayed or part else None)
     return out
 
 
