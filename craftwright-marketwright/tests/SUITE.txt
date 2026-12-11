@@ -139,3 +139,10 @@ unit_fix_mwcharts_page.lua
 unit_fix_mwshare_inventory.lua
 unit_fix_mwshare_misc.lua
 unit_fix_mwshare_sync.lua
+unit_fix_cwcore_ahlist.lua
+unit_fix_cwcore_held.lua
+unit_fix_cwcore_plan.lua
+unit_fix_cwcore_plates.lua
+unit_fix_cwcore_speed.lua
+unit_fix_cwcore_switch.lua
+unit_fix_cwcore_target.lua

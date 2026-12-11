@@ -75,10 +75,12 @@ check(a.kind == "warn" and a.label:find("^Pay") and AHCALLS[#AHCALLS][1] ~= "con
 Advance(0.4)
 a.run()
 check(AHCALLS[#AHCALLS][1] == "confirm", "clicked: paid")
-FireEvent("COMMODITY_PURCHASE_SUCCEEDED")
--- the game won't take a payment without a click: from then on, a click each
+-- the game won't take a payment without a click (said while the payment is out): from then on, a click each
 FireEvent("ADDON_ACTION_BLOCKED", "Craftwright", "C_AuctionHouse.ConfirmCommoditiesPurchase()")
 check(CraftwrightDB.confirmByClick, "payments by click from now on")
+CW.ConfirmPurchase()
+check(AHCALLS[#AHCALLS][1] == "confirm" and CW.S.quote.confirmed, "the click pays")
+FireEvent("COMMODITY_PURCHASE_SUCCEEDED")
 CraftwrightDB.buyAhead = false
 a = CW.Action()
 check(not a.label:find("Rough Stone"), "setting off: not")

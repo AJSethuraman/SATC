@@ -772,6 +772,7 @@ AddItem(2835, 200)
 PROF.open = true FireEvent("TRADE_SKILL_SHOW") Advance(1)
 CW.Replan() Advance(3.5)
 a = show("craft")
+btn:Click()   -- the craft is Craftwright's own: an anvil error belongs to the craft that got it
 FireEvent("UI_ERROR_MESSAGE", 50, "Requires Anvil")
 CW.S.crafting = nil Advance(3.5)
 a = show("needs an anvil")

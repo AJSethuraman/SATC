@@ -81,7 +81,8 @@ end
 
 -- What Craftwright keeps by character, under a first name, folded into the full name once it's known (MW.OnRenamed).
 -- Under both: the full name's kept, with what only the other had.
-CW.BY_CHAR = { "paid", "paidFor", "transit", "skillBy", "commit", "job", "jobItems", "idle", "learned", "made", "charInfo" }
+CW.BY_CHAR = { "paid", "paidFor", "transit", "skillBy", "commit", "job", "jobItems", "idle", "learned", "made", "charInfo",
+               "targetBy", "baseBy" }
 function CW.FoldNames(olds, new)
   if not (DB and new) then return end
   local realm = GetRealmName and GetRealmName() or ""
@@ -127,16 +128,18 @@ function CW.Ago(t)
 end
 
 CW.pending = {}
--- An item's name: the game's, else one kept (Craftwright's own lists: CW.NAMES; the names Marketwright keeps; what a
--- writ wants), so an item the game hasn't loaded yet is still named. A number only when nothing names it.
+-- An item's name: the game's, else one kept (Craftwright's own lists: CW.NAMES; every name the game has given
+-- Craftwright, kept in DB.names; the names Marketwright keeps; what a writ wants), so an item the game hasn't loaded
+-- yet is still named. A number only when nothing names it.
 CW.NAMES = CW.NAMES or {}
 function CW.KnownName(id)
   if CW.NAMES[id] then return CW.NAMES[id] end
+  if DB and DB.names and DB.names[id] then return DB.names[id] end
   local mw = rawget(_G, "Marketwright")
   local d = mw and mw.Flips and mw.Flips.DB and mw.Flips.DB()
   if d and d.names and d.names[id] then return d.names[id] end
   local W = mw and mw.Writs
-  if W and W.ITEM then for want, item in pairs(W.ITEM) do if item == id then return want end end end
+  if W and W.WRITOF and W.BYWRIT and W.WRITOF[id] and W.BYWRIT[W.WRITOF[id]] then return W.BYWRIT[W.WRITOF[id]] end
   if W and W.BYWRIT and W.BYWRIT[id] then return "Craftsman's Writ: " .. W.BYWRIT[id] end
   return nil
 end
@@ -149,6 +152,10 @@ function CW.ItemName(id)
     CW.pending[id] = true
     if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
     return CW.KnownName(id) or ("Item " .. id)
+  end
+  if DB then
+    DB.names = DB.names or {}
+    if DB.names[id] ~= name then DB.names[id] = name end
   end
   return name
 end
@@ -285,7 +292,10 @@ CW.SellArrived = SellArrived
 function CW.Count(id, bank) return C_Item.GetItemCount(id, bank and true or false) or 0 end
 
 -- What you bought on the auction house and haven't picked up yet (it comes by mail): { [id] = { n, base, t } }, base
--- being the bag count when bought. Gone once that many reached the bags, the mailbox was read after it, or a day.
+-- being the bag count when bought. Gone once the mailbox was read after it (Marketwright's count of the mailbox has it
+-- from then on), or after a day. Not by the bags gaining that many: they gain them from the bank, a vendor, a craft
+-- or a trade too, and the purchase is still in the mail then. Only with no Marketwright to say when the mailbox was
+-- read does the bag count stand in for it.
 -- What Craftwright bought for the route, by item, for this character: { [id] = n }.
 function CW.Paid()
   DB.paid = DB.paid or {}
@@ -336,9 +346,15 @@ function CW.InTransit(id)
   local mine = DB and DB.transit and DB.transit[CW.Char()]
   local e = mine and mine[id]
   if not e then return 0 end
-  local arrived = CW.Count(id) - e.base
   local mailAt = MailReadAt()
-  if arrived >= e.n or CW.Now() - e.t > 86400 or (mailAt and mailAt > e.t) then
+  if CW.Now() - e.t > 86400 or (mailAt and mailAt > e.t) then
+    mine[id] = nil
+    return 0
+  end
+  local mw = MW()
+  if mw and mw.Inventory and mw.Inventory.MailAt then return e.n end
+  local arrived = CW.Count(id) - (e.base or 0)
+  if arrived >= e.n then
     mine[id] = nil
     return 0
   end
@@ -623,7 +639,8 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- Prices: our own fresh searches first, then Marketwright's latest look, then its typical price.
 
-local function SetBook(id, listings, commodity)
+-- at: when the listings were seen, when that isn't now (a book with what was just bought taken off it).
+local function SetBook(id, listings, commodity, at)
   local list, total = {}, 0
   for _, l in ipairs(listings or {}) do
     if (l.price or 0) > 0 and (l.qty or 0) > 0 then
@@ -640,7 +657,7 @@ local function SetBook(id, listings, commodity)
   end
   local old = S.books[id]
   if commodity == nil and old then commodity = old.commodity end
-  S.books[id] = { t = CW.Now(), list = list, total = total, unit = units > 0 and cost / units or nil, commodity = commodity }
+  S.books[id] = { t = at or CW.Now(), list = list, total = total, unit = units > 0 and cost / units or nil, commodity = commodity }
 end
 
 -- An item in Marketwright's latest full scan (when Marketwright is installed): lowest each, how many listed, when.
@@ -812,21 +829,51 @@ end
 -- Your share as your sales show it: of an item, what your characters sold (the auction house's mail) against what
 -- the market sold while you were selling it (from your first sale of it in the last 14 days), the starting guess
 -- counting for CW.SHARE_WEIGHT units: a few sales move it a little, many a lot. nil when you've sold none.
+-- The sales are read once a second and sorted by item and by name (Marketwright builds and sorts the whole list on
+-- every ask, and a re-plan asks for every craft): a sale counts for an item by its number or by its name, once.
+local salesIndex
+local function SalesIndex(mw, today)
+  local now = GetTime()
+  local x = salesIndex
+  local read = mw.Inventory.Sales
+  if x and x.today == today and x.read == read and now - x.t < 1 then return x end
+  local ok, sales = pcall(read, today - 13, today, true)
+  if not ok then return nil end
+  x = { t = now, today = today, read = read, byId = {}, byName = {} }
+  local function add(tab, k, n, d)
+    local e = tab[k]
+    if not e then e = { mine = 0 } tab[k] = e end
+    e.mine = e.mine + n
+    if not e.first or d < e.first then e.first = d end
+    return e
+  end
+  for _, sale in ipairs(sales or {}) do
+    local n = sale.n or 1
+    local d = mw.DayOf and mw.DayOf(sale.t) or math.floor(sale.t / 86400)
+    if sale.id ~= nil then add(x.byId, sale.id, n, d) end
+    if sale.name ~= nil then
+      local e = add(x.byName, sale.name, n, d)
+      if sale.id ~= nil then   -- the ones under this name with a number: not counted again for that number
+        e.ids = e.ids or {}
+        e.ids[sale.id] = (e.ids[sale.id] or 0) + n
+      end
+    end
+  end
+  salesIndex = x
+  return x
+end
+
 function CW.LearnedShare(id, guess)
   local mw = MW()
   if not (mw and mw.Inventory and mw.Inventory.Sales and mw.SoldPerDay and mw.Today) then return nil end
   local today = mw.Today()
-  local ok, sales = pcall(mw.Inventory.Sales, today - 13, today, true)
-  if not ok then return nil end
+  local x = SalesIndex(mw, today)
+  if not x then return nil end
   local name = CW.ItemName(id)
-  local mine, first = 0, nil
-  for _, sale in ipairs(sales or {}) do
-    if sale.id == id or (name and sale.name == name) then
-      mine = mine + (sale.n or 1)
-      local d = mw.DayOf and mw.DayOf(sale.t) or math.floor(sale.t / 86400)
-      if not first or d < first then first = d end
-    end
-  end
+  local a, b = x.byId[id], name and x.byName[name] or nil
+  local mine = (a and a.mine or 0) + (b and b.mine or 0) - (b and b.ids and b.ids[id] or 0)
+  local first = a and a.first
+  if b and (not first or b.first < first) then first = b.first end
   if mine <= 0 then return nil end
   local perDay = mw.SoldPerDay(id)
   if not perDay then return nil end
@@ -1018,6 +1065,28 @@ local function Learner(skill)
   for _, l in ipairs(K.Level.Learners(skill)) do if l.me then return l end end
 end
 
+-- A skill's target and where its progress started, by character: DB.targetBy[char][skill] = rank and
+-- DB.baseBy[char][skill] = { from, to }. Until 11 Dec 2026 they were kept by skill alone (DB.target, DB.base: still
+-- read, and the target still written there for an older copy), so one character's target of 150 ended the route of another at 200. The first character
+-- seen after that takes over what was kept by skill; another with no target of its own goes by the by-skill one only while that's above its rank,
+-- and only when an older copy put it there: what this copy wrote by skill is one character's own target (DB.targetWrote[skill] says which rank
+-- that was), so it is never read back as another's.
+-- Skipped recipes (DB.skip) stay by skill, for every character.
+function CW.CharTargets()
+  local char = CW.Char()
+  if type(DB.targetBy) ~= "table" then
+    DB.targetBy, DB.baseBy = { [char] = {} }, { [char] = {} }
+    for k, v in pairs(DB.target or {}) do DB.targetBy[char][k] = v end
+    for k, v in pairs(DB.base or {}) do
+      if type(v) == "table" then DB.baseBy[char][k] = { from = v.from, to = v.to } end
+    end
+  end
+  if type(DB.baseBy) ~= "table" then DB.baseBy = {} end
+  DB.targetBy[char] = DB.targetBy[char] or {}
+  DB.baseBy[char] = DB.baseBy[char] or {}
+  return DB.targetBy[char], DB.baseBy[char]
+end
+
 function CW.Replan()
   if not DB then return end
   S.plan, S.err, S.errText = nil, nil, nil
@@ -1034,12 +1103,18 @@ function CW.Replan()
   local rank = p.rank or l.rank or 1
   local max = p.max or l.max or rank
   S.rank, S.max = rank, max
-  local target = DB.target[skill] or max
+  local targets, bases = CW.CharTargets()
+  local target = targets[skill]
+  if not target then
+    local old = DB.target and DB.target[skill]
+    if old ~= nil and type(DB.targetWrote) == "table" and DB.targetWrote[skill] == old then old = nil end   -- a character's own, set with this copy
+    target = (type(old) == "number" and old > rank) and old or max
+  end
   S.target = target
-  local base = DB.base[skill]
+  local base = bases[skill]
   if not base or base.to ~= target or rank < base.from then
     base = { from = rank, to = target }
-    DB.base[skill] = base
+    bases[skill] = base
   end
   S.base = base.from
   S.planRank = rank
@@ -1315,7 +1390,10 @@ function CW.SetTarget(n)
   if not (S.prof and n) then return end
   n = math.floor(n)
   if n < 1 then n = 1 end
-  DB.target[S.prof.skill] = n
+  CW.CharTargets()[S.prof.skill] = n
+  DB.target[S.prof.skill] = n   -- where an older copy of Craftwright looks
+  if type(DB.targetWrote) ~= "table" then DB.targetWrote = {} end
+  DB.targetWrote[S.prof.skill] = n   -- this copy's own write there: not a target for another character
   if CW.Idle() then CW.SetIdle(false) else CW.Replan() end
 end
 
@@ -1537,12 +1615,13 @@ function CW.Listables()
 end
 
 -- The price to list at: nil without a search in the last few minutes; false when undercutting would go under what
--- a vendor pays. Also the lowest listing, and whether it's yours.
+-- a vendor pays. Also the lowest listing, and whether it's yours. False with "none" as the fourth when that search
+-- found none listed: there is no price to go by, and checking again would only find the same.
 function CW.ListPrice(t)
   local b = S.books[t.id]
   if not (b and CW.Now() - b.t < LIST_FRESH) then return nil end
   local first = b.list[1]
-  if not first then return nil end
+  if not first then return false, nil, nil, "none" end
   local mw = MW()
   local unit = first.own and first.price or (first.price - mw.AH.Step(t.id, b.commodity))
   unit = mw.AH.PostPrice(t.id, unit, b.commodity)
@@ -1928,6 +2007,9 @@ end
 -- is what was expected (no more than 15% over), it's paid without a second click.
 function CW.BuyNext(b, count)
   if not (b and S.ctx.ah) or S.quote then return end
+  -- one to an auction (a rod, a piece of gear): no commodity price exists for it. Found and bought as a recipe is,
+  -- the cheapest one a click.
+  if CW.NotCommodity(b.id) then CW.FindRecipe(b.id, "buy") return end
   S.shop = S.shop or { done = 0 }
   if count then S.shop.total = S.shop.done + count end
   CW.StartPurchase(b.id, b.n, b.cost)
@@ -1938,6 +2020,19 @@ local function ShopLabel()
   local sh = S.shop
   if not (sh and sh.total and sh.total > 1) then return nil end
   return "Buy all: " .. math.min(sh.done + 1, sh.total) .. " of " .. sh.total
+end
+
+-- An item the auction house sells one to an auction: what the last search of it said, else what the game says of
+-- the item. Not known: taken for a commodity, as every material was before.
+function CW.NotCommodity(id)
+  local b = S.books[id]
+  local commodity = b and b.commodity
+  local ah = rawget(_G, "C_AuctionHouse")
+  if commodity == nil and ah and ah.GetItemKeyInfo and ah.MakeItemKey then
+    local ok, info = pcall(function() return ah.GetItemKeyInfo(ah.MakeItemKey(id)) end)
+    if ok and info then commodity = info.isCommodity end
+  end
+  return commodity == false
 end
 
 function CW.StartPurchase(id, n, expect)
@@ -1970,11 +2065,13 @@ function CW.CancelPurchase(why)
 end
 
 -- A recipe item on the auction house: the first press looks for it, the second buys the cheapest.
-function CW.FindRecipe(id)
+-- kind: the kind of row in the auction house list it's for ("recipe" unless given; "buy" for a material that is one
+-- to an auction, CW.BuyNext).
+function CW.FindRecipe(id, kind)
   if not S.ctx.ah or S.offer then return end
   if CW.FlipsOut() then CW.Msg(FLIP_WAIT, "warn") return end
   CW.HoldFlips(true)
-  S.offer = { id = id, at = GetTime() }
+  S.offer = { id = id, at = GetTime(), kind = kind }
   MW().AH.Search(id)
 end
 
@@ -2268,7 +2365,7 @@ function CW.CraftStopped(reason)
   S.crafting = nil
   local err = S.lastError
   if reason ~= "bags" and err and GetTime() - err.t < 1.5 and err.full then reason = "bags" end
-  S.lastRun = { spell = c.spell, done = c.done, total = c.total, reason = reason }
+  S.lastRun = { spell = c.spell, done = c.done, total = c.total, reason = reason, t = GetTime() }
   CW.Log("crafting stopped (%s) after %d of %d", reason, c.done, c.total)
   local where = c.done .. " of " .. c.total
   if reason == "bags" then
@@ -2294,13 +2391,14 @@ end
 local function Info(label, sub, icon) return { kind = "info", label = label, sub = sub, icon = icon } end
 
 -- At the auction house with crafts to list: check the price, then list them.
--- Listing one craft: check its price first, then list. nil when undercutting would go under what a vendor pays.
+-- Listing one craft: check its price first, then list. nil when undercutting would go under what a vendor pays, and
+-- nil with "none" when the check found none listed (no price to list at).
 function CW.ListRowAction(t)
   local name, icon = CW.ItemName(t.id), CW.ItemIcon(t.id)
   local days = t.perDay and t.perDay > 0 and (t.have / t.perDay) or nil
   local pace = t.perDay and t.perDay > 0 and ("est. " .. math.max(1, math.floor(t.perDay + 0.5)) .. " of yours sell a day") or "sales not known yet"
   if DB.listAll and days and days >= 1.5 then pace = pace .. ", " .. math.floor(days + 0.5) .. " days for these" end
-  local unit = CW.ListPrice(t)
+  local unit, _, _, why = CW.ListPrice(t)
   if unit == nil then
     return { kind = "primary", label = "Check the price of " .. name, sub = "To list " .. t.n .. ": " .. pace, icon = icon,
              run = function() CW.CheckListPrice(t.id) end }
@@ -2310,6 +2408,7 @@ function CW.ListRowAction(t)
              sub = CW.Money(unit) .. " each" .. (dep and dep > 0 and (", deposit " .. CW.Money(dep)) or "") .. ". " .. pace,
              run = function() CW.ListNow(t, unit) end }
   end
+  return nil, why
 end
 
 function CW.ListAction()
@@ -2434,6 +2533,15 @@ function CW.BuildAHList()
   for _, t in ipairs(CW.Listables()) do
     rows[#rows + 1] = { kind = "list", id = t.id, n = t.n, head = "To list" }
   end
+  -- What you hold is shared out once: the route's share first, then each guildmate's order in turn (by name), then
+  -- the crates and writs. (Until 11 Dec 2026 each list took off everything you held, so the bars held for the route
+  -- hid a guildmate's order for the same bars, and one spare stack covered two orders.)
+  local plan = S.plan
+  local routed = plan and S.prof and true or false
+  local last = routed and ((DB.buyAhead and not plan.job) and #plan.steps or math.min(1, #plan.steps)) or 0
+  local rn = routed and CW.ForwardNeeds(last) or nil
+  local taken = {}   -- what the route and the orders before this one use of what you hold
+  for id, n in pairs(rn and rn.need or {}) do taken[id] = n end
   -- bought for a guildmate (Profit.lua, P.Order): what you don't hold yet
   local okO, orders = pcall(function() return CW.Profit and CW.Profit.Orders() or {} end)
   for _, o in ipairs(okO and orders or {}) do
@@ -2443,7 +2551,9 @@ function CW.BuildAHList()
     table.sort(ids)
     for _, id in ipairs(ids) do
       local bags, bank, mail = CW.Held(id)
-      local short = o.buys[id] - bags - bank - mail
+      local free = math.max(0, bags + bank + mail - (taken[id] or 0))
+      local short = o.buys[id] - free
+      taken[id] = (taken[id] or 0) + math.min(free, o.buys[id])
       if short > 0 and not CW.Vendor(id) then   -- a vendor's: bought there, not here (/cw for lists it)
         local cost, listed = CW.BuyCost(id, short)
         local row = { kind = "buy", id = id, n = short, want = short, cost = cost, head = head, steps = { head }, first = 0 }
@@ -2471,7 +2581,6 @@ function CW.BuildAHList()
       rows[#rows + 1] = row
     end
   end
-  local plan = S.plan
   local function leftovers()
     -- what a craft of yours makes more from than selling it back (the money list's orange rows) isn't sold back
     local better = {}
@@ -2485,10 +2594,8 @@ function CW.BuildAHList()
       end
     end
   end
-  if not (plan and S.prof) then orders(nil) leftovers() return { rows = rows, job = JobNow() } end
+  if not routed then orders(next(taken) and taken or nil) leftovers() return { rows = rows, job = JobNow() } end
   local steps = plan.steps
-  local last = (DB.buyAhead and not plan.job) and #steps or math.min(1, #steps)
-  local rn = CW.ForwardNeeds(last)
   local need, first, usedBy, recipes = rn.need, rn.first, rn.usedBy, rn.recipes
   local buys = {}
   WithPrices(S.prof.skill, function()
@@ -2528,7 +2635,7 @@ function CW.BuildAHList()
       end
     end
   end
-  orders(need)
+  orders(taken)
   leftovers()
   CW.Log("ah list: %d rows", #rows)
   return { rows = rows, job = JobNow() }
@@ -2588,21 +2695,22 @@ function CW.AHDone(kind, id, n)
 end
 
 -- What a row's press does.
+local NONE_LISTED = "none listed, no price to go by"
 function CW.AHRowAction(row)
   local name, icon = CW.ItemName(row.id), CW.ItemIcon(row.id)
   if row.kind == "sell" then
     local t
     for _, x in ipairs(CW.Leftovers()) do if x.id == row.id then t = x end end
     if not (t and t.n > 0) then row.done = true return nil end
-    local a = CW.ListRowAction(t)
-    if not a then row.skip = "a vendor pays more than undercutting would" end
+    local a, why = CW.ListRowAction(t)
+    if not a then row.skip = why == "none" and NONE_LISTED or "a vendor pays more than undercutting would" end
     if a then a.sub = "Sell back: " .. a.sub end
     return a
   elseif row.kind == "list" then
     local t = CW.ToList(row.id)
     if not t then row.done = true return nil end
-    local a = CW.ListRowAction(t)
-    if not a then row.skip = "a vendor pays more than undercutting would" end
+    local a, why = CW.ListRowAction(t)
+    if not a then row.skip = why == "none" and NONE_LISTED or "a vendor pays more than undercutting would" end
     return a
   elseif row.kind == "recipe" then
     return { kind = "primary", label = "Find " .. name, icon = icon, row = row,
@@ -2612,7 +2720,8 @@ function CW.AHRowAction(row)
   local left = row.n - (row.got or 0)
   return { kind = "primary", label = "Buy " .. left .. " " .. name, icon = icon, row = row,
            sub = (row.cost and ("Est: " .. CW.Money(row.cost * left / row.n)) or "The price shows before you pay")
-                 .. (row.few and (". Only " .. row.n .. " listed") or ((row.first or 1) > 1 and ". For later steps" or "")),
+                 .. (row.few and (". Only " .. row.n .. " listed") or ((row.first or 1) > 1 and ". For later steps" or ""))
+                 .. (left > 1 and CW.NotCommodity(row.id) and ". One a click" or ""),
            run = function()
              CW.BuyNext({ id = row.id, n = left, cost = row.cost and row.cost * left / row.n }, 1)
            end }
@@ -2720,7 +2829,7 @@ end
 
 local function CraftAction(spell, n, sub, material)
   local skill = S.prof.skill
-  if S.needStation then
+  if S.needStation and S.needStationSpell == spell then
     local stn = CW.Station(S.needStation)
     if stn and stn.dist and stn.dist > 6 then
       return GoAction(stn, "station", "to craft " .. CW.RecipeName(spell), CW.RecipeIcon(spell), "Go to " .. (S.needStation == "forge" and "a forge" or "an anvil"))
@@ -3328,9 +3437,17 @@ end
 
 -- Friendly vendors that sell any of `ids`, best first (sells the most of them, then nearest):
 -- { { npc, name, sub, sells = { id }, uiMap, x, y (0-1), dist (yards, same continent only) } }.
+-- Kept 3 seconds for a list of items in the order asked, as CW.Places keeps its own: the big button asks every
+-- render and once a second, and each ask is several Questie lookups for every vendor of every item.
+local vendorCache = {}
 function CW.Vendors(ids)
   local db, zone = Questie()
   if not db then return {} end
+  local key = table.concat(ids, ",")
+  local now = GetTime()
+  local c = vendorCache[key]
+  if c and now - c.t < 3 then return c.list end
+  for k, old in pairs(vendorCache) do if now - old.t >= 3 then vendorCache[k] = nil end end
   local hbd = HBD()
   local px, py, pinst
   if hbd then px, py, pinst = hbd:GetPlayerWorldPosition() end
@@ -3361,6 +3478,7 @@ function CW.Vendors(ids)
     if a.dist and b.dist and a.dist ~= b.dist then return a.dist < b.dist end
     return a.npc < b.npc
   end)
+  if out[1] then vendorCache[key] = { t = now, list = out } end   -- none found is looked for again: Questie may not have loaded yet
   return out
 end
 
@@ -3420,6 +3538,9 @@ end
 -- A marker over the NPC's head. Addons can only reach an NPC through a unit (a nameplate here), so friendly NPC
 -- nameplates go on while you walk there; when theirs shows up it gets Craftwright's arrow. Your nameplate settings
 -- go back when the route ends. (No raid marker: this client only lets SetRaidTarget run from a click.)
+-- What yours were is kept in saved data (DB.plateRestore = { setting = value }) from the moment they're changed until
+-- they're put back: the game refuses the change in combat and keeps the changed ones over a reload, so they go back
+-- when combat ends (PLAYER_REGEN_ENABLED) or at the next login.
 local PLATE_CVARS = { "nameplateShowFriends", "nameplateShowFriendlyNPCs" }
 
 local function NpcOf(unit)
@@ -3541,12 +3662,15 @@ end
 
 function PlatesOn(r)
   if InCombatLockdown and InCombatLockdown() then return end
-  r.cvars = {}
   for _, name in ipairs(PLATE_CVARS) do
     local ok, old = pcall(GetCVar, name)
-    if ok and old ~= nil then
-      r.cvars[name] = old
-      if old ~= "1" then pcall(SetCVar, name, "1") end
+    if ok and old ~= nil and tostring(old) ~= "1" then
+      -- one still waiting to go back is yours; what the game says now is Craftwright's "on"
+      if DB then
+        DB.plateRestore = DB.plateRestore or {}
+        if DB.plateRestore[name] == nil then DB.plateRestore[name] = old end
+      end
+      pcall(SetCVar, name, "1")
     end
   end
   for _, plate in ipairs(C_NamePlate and C_NamePlate.GetNamePlates and C_NamePlate.GetNamePlates() or {}) do
@@ -3557,9 +3681,17 @@ end
 
 function PlatesOff(r)
   if CW.UI.UnmarkPlate then CW.UI.UnmarkPlate() end
-  if not (InCombatLockdown and InCombatLockdown()) then
-    for name, old in pairs(r.cvars or {}) do pcall(SetCVar, name, old) end
-  end
+  CW.RestorePlates()
+end
+
+-- Your nameplate settings put back, when the game allows it (not in combat) and no route to an NPC is using them.
+function CW.RestorePlates()
+  local keep = DB and DB.plateRestore
+  if type(keep) ~= "table" then return end
+  if InCombatLockdown and InCombatLockdown() then return end
+  if S.route and S.route.npc then return end
+  for name, old in pairs(keep) do pcall(SetCVar, name, old) end
+  DB.plateRestore = nil
 end
 
 function CW.EndRoute(byHand)
@@ -3656,7 +3788,7 @@ end
 -- The keybind and /cw next.
 function Craftwright_Next()
   if not CW.ready then return end
-  if not CW.On() then CW.Say(OFF_SAY) return end
+  if not CW.On() then CW.Say(CW.OFF_SAY) return end   -- (CW.OFF_SAY: the local is declared further down)
   -- closed, Craftwright does nothing on its own, the key included: it opens the window, to show what's next
   if not CW.UI.Shown() then CW.Replan() CW.UI.Show() return end
   local a = CW.Action()
@@ -3803,7 +3935,8 @@ local function On(event, fn)
   ev:RegisterEvent(event)
 end
 -- Turned off (/cw off), only loading runs: nothing Craftwright does on its own (CW.SetOn, below).
-local WHILE_OFF = { ADDON_LOADED = true, PLAYER_LOGIN = true, GET_ITEM_INFO_RECEIVED = true }
+-- (And combat ending: nameplate settings a route changed go back then, CW.RestorePlates.)
+local WHILE_OFF = { ADDON_LOADED = true, PLAYER_LOGIN = true, GET_ITEM_INFO_RECEIVED = true, PLAYER_REGEN_ENABLED = true }
 ev:SetScript("OnEvent", function(_, event, ...)
   local fn = handlers[event]
   if fn and (WHILE_OFF[event] or not (DB and DB.off)) then
@@ -3833,6 +3966,11 @@ function CW.SetOn(on)
     if S.route then pcall(CW.EndRoute) end
     if CW.CancelPurchase then pcall(CW.CancelPurchase) end
     S.mwatch, S.refresh = nil, nil
+    -- no event is heard while off, a window closing included: what was half done at the auction house, the bank, the
+    -- mailbox, a trainer or in a run of crafts is dropped now, as those windows closing would have
+    S.offer, S.checking, S.listing, S.shop, S.ahList, S.shopClosed = nil, nil, nil, nil, nil, nil
+    S.taking, S.mailTaking, S.mailFull, S.mailTries = nil, nil, nil, nil
+    S.learning, S.autoLearned, S.crafting = nil, nil, nil
     CW.HoldFlips(false)
     CW.HoldFlips(false, true)
     DB.off = true
@@ -3847,6 +3985,9 @@ function CW.SetOn(on)
     S.ctx.mail = shown("MailFrame")
     S.ctx.bank = shown("BankFrame")
     S.ctx.trainer = shown("ClassTrainerFrame")
+    -- and the profession: open if the game names one, else closed (one that closed while off was never heard)
+    local open = K and K.Profession.Open() or nil
+    S.ctx.prof, S.openSkill, S.quietOpen = open ~= nil, open, false
     if CW.ready then CW.Replan() end
     CW.Say("on.")
   end
@@ -3885,20 +4026,30 @@ local function Init()
   for id in pairs(DB.sellPrices or {}) do
     if CW.VendorPrice(id, 1) == 0 then DB.sellPrices[id] = 0 end
   end
+  -- a payment the game blocked means a click for each from then on (Blocked, below); a new build of the game may
+  -- allow it again, so it's tried once more
+  if DB.confirmByClick and DB.confirmBuild ~= (GetBuildInfo and select(2, GetBuildInfo()) or nil) then
+    DB.confirmByClick, DB.confirmBuild = nil, nil
+  end
 end
 
 On("ADDON_LOADED", function(name) if name == "Craftwright" then Init() CW.LogStart() end end)
--- "Interface action failed because of an AddOn": which addon and which call, in the log
+-- "Interface action failed because of an AddOn": which addon and which call, in the log. Acted on only while a
+-- purchase of Craftwright's own is at that point (a price asked for and not in yet, or a payment sent): Marketwright's
+-- flips have their own (Flips.lua), and another add-on's blocked call is nothing of ours. Not told by the add-on's
+-- name, which the game gives as whichever add-on it blames. A payment blocked once means a click for each from then
+-- on (DB.confirmByClick), until the game's build changes (DB.confirmBuild; Init tries again then).
 local function Blocked(addon, fn)
   CW.Log("BLOCKED: %s called %s", tostring(addon), tostring(fn))
-  if tostring(fn):find("StartCommoditiesPurchase") and DB then
-    DB.startByClick = true
+  local q = S.quote
+  if not (q and DB) then return end
+  if tostring(fn):find("StartCommoditiesPurchase") and not q.total and not q.confirmed then
+    S.quote = nil
     CW.Msg("The game wants a click for the price. Click to buy.", "warn")
-  end
-  if tostring(fn):find("ConfirmCommoditiesPurchase") and DB then
+  elseif tostring(fn):find("ConfirmCommoditiesPurchase") and (q.confirmed or q.auto) then
     DB.confirmByClick = true
-    local q = S.quote
-    if q and q.confirmed then q.confirmed, q.auto = nil, nil end
+    DB.confirmBuild = GetBuildInfo and select(2, GetBuildInfo()) or nil
+    q.confirmed, q.auto = nil, nil
     CW.Msg("The game wants a click to pay. Click to buy.", "warn")
   end
 end
@@ -3993,8 +4144,10 @@ function CW.GameKit(base)
   return setmetatable({ Known = known, base = base }, { __index = base })
 end
 
+On("PLAYER_REGEN_ENABLED", function() CW.RestorePlates() end)
 On("PLAYER_LOGIN", function()
   if not DB then Init() end
+  CW.RestorePlates()   -- a route the last session never ended (a reload, a crash): your nameplate settings back
   -- this character's full name: what was kept under its first name folded in, now and when Marketwright learns it
   local mwN = rawget(_G, "Marketwright")
   if mwN and mwN.OnRenamed then
@@ -4061,7 +4214,7 @@ On("PLAYER_LOGIN", function()
             S.offer = nil
             CW.Msg("None listed right now.", "bad")
             for _, row in ipairs(S.ahList and S.ahList.rows or {}) do
-              if row.kind == "recipe" and row.id == id then row.none = true end
+              if row.kind == (o.kind or "recipe") and row.id == id and not row.done then row.none = true end
             end
           end
         end
@@ -4073,10 +4226,10 @@ On("PLAYER_LOGIN", function()
       end)
       MW().AH.OnBought(function(auctionID)
         if S.offer and S.offer.confirmed then
-          local id = S.offer.id
+          local id, kind = S.offer.id, S.offer.kind or "recipe"
           S.offer = nil
           CW.NoteBought(id, 1)
-          CW.AHDone("recipe", id, 1)
+          CW.AHDone(kind, id, 1)
           CW.Msg("Bought " .. CW.ItemName(id) .. ". Get it from your mailbox.", "good")
         end
       end)
@@ -4158,7 +4311,7 @@ On("COMMODITY_PURCHASE_SUCCEEDED", function()
       l.qty, left = l.qty - take, left - take
       if left <= 0 then break end
     end
-    SetBook(q.id, b.list)
+    SetBook(q.id, b.list, nil, b.t)   -- as old as the look that made it: a purchase is not a new look
   end
   CW.NoteBought(q.id, q.n)
   CW.AHDone("buy", q.id, q.n)
@@ -4342,12 +4495,23 @@ On("UI_ERROR_MESSAGE", function(_, msg)
     S.bgQuiet = math.max(S.bgQuiet or 0, GetTime() + 10)
     CW.Log("auction house: too fast, searches wait 10 s")
   end
-  local full = msg == (ERR_INV_FULL or "") or msg == (ERR_BAG_FULL or "") or msg:lower():find("full") ~= nil
+  -- full bags: the game's own lines for it, or another wording with "full" in it while no bag slot is free (a full
+  -- quest log or mailbox, or someone else's full bags, is not yours)
+  local full = (ERR_INV_FULL ~= nil and msg == ERR_INV_FULL) or (ERR_BAG_FULL ~= nil and msg == ERR_BAG_FULL)
+    or (low0:find("full", 1, true) ~= nil and FreeBagSlots() == 0)
+  -- the craft this error is about: the one Craftwright has going, or one that stopped a moment ago (the cast can fail
+  -- just before its error is shown)
+  local run = S.lastRun
+  local spell = (S.crafting and S.crafting.spell) or (run and run.t and GetTime() - run.t < 1.5 and run.spell) or nil
   S.lastError = { msg = msg, t = GetTime(), full = full }
   if full and S.crafting then CW.CraftStopped("bags") end
-  local low = msg:lower()
-  if low:find("anvil") then S.needStation = "anvil" CW.Changed()
-  elseif low:find("forge") then S.needStation = "forge" CW.Changed() end
+  -- "Requires Anvil" / "Requires Forge": that craft needs the station (S.needStation, for S.needStationSpell alone).
+  -- Whole words: "forget" and "forged" are not a forge.
+  local station = (low0:find("%f[%a]anvil%f[%A]") and "anvil") or (low0:find("%f[%a]forge%f[%A]") and "forge") or nil
+  if station and spell then
+    S.needStation, S.needStationSpell = station, spell
+    CW.Changed()
+  end
 end)
 On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spell)
   if unit ~= "player" or not CW.ready then return end
@@ -4362,9 +4526,10 @@ On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spell)
       if job.done >= job.n then C_Timer.After(0.5, CW.Replan) end
     end
   end
+  -- made, by the button or by hand in the profession window: it had what it needed
+  if S.needStation and spell == S.needStationSpell then S.needStation, S.needStationSpell = nil, nil CW.Changed() end
   local c = S.crafting
   if c and spell == c.spell then
-    S.needStation = nil
     c.done, c.started, c.lastAt = c.done + 1, true, GetTime()
     if c.done >= c.total then
       S.crafting = nil
@@ -5153,6 +5318,9 @@ function CW.Build(skill, from, to, opts)
     if p < 1 then step.var = (step.var or 0) + (1 - p) / (p * p) end
     step.spend = step.spend + w.mats / w.points
     step.back = step.back + w.back / w.points
+    -- a step that began priced and has run past what's listed: short from here on (what was priced so far is its
+    -- known cost), so the plan says a price is missing
+    if w.missing > 0 and step.cost then step.knownCost, step.cost, step.unpriced = step.cost, nil, true end
     if step.cost then step.cost = step.cost + w.cost / w.points else step.knownCost = step.knownCost + w.cost / w.points end
     s = s + 1
   end
