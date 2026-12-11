@@ -58,7 +58,12 @@ local function Parse()
 end
 
 -- for tests: read the data again
-function B.Reset() recipes, bySkill, skills, makers = nil, nil, nil, nil B.known = {} B.Load() end
+function B.Reset()
+  recipes, bySkill, skills, makers = nil, nil, nil, nil
+  B.known = {}
+  if B.Trainer then B.Trainer.Changed() end
+  B.Load()
+end
 
 ---------------------------------------------------------------------------------------------------------------------
 -- What Craftwright took from Hammerprice itself
@@ -357,12 +362,30 @@ end
 -- Trainers: what the trainers you've visited listed, at what skill and for what fee (Craftwright's
 -- DB.trainerLists, read at each trainer)
 
+-- Put together once and kept (a route asks Trainer.Rank or Get for every recipe, and each ask walked every list):
+-- again when a trainer's list is added, replaced or gone, the saved tables are others, or B.Trainer.Changed() says
+-- a list was changed in place. CW.RecordTrainer replaces a trainer's list with a new one, which is seen here.
 B.Trainer = {}
+local merged = {}   -- out: the table; lists, fees: the saved tables it was made from; seen: [a list] = true; n: lists
+function B.Trainer.Changed() merged = {} end
+local function MergedStill(d)
+  if not merged.out or merged.lists ~= (d and d.trainerLists) or merged.fees ~= (d and d.trainerFees) then return false end
+  local n = 0
+  for _, rec in pairs(merged.lists or {}) do
+    for _, e in pairs(rec) do
+      if not merged.seen[e] then return false end
+      n = n + 1
+    end
+  end
+  return n == merged.n
+end
 function B.Trainers()
-  local out = {}
   local d = DB()
+  if MergedStill(d) then return merged.out end
+  local out, seen, lists = {}, {}, 0
   for _, rec in pairs(d and d.trainerLists or {}) do
     for _, e in pairs(rec) do
+      seen[e], lists = true, lists + 1
       for spell, rank in pairs(e.spells or {}) do
         local t = out[spell] or {}
         out[spell] = t
@@ -379,6 +402,7 @@ function B.Trainers()
     o.rank = o.rank or t.rank
     o.cost = o.cost or t.cost
   end
+  merged = { out = out, lists = d and d.trainerLists, fees = d and d.trainerFees, seen = seen, n = lists }
   return out
 end
 function B.Trainer.Get(spell) return B.Trainers()[spell] end
@@ -474,6 +498,7 @@ function B.CarryOver()
     end
   end
   d.hpCarried = true
+  B.Trainer.Changed()
   if CW.Log then CW.Log("carried over from Hammerprice: %d trainer fees", n) end
   return true
 end
@@ -481,7 +506,8 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- The book checked against the game. When a profession window of yours opens, each recipe the game lists is looked
 -- up in the book: is it there, does it make the same thing and as many, from the same materials, and does the book
--- have you knowing it as the game does. Then what the book has for that profession that the game doesn't list. A
+-- have you knowing it as the game does. One the game gives no count or materials for isn't confirmed ("the game
+-- gave no details for"). Then what the book has for that profession that the game doesn't list. A
 -- little a frame (B.CHECK_STEP), once a window open, and not again for the same profession within B.CHECK_AGAIN.
 -- Kept in CraftwrightDB.bookCheck[skill], logged in one line, and sent with the errors the add-ons catch to whoever
 -- makes them (Marketwright's Errors.lua, Errors.Report). Nothing in chat: /cw check says it.
@@ -495,7 +521,8 @@ B.CHECK_WAIT = 2       -- seconds after the window opens: its list is in by then
 local Check = { at = {} }
 B.CheckState = Check
 
--- What the game says of one recipe: { name, learned, item, min, max, mats = { [id] = n } }, or nil.
+-- What the game says of one recipe: { name, learned, item, min, max, mats = { [id] = n } }, or nil. min, max and mats
+-- only when the game gave them: without both there's nothing to compare (CheckOne).
 local function GameSide(api, id)
   local okI, ri = pcall(api.GetRecipeInfo, id)
   ri = okI and type(ri) == "table" and ri or nil
@@ -525,10 +552,15 @@ local function GameSide(api, id)
   return g
 end
 
+-- An item's name for a finding, which is kept and sent as written: the game's, else one Craftwright keeps
+-- (CW.KnownName), and the game is asked for it so the next check has it. A number only when nothing names it.
 local function ItemName(id)
   local GI = (C_Item and C_Item.GetItemInfo) or GetItemInfo
   local name = GI and GI(id)
-  return name or ("item " .. id)
+  if name then return name end
+  if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+  local ok, kept = pcall(function() return CW.KnownName and CW.KnownName(id) end)
+  return ok and type(kept) == "string" and kept or ("item " .. id)
 end
 local function Makes(min, max)
   if not min then return "?" end
@@ -584,14 +616,22 @@ local function CheckOne(c, api, id)
   if wrong[1] then
     Found(c, name .. ": " .. table.concat(wrong, "; "))
     c.bad[#c.bad + 1] = id
-  else
+  elseif g.min and g.mats then
     c.ok[#c.ok + 1] = id
+  else
+    -- the game didn't give how many it makes or its materials (no schematic, or one without them): nothing was
+    -- compared, so it isn't confirmed, and what an earlier check confirmed is left as it was
+    c.unread = c.unread + 1
   end
 end
 
 -- The summary line: what's logged, sent, and said by /cw check.
 function B.CheckSummary(e)
-  local parts = { e.checked .. " checked", e.differ == 0 and "all match the book" or (e.differ .. " differ") }
+  local unread = e.unread or 0   -- none in a check kept by an older copy
+  local parts = { e.checked .. " checked" }
+  if e.differ > 0 then parts[#parts + 1] = e.differ .. " differ"
+  elseif unread == 0 then parts[#parts + 1] = "all match the book" end
+  if unread > 0 then parts[#parts + 1] = unread .. " the game gave no details for" end
   if (e.notListed or 0) > 0 then parts[#parts + 1] = e.notListed .. " more in the book the game doesn't list" end
   if (e.unanswered or 0) > 0 then parts[#parts + 1] = e.unanswered .. " the game didn't answer" end
   return e.skill .. ": " .. table.concat(parts, ", ")
@@ -611,7 +651,7 @@ local function Finish(c)
     end
   end
   local e = { at = CW.Now(), char = CW.Char(), skill = c.skill, listed = #c.ids, checked = c.checked, differ = c.differ,
-              notListed = c.notListed, unanswered = c.unanswered, found = c.found, frames = c.frames }
+              notListed = c.notListed, unanswered = c.unanswered, unread = c.unread, found = c.found, frames = c.frames }
   local d = DB()
   local ok = {}
   if d then
@@ -666,7 +706,7 @@ function B.Check(force)
   if not (ok and type(ids) == "table" and ids[1]) then return false, "empty" end
   Check.at[skill], Check.want = GetTime(), nil
   Check.run = { skill = skill, ids = ids, i = 0, seen = {}, found = {}, checked = 0, differ = 0, notListed = 0,
-                unanswered = 0, frames = 0, ok = {}, bad = {} }
+                unanswered = 0, unread = 0, frames = 0, ok = {}, bad = {} }
   C_Timer.After(0, Step)
   return true
 end

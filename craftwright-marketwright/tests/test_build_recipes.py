@@ -1,7 +1,9 @@
 """tools/build_recipes.py: Craftwright's book of recipes from WoW Forever's game tables (tests/book_tables, a few rows
 of each, shaped as wago.tools exports them). tests/book_data.lua is what it writes from them, and unit_book.lua reads
 that file into Craftwright's Book, so the two ends are tested against the same thing."""
+import csv
 import os
+import shutil
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -86,3 +88,67 @@ def test_vendor_supply(tmp_path):
     assert "  buy = {\n    [2320] = 10, [2996] = 4,\n  }," in text
     assert B.build(TABLES)["supply"] == {} and "supply" not in open(os.path.join(ROOT, "tests", "book_data.lua")).read(), \
         "without the list: no supply, and the file is as before"
+
+
+def _tables_with(tmp_path, name, change):
+    """A copy of the test tables with one of them changed: change(rows, fields) edits the rows and the column names."""
+    folder = tmp_path / "tables"
+    shutil.copytree(TABLES, str(folder))
+    path = folder / (name + ".csv")
+    with open(str(path), newline="", encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        rows, fields = list(reader), list(reader.fieldnames)
+    change(rows, fields)
+    with open(str(path), "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=fields)
+        w.writeheader()
+        w.writerows(rows)
+    return str(folder)
+
+
+def test_a_varying_yield_is_reported_not_flattened_unseen(tmp_path, capsys):
+    # the book writes one count as both the least and the most made. A recipe whose table row carries a die (it makes a
+    # varying number) can't be written that way: it's listed for whoever runs the tool, and the data is left as it is
+    assert B.build(TABLES)["varying"] == [], "the test tables: none"
+
+    def die(rows, fields):
+        fields.append("EffectDieSides")
+        for r in rows:
+            r["EffectDieSides"] = "3" if r["SpellID"] == "1244431" else ("1" if r["SpellID"] == "2385" else "0")
+    folder = _tables_with(tmp_path, "SpellEffect", die)
+    d = B.build(folder)
+    assert d["varying"] == [(1244431, 3, 3)], "the spell, the count written, the die: a die of 0 or 1 is no range"
+    assert d["recipes"] == B.build(TABLES)["recipes"], "what's written is unchanged: nothing guessed"
+    out = tmp_path / "Data.lua"
+    assert B.main([folder, "--out", str(out), "--supply", ""]) == 0
+    said = capsys.readouterr().out
+    assert "1 recipe makes a varying number" in said and "1244431" in said, said
+    assert "varying" not in out.read_text(encoding="utf-8"), "not in the data file"
+    B.main([TABLES, "--out", str(out), "--supply", ""])
+    assert "varying number" not in capsys.readouterr().out, "none: not a line"
+
+
+def test_learned_at_or_above_grey_is_reported(tmp_path, capsys):
+    # a recipe learned at or above the skill it turns grey at never gives a point in Craftwright's route (Book.lua,
+    # Level.Chance). Either the table is right or one side of it is stale: listed for whoever runs the tool to look at
+    assert B.build(TABLES)["learned_grey"] == [(9200, 75, 30, 50)], \
+        "the test tables: one, learned at the skill its recipe item asks for"
+
+    def ranks(rows, fields):
+        for r in rows:
+            if r["Spell"] == "2385":      # learned at 60, yellow 35, grey 55
+                r["MinSkillLineRank"] = "60"
+            if r["Spell"] == "2835":      # learned at 120, yellow 110, grey 130: already yellow, still gives points
+                r["MinSkillLineRank"] = "120"
+            if r["Spell"] == "3275":      # learned at 60, grey 60: none from the start
+                r["MinSkillLineRank"] = "60"
+    folder = _tables_with(tmp_path, "SkillLineAbility", ranks)
+    d = B.build(folder)
+    assert d["learned_grey"] == [(2385, 60, 35, 55), (3275, 60, 30, 60), (9200, 75, 30, 50)], \
+        "spell, learned at, yellow, grey: at or above grey only, and never one with no learned-at or no grey"
+    assert d["recipes"]["Tailoring"][0] == "2385,2580,1,1,60,35,55,2996:2;2320:1", "written as the table has it"
+    out = tmp_path / "Data.lua"
+    assert B.main([folder, "--out", str(out), "--supply", ""]) == 0
+    said = capsys.readouterr().out
+    assert "3 recipes learned at or above grey" in said and "2385 (learned 60, yellow 35, grey 55)" in said, said
+    assert "learned_grey" not in out.read_text(encoding="utf-8"), "not in the data file"

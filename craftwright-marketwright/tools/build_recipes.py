@@ -57,7 +57,8 @@ def _int(v, default=0):
 
 
 def build(folder, supply=None):
-    """Everything Data.lua holds, as Python: {lines, icons, recipes, teach, auto, cooldowns, counts}."""
+    """Everything Data.lua holds, as Python: {lines, icons, recipes, teach, auto, cooldowns, counts}; and two lists
+    for whoever runs the tool, not written to the file: varying, learned_grey."""
     lines_rows = _rows(folder, "SkillLine")
     by_id = {_int(r["ID"]): r for r in lines_rows}
 
@@ -93,13 +94,15 @@ def build(folder, supply=None):
             reagents[_int(r["SpellID"])] = mats
 
     def made(spell):
-        """(item, count) the spell creates, or (0, 1) for one that makes no item."""
+        """(item, count, die) the spell creates, or (0, 1, 0) for one that makes no item. die: the row's
+        EffectDieSides, above 1 for a recipe that makes a varying number."""
         for e in sorted(effects.get(spell, []), key=lambda e: _int(e.get("EffectIndex"))):
             if _int(e.get("Effect")) == CREATE_ITEM and _int(e.get("EffectItemType")) > 0:
-                return _int(e["EffectItemType"]), max(1, round(float(e.get("EffectBasePointsF") or 1)))
-        return 0, 1
+                return (_int(e["EffectItemType"]), max(1, round(float(e.get("EffectBasePointsF") or 1))),
+                        _int(e.get("EffectDieSides")))
+        return 0, 1, 0
 
-    lines, recipes, auto, used_lines = {}, defaultdict(list), [], set()
+    lines, recipes, auto, used_lines, varying = {}, defaultdict(list), [], set(), []
     seen_spell = set()
     for r in _rows(folder, "SkillLineAbility"):
         line, spell = _int(r["SkillLine"]), _int(r["Spell"])
@@ -110,7 +113,13 @@ def build(folder, supply=None):
             continue
         seen_spell.add(spell)
         used_lines.add(line)
-        item, count = made(spell)
+        item, count, die = made(spell)
+        # One count is written as both the least and the most made: no recipe in Data.lua has a range (0 of 2,522 on
+        # build 1.60.1.71346), and how these tables would spell one (count to count + die - 1, or count + 1 to
+        # count + die) hasn't been checked against a recipe in game. So a row with a die is listed for whoever runs
+        # this (main), not guessed at; Craftwright's own check then says "makes 1-3, the book says 2" for it.
+        if die > 1:
+            varying.append((spell, count, die))
         rank, yellow, grey = _int(r.get("MinSkillLineRank")), _int(r.get("TrivialSkillLineRankLow")), \
             _int(r.get("TrivialSkillLineRankHigh"))
         learned_with = _int(r.get("AcquireMethod")) in (1, 2)   # with the profession, or on reaching its rank
@@ -185,6 +194,17 @@ def build(folder, supply=None):
                 lst[n] = (spell, ",".join(f))
 
     out_recipes = {s: [line for _, line in sorted(lst)] for s, lst in recipes.items()}
+    # learned at or above the skill it turns grey at: Craftwright's route never counts a point from one (Book.lua,
+    # Level.Chance). Written as the tables have it, and listed (main) so a stale rank or grey gets looked at in game.
+    # One learned between yellow and grey is ordinary and isn't listed.
+    learned_grey = []
+    for lst in out_recipes.values():
+        for line in lst:
+            f = line.split(",")
+            spell, rank, yellow, grey = int(f[0]), int(f[4]), int(f[5]), int(f[6])
+            if rank > 0 and grey > 0 and rank >= grey:
+                learned_grey.append((spell, rank, yellow, grey))
+    learned_grey.sort()
     counts = {s: len(v) for s, v in out_recipes.items()}
 
     # the materials a vendor keeps in stock without limit (supply: id -> "A", "H" or "AH", from vendor_supply.csv), and
@@ -203,7 +223,8 @@ def build(folder, supply=None):
     supply = {i: f for i, f in supply.items() if i in buy}
     return {"lines": lines, "icons": icons, "recipes": out_recipes,
             "teach": {sp: sorted(items) for sp, items in teach.items()},
-            "auto": sorted(set(auto)), "cooldowns": dict(cooldowns), "counts": counts, "buy": buy, "supply": supply}
+            "auto": sorted(set(auto)), "cooldowns": dict(cooldowns), "counts": counts, "buy": buy, "supply": supply,
+            "varying": sorted(varying), "learned_grey": learned_grey}
 
 
 def read_supply(path):
@@ -287,6 +308,19 @@ def main(argv=None):
           f"{len(data.get('supply', {}))} materials a vendor keeps in stock")
     for s, n in sorted(data["counts"].items()):
         print(f"  {s}: {n}")
+    # for whoever ran it: what the tables say that the book can't hold or the route can't use (not in the file)
+    rows = data.get("varying", [])
+    if rows:
+        print(f"{len(rows)} recipe{' makes' if len(rows) == 1 else 's make'} a varying number "
+              "(written as one count: check in game, /cw check):")
+        for spell, count, die in rows:
+            print(f"  {spell} (count {count}, die {die})")
+    rows = data.get("learned_grey", [])
+    if rows:
+        print(f"{len(rows)} recipe{'' if len(rows) == 1 else 's'} learned at or above grey "
+              "(never a point in the route: check the trainer's skill in game):")
+        for spell, rank, yellow, grey in rows:
+            print(f"  {spell} (learned {rank}, yellow {yellow}, grey {grey})")
     return 0
 
 
