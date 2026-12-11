@@ -238,6 +238,19 @@ local function Waiting(s)
     return info and info.itemID == s.itemID and (info.stackCount or 1) == s.count
 end
 
+-- Room in the bags for a guild withdrawal: an empty slot, or (partOK) a stack of the item that isn't full yet.
+local function BagRoom(itemID, partOK)
+    local bags = BagIDs()
+    if EmptySlot(bags, {}) then return true end
+    if not partOK then return false end
+    local _, _, _, _, _, _, _, max = C_Item.GetItemInfo(itemID)
+    if not max then return false end
+    for _, s in ipairs(Stacks(bags, itemID)) do
+        if s.count < max then return true end
+    end
+    return false
+end
+
 local function CountInBags(itemID)
     if C_Item and C_Item.GetItemCount then return C_Item.GetItemCount(itemID) or 0 end
     return GetItemCount and GetItemCount(itemID) or 0
@@ -246,7 +259,9 @@ end
 local Step
 
 local function Next()
-    C_Timer.After(STEP, Step)
+    -- the timer belongs to this run: one left over from a run that was stopped must not drive the next
+    local r = run
+    C_Timer.After(STEP, function() if run == r then Step() end end)
 end
 
 -- Each tick: settle the moves already sent, then send up to BATCH more without waiting for each one to land.
@@ -319,7 +334,12 @@ Step = function()
             -- (10 s); past that the server isn't coming back to it, and it's sent again like any other
             if not s.guild and Locked(s) then p.locked = (p.locked or 0) + 1 end
             if s.guild or not Locked(s) or p.locked > LOCKED_WAIT then p.tries = p.tries + 1 end
-            if p.tries >= (guild and GUILD_PATIENCE or PATIENCE) then
+            if p.tries >= GUILD_PATIENCE and run.kind == "gwithdraw" and not BagRoom(run.itemID) then
+                -- it hasn't come out and the bags have no empty slot: sending it again can't land, and nor can
+                -- the rest of the line, so the run stops once the moves in flight have settled
+                run.failed = run.failed + 1
+                run.full = true
+            elseif p.tries >= (guild and GUILD_PATIENCE or PATIENCE) then
                 s.retries = (s.retries or 0) + 1
                 if s.retries <= RETRIES then
                     if run.kind == "gwithdraw" then
@@ -358,6 +378,12 @@ Step = function()
         local s = table.remove(run.queue, 1)
         if Waiting(s) then
             if run.kind == "gwithdraw" then
+                -- no room in the bags: stop here, as the bank does, rather than send every stack to be refused
+                if run.full or not BagRoom(run.itemID, true) then
+                    if #run.pending == 0 then return Finish("No room. " .. run.summary()) end
+                    table.insert(run.queue, 1, s)          -- wait for the moves in flight to settle first
+                    break
+                end
                 AutoStoreGuildBankItem(s.tab, s.slot)
                 run.pending[#run.pending + 1] = { s = s, tries = 0 }
             elseif run.kind == "gdeposit" then
@@ -406,7 +432,8 @@ Step = function()
     Next()
 end
 
-local function Start(kind, itemID, queue, targets, tab, firstBag, firstSlot)
+-- more: the game handles the clicked stack itself, so the stacks counted here are the others ("2 more stacks")
+local function Start(kind, itemID, queue, targets, tab, firstBag, firstSlot, more)
     if firstBag then
         table.sort(queue, function(a, b)
             local ac = a.bag == firstBag and a.slot == firstSlot
@@ -416,14 +443,21 @@ local function Start(kind, itemID, queue, targets, tab, firstBag, firstSlot)
         end)
     end
     if #queue == 0 then return end
-    local name = C_Item.GetItemInfo(itemID) or ("item " .. itemID)
+    -- The name is read when a line is printed, so one that loads during the run is used. The name inside the
+    -- item's link is the fallback; it is taken now, because the stacks will have moved by the end.
+    local first = queue[1]
+    local link
+    if first.guild then link = GetGuildBankItemLink and GetGuildBankItemLink(first.tab, first.slot)
+    elseif C_Container.GetContainerItemLink then link = C_Container.GetContainerItemLink(first.bag, first.slot) end
+    local linkName = link and string.match(link, "%[(.+)%]")
+    local function Name() return C_Item.GetItemInfo(itemID) or linkName or ("item " .. itemID) end
     local verb = ({ sell = "Sold", deposit = "Deposited", withdraw = "Withdrew", gdeposit = "Deposited", gwithdraw = "Withdrew" })[kind]
     run = {
         base = CountInBags(itemID), kind = kind, itemID = itemID, queue = queue, targets = targets, tab = tab, done = 0, units = 0, failed = 0, pending = {},
     }
-    if debug then Dbg("queued " .. #queue .. " stack" .. (#queue == 1 and "" or "s") .. " of " .. name .. " (" .. kind .. ")") end
+    if debug then Dbg("queued " .. #queue .. " stack" .. (#queue == 1 and "" or "s") .. " of " .. Name() .. " (" .. kind .. ")") end
     run.summary = function()
-        local t = verb .. " " .. run.units .. " " .. name .. " from " .. run.done .. " more stack" .. (run.done == 1 and "" or "s") .. "."
+        local t = verb .. " " .. run.units .. " " .. Name() .. " from " .. run.done .. (more and " more stack" or " stack") .. (run.done == 1 and "" or "s") .. "."
         if run.failed > 0 then
             t = t .. " " .. run.failed .. " could not be moved."
             if (kind == "withdraw" or kind == "gwithdraw") and not EmptySlot(BagIDs(), {}) then t = t .. " Your bags are full." end
@@ -472,7 +506,7 @@ local function Trigger(bag, slot, includeClicked, knownItemID)
         if not tab then return end
         local queue = Stacks(bags, itemID, clicked)
         for _, q in ipairs(queue) do q.itemID = itemID end
-        Start("gdeposit", itemID, queue, nil, tab, bag, slot)
+        Start("gdeposit", itemID, queue, nil, tab, bag, slot, not includeClicked)
     elseif atMerchant and inBags then
         local name, _, quality, _, _, _, _, _, _, _, sellPrice = C_Item.GetItemInfo(itemID)
         -- the game has no details for it yet, so it can't be told from an epic
@@ -481,15 +515,15 @@ local function Trigger(bag, slot, includeClicked, knownItemID)
         if quality and quality >= EPIC then return Print("Not selling every stack of an epic or better.") end
         local queue = Stacks(bags, itemID, clicked)
         for _, s in ipairs(queue) do s.itemID = itemID end
-        Start("sell", itemID, queue, nil, nil, bag, slot)
+        Start("sell", itemID, queue, nil, nil, bag, slot, not includeClicked)
     elseif atBank and inBags then
         local queue = Stacks(bags, itemID, clicked)
         for _, s in ipairs(queue) do s.itemID = itemID end
-        Start("deposit", itemID, queue, bank, nil, bag, slot)
+        Start("deposit", itemID, queue, bank, nil, bag, slot, not includeClicked)
     elseif atBank and inBank then
         local queue = Stacks(bank, itemID, clicked)
         for _, s in ipairs(queue) do s.itemID = itemID end
-        Start("withdraw", itemID, queue, bags)
+        Start("withdraw", itemID, queue, bags, nil, nil, nil, not includeClicked)
     end
 end
 
@@ -502,7 +536,13 @@ local function TriggerGuild(tab, slot, knownItemID)
     if AllAtOnceDB.off or run or not Modifier() or not GuildOpen() then return end
     local itemID = knownItemID or GuildItemID(tab, slot)
     if not itemID then return end
-    Start("gwithdraw", itemID, GuildStacks(tab, itemID), nil, tab)
+    -- The clicked stack goes first, so it is in flight from the start: if the game acts on the click too, what
+    -- arrives is credited to that stack and not to one that is stuck.
+    local queue = GuildStacks(tab, itemID)
+    for i, s in ipairs(queue) do
+        if s.slot == slot then table.insert(queue, 1, table.remove(queue, i)) break end
+    end
+    Start("gwithdraw", itemID, queue, nil, tab)
 end
 
 -- The game acts on the button going up, and by the time we hear about it the clicked stack may already be gone.
@@ -574,7 +614,7 @@ SlashCmdList["ALLATONCE"] = function(msg)
     local word = string.lower(string.match(msg or "", "^%s*(%S*)") or "")
     if word == "on" or word == "off" or word == "toggle" then
         if word == "toggle" then AllAtOnceDB.off = not AllAtOnceDB.off else AllAtOnceDB.off = word == "off" end
-        if AllAtOnceDB.off then run = nil end
+        if AllAtOnceDB.off and run then Finish("Stopped. " .. run.summary()) end
         Print(AllAtOnceDB.off and "off." or "on.")
     elseif string.lower(msg or "") == "log" then
         ShowLog()
