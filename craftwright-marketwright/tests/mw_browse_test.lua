@@ -66,7 +66,7 @@ BROWSE = { { itemKey = { itemID = 4387, itemLevel = 0, itemSuffix = 0 }, minPric
 FireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
 b, q, v, t, near = MW.Item(4387)
 check(b == 1250 and q == 428 and t == SERVER, "the list's: 428 at 12s 50c, now (got " .. tostring(b) .. " " .. tostring(q) .. ")")
-check(v == 1235, "the typical price stays the scan's: the list has no listings")
+check(v == 1250, "the typical price is never under the list's lowest: the scan's 12s 35c gives way to 12s 50c (got " .. tostring(v) .. ")")
 check(near == 4, "who sells near the lowest stays the scan's")
 check(lookedAt and lookedAt[4387] and lookedAt[4387].q == 428, "told whoever listens")
 -- one to an auction: its lowest is a price each, taken; two keys of it (suffixes) add up

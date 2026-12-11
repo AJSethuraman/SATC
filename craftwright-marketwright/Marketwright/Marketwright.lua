@@ -2,7 +2,7 @@
 --
 -- A full scan when you open the auction house (the game allows one about every 15 minutes per account, and only
 -- while the auction house is open), read a little a frame so the game doesn't stall. From each scan:
---   prices   every item's lowest buyout each, how many are listed, and a market value (the average of the cheapest
+--   prices   every item's lowest buyout each, how many are listed, and a market value (the median of the cheapest
 --            15% of what's listed)
 --   sales    how many of each item sold since the scan before: units of listings that had more than 12 hours left and
 --            are gone a few hours later were bought (a lot bought in part: just the part), unless their seller listed
@@ -307,7 +307,8 @@ function MW.Item(id)
   local br = m.browsed and m.browsed[id]
   if br and (not t or br.t > t) then
     if near == nil and m.scanAt then local e = Items()[id] near = e and e[4] end
-    return br.b, br.q, v or br.b, br.t, near
+    -- the typical price is an older look's: one under the list's lowest now is out of date, and the lowest stands in
+    return br.b, br.q, (v and v >= br.b) and v or br.b, br.t, near
   end
   return b, q, v, t, near
 end
@@ -327,7 +328,8 @@ end
 
 -- What the auction house's own list shows (a name typed in its search box, a category opened): each thing's lowest
 -- price and how many are up, as of now. Only commodities and things that come one to an auction, where that lowest is
--- a price each. It has none of the listings a search has, so the typical price stays the scan's or the search's.
+-- a price each. It has none of the listings a search has, so the typical price stays the scan's or the search's
+-- (MW.Item: unless that's under the list's lowest).
 -- Where a sweep's time goes, for the log at its end (MW.SweepWork): each page's rows and milliseconds, and each
 -- listener's share. The owner, 6 Dec 2026: "I notice some lag and slowdown when I'm doing CW and scans".
 local clock = rawget(_G, "debugprofilestop") or function() return 0 end
@@ -365,6 +367,10 @@ function MW.NoteBrowse(results, part)
   w.first = w.first or #results
   w.last = #results
   local seen, n = {}, 0
+  -- the list now on show, by item and version: a page added (part) joins what its earlier pages held, so gear whose
+  -- versions fall on different pages keeps the lowest of them all and counts them all. The whole list starts it over.
+  if not part or not S.browse or S.browse.m ~= m then S.browse = { m = m, ids = {} } end
+  local list = S.browse.ids
   -- every item in the list, as the game gives it, for the Forge's record (MW.OnBrowseAll): the prices below keep only
   -- what the game has told us about, and on 6 Dec that was about 800 of 7,073 items, a different 800 each sweep
   local all = {}
@@ -394,14 +400,13 @@ function MW.NoteBrowse(results, part)
         -- gear: its exact version ("of the Monkey", its item level) is what a search has to ask for; the cheapest
         local k = not (info and info.isCommodity) and { itemID = id, itemLevel = key.itemLevel, itemSuffix = key.itemSuffix,
           battlePetSpeciesID = key.battlePetSpeciesID } or nil
-        local e = seen[id]
-        if e then
-          e.q = e.q + r.totalQuantity
-          if r.minPrice < e.b then e.b, e.k = r.minPrice, k end
-        else
-          seen[id] = { b = r.minPrice, q = r.totalQuantity, k = k }
-          n = n + 1
-        end
+        -- a version met again (the whole list sent once more before a page) takes the place of itself
+        local ver = k and ((key.itemLevel or 0) .. ":" .. (key.itemSuffix or 0) .. ":" .. (key.battlePetSpeciesID or 0)) or 0
+        local vers = list[id]
+        if not vers then vers = {} list[id] = vers end
+        local e = vers[ver]
+        if e then e.b, e.q, e.k = r.minPrice, r.totalQuantity, k else vers[ver] = { b = r.minPrice, q = r.totalQuantity, k = k } end
+        if not seen[id] then seen[id] = true n = n + 1 end
       end
     end
   end
@@ -414,9 +419,15 @@ function MW.NoteBrowse(results, part)
   m.browsed = m.browsed or {}
   S.keys = S.keys or {}
   local at = Now()
-  for id, e in pairs(seen) do
-    if e.k then S.keys[id] = e.k end
-    e.k, e.t = nil, at
+  for id in pairs(seen) do
+    local b, q, k = nil, 0, nil
+    for _, v in pairs(list[id]) do
+      q = q + v.q
+      if not b or v.b < b then b, k = v.b, v.k end
+    end
+    if k then S.keys[id] = k end
+    local e = { b = b, q = q, t = at }
+    seen[id] = e
     m.browsed[id] = e
   end
   w.by.prices = w.by.prices + clock() - t1
@@ -1538,7 +1549,7 @@ local hourCache
 HourWeights = function(m, days)
   local today = DayOf(Now())
   local key = today .. ":" .. days .. ":" .. #m.spans
-  if hourCache and hourCache.key == key then return hourCache.w end
+  if hourCache and hourCache.m == m and hourCache.key == key then return hourCache.w end
   local hh, hu = {}, {}
   for d = today - days + 1, today do
     local e = m.days[d]
@@ -1562,7 +1573,7 @@ HourWeights = function(m, days)
   else
     for h = 0, 23 do w[h] = 1 end
   end
-  hourCache = { key = key, w = w }
+  hourCache = { m = m, key = key, w = w }   -- m: each auction house has its own busy hours
   return w
 end
 MW.HourWeights = function(days) local m = Market() return m and HourWeights(m, days or 14) end
@@ -1898,8 +1909,11 @@ local function ReadScan()
     Prune(m)
     itemsCache = nil
     local _, _, _, hours, days = MW.Status()
-    Say(("read %s auctions of %s items.%s"):format(Commas(result.auctions), Commas(result.itemCount),
-      hours > 0 and (" Sales from " .. math.floor(hours + 0.5) .. " hours of scans over " .. days .. (days == 1 and " day." or " days."))
+    -- sales: from these scans only until the Forge has figures (MW.ForgeItems); then nothing is said of them
+    Say(("read %s %s of %s %s.%s"):format(Commas(result.auctions), result.auctions == 1 and "auction" or "auctions",
+      Commas(result.itemCount), result.itemCount == 1 and "item" or "items",
+      MW.ForgeItems() and ""
+      or hours > 0 and (" Sales from " .. math.floor(hours + 0.5) .. " hours of scans over " .. days .. (days == 1 and " day." or " days."))
       or " Sales start with your next scan, 15 minutes to 11 hours from now."))
     Changed()
     if MW.Sync then MW.Sync.Scanned(pairId) end
@@ -2019,12 +2033,11 @@ local function TooltipLines(tt, id)
   local low, listed, typical, at = MW.Item(id)
   if not at then return OnlyExtra() end
   local perDay = MW.SoldPerDay(id)
-  local history, seenAt = false, nil
+  local seenAt
   if not low then
     local usual, t, _
     if MW.History then usual, _, t = MW.History.Get(id) end
     if usual then typical, seenAt = usual, t end
-    history = true
   end
   if not low and not typical and not perDay then return OnlyExtra() end
   tt:AddLine(" ")
@@ -2388,6 +2401,8 @@ On("AUCTION_HOUSE_CLOSED", function()
 end)
 
 On("REPLICATE_ITEM_LIST_UPDATE", function()
+  -- turned off: a full scan another add-on asked for is theirs, not read here (and no wait starts from it)
+  if not MW.On() then return end
   -- the same list can be announced more than once
   if S.reading or (S.listAt and GetTime() - S.listAt < 60) then return end
   S.listAt, S.asked, S.unanswered = GetTime(), nil, nil
@@ -2404,7 +2419,7 @@ local function BarState()
   local now = GetTime()
   if S.reading then return ("Marketwright: reading the scan  %d%%"):format(math.floor((S.readFrac or 0) * 100)), S.readFrac or 0, "busy" end
   if S.listWaiting then return "Marketwright: the scan came, reading it", 0, "busy" end
-  if S.asked and now - S.asked < 90 then return "Marketwright: full scan asked for, waiting on the server", nil, "wait" end
+  if S.asked and now - S.asked < MW.SCAN_ANSWER then return "Marketwright: full scan asked for, waiting on the server", nil, "wait" end
   if S.scanned and now - S.scanned.t < 12 then return S.scanned.text, 1, S.scanned.ok and "done" or "bad" end
   local ok, wait = MW.CanScan()
   if ok then
@@ -2468,7 +2483,7 @@ function MW.ScanBarUpdate()
   -- the wait ran out while you're at the auction house (or the last ask got no answer): auto scan asks now, rather
   -- than only when the house opens
   if S.ahOpen and DB and DB.autoScan and GetTime() - (S.ahOpenAt or 0) > 3.5 and not S.reading and not S.listWaiting
-     and not (S.asked and GetTime() - S.asked < 90)
+     and not (S.asked and GetTime() - S.asked < MW.SCAN_ANSWER)
      and not (S.listAt and GetTime() - S.listAt < 120) and MW.CanScan() then
     MW.Scan(false)
   end
@@ -2553,10 +2568,15 @@ SlashCmdList.MARKETWRIGHT = function(msg)
     -- the watch list: what's sold one at a time and searched every 20 minutes (Demand.lua), and pinning an item to it
     local D = MW.Demand
     local what = strtrim(raw:sub(6))
+    -- its link when the game has it loaded (it can be clicked), else its name: the game's, or the one kept from
+    -- when it was last seen (MW.Flips.ItemName)
     local function name(id)
       local info = C_Item and C_Item.GetItemInfo or rawget(_G, "GetItemInfo")
       local ok, n, link = pcall(info or function() end, id)
-      return ok and (link ~= "link" and link or n) or ("item " .. id)
+      if not ok then n, link = nil, nil end
+      if link and link ~= "link" then return link end
+      return n or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
+        or (MW.Flips and MW.Flips.ItemName and MW.Flips.ItemName(id)) or ("Item " .. id)
     end
     if what ~= "" then
       local id = MW.Charts and MW.Charts.Find(what)
@@ -2613,12 +2633,17 @@ function MW.StatusLines()
   if not MW.On() then out[#out + 1] = "off: no scans, tooltips or sharing. /mw on to turn it on." end
   local at, auctions, items, hours, days = MW.Status()
   if not at then
-    out[#out + 1] = "no scan yet. Open the auction house and it scans on its own (every 15 minutes)."
+    out[#out + 1] = DB.autoScan and "no scan yet. Open the auction house and it scans on its own (every 15 minutes)."
+      or "no scan yet. Open the auction house and type /mw scan."
   else
     local from = Market().from and Market().from:gsub("%-.*$", "")
-    out[#out + 1] = ("last scan %s%s: %s auctions, %s items. Sales from %d hours of scans over %d %s (last 14 days).")
-      :format(Ago(at), (from and not MW.IsMe(from)) and (" (" .. from .. "'s)") or " (yours)", Commas(auctions), Commas(items),
-        math.floor(hours + 0.5), days, days == 1 and "day" or "days")
+    out[#out + 1] = ("last scan %s%s: %s auctions, %s items.")
+      :format(Ago(at), (from and not MW.IsMe(from)) and (" (" .. from .. "'s)") or " (yours)", Commas(auctions), Commas(items))
+    -- sales come from these scans only until the Forge has figures
+    if not MW.ForgeItems() then
+      out[#out] = out[#out] .. (" Sales from %d hours of scans over %d %s (last 14 days).")
+        :format(math.floor(hours + 0.5), days, days == 1 and "day" or "days")
+    end
   end
   local peers = MW.Sync and MW.Sync.Peers() or {}
   if DB.sync == false then out[#out + 1] = "sharing with guildmates: off (/mw sync)"

@@ -124,3 +124,5 @@ unit_fix_mwah_late.lua
 unit_fix_mwah_record.lua
 unit_fix_mwah_search.lua
 unit_fix_mwah_sweep.lua
+unit_fix_mwcore_browse.lua
+unit_fix_mwcore_misc.lua
