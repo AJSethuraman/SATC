@@ -176,7 +176,8 @@ function Tm.Trip_() return trip end
 -- What's open that ends a trip of each kind (S.ctx's flags, set as each window opens).
 local CTX = { ah = "ah", vendor = "merchant", trainer = "trainer", bank = "bank", mail = "mail" }
 
--- Hooked into Craftwright's own functions once they're all defined (CW.TimeHooks, from PLAYER_LOGIN).
+-- Hooked into Craftwright's own functions once they're all defined (from PLAYER_LOGIN, on or off: /cw on later must
+-- find them in place). Nothing is timed while Craftwright is off.
 function Tm.Hook()
   if Tm.hooked then return end
   Tm.hooked = true
@@ -197,13 +198,14 @@ function Tm.Hook()
   end
   CW.GoTo = function(...)
     local out = goTo(...)
-    if S.route then
+    if S.route and CW.On() then
       local d = CW.RouteVector and CW.RouteVector()
       Tm.TripStarted(S.route.kind, d, GetTime())
     end
     return out
   end
   CW.AHDone = function(kind, ...)
+    if not CW.On() then return ahDone(kind, ...) end
     if kind == "buy" or kind == "recipe" then Tm.Clicked("buy", GetTime())
     elseif kind == "list" or kind == "sell" then Tm.Clicked("list", GetTime()) end
     return ahDone(kind, ...)
@@ -215,10 +217,10 @@ ev:RegisterEvent("PLAYER_LOGIN")
 ev:RegisterEvent("UNIT_SPELLCAST_START")
 ev:RegisterEvent("AUCTION_HOUSE_CLOSED")
 ev:SetScript("OnEvent", function(_, event, unit, _, spell)
+  if event == "PLAYER_LOGIN" then Tm.Hook() return end
   local DB = CW.DB()
   if not DB or DB.off then return end
-  if event == "PLAYER_LOGIN" then Tm.Hook()
-  elseif event == "UNIT_SPELLCAST_START" then
+  if event == "UNIT_SPELLCAST_START" then
     if unit == "player" then pcall(Tm.CastStarted, spell, GetTime()) end
   elseif event == "AUCTION_HOUSE_CLOSED" then Tm.AHClosed() end
 end)
@@ -296,7 +298,7 @@ function Tm.Plan(plan)
   return out
 end
 
--- "about 1 hr 20 min" (or without "about" when every part of it is your own measurement).
+-- "est. 1 hr 20 min" (or without "est." when every part of it is your own measurement).
 function Tm.PlanText(t)
   if not t or t.total <= 0 then return nil end
   return (t.about and "est. " or "") .. Tm.Text(t.total)

@@ -13,26 +13,31 @@ CW.Writs = WR
 local function MW() return rawget(_G, "Marketwright") end
 
 -- Who knows a recipe for an item: you first, then your characters, then a guildmate. nil when nobody does; the second
--- value: whether any recipe makes it at all.
-function WR.Who(item)
+-- value: whether any recipe makes it at all; the third: its recipes someone knows, { [spell] = true }.
+-- crafters (optional): CW.Profit.Crafters("guild"), read once for a whole list.
+function WR.Who(item, crafters)
   local K = CW.Book and CW.Book.Known
   local spells = K and K.Makers and K.Makers(item) or {}
   if #spells == 0 then return nil, false end
   local best
-  for _, c in ipairs(CW.Profit.Crafters("guild")) do
+  local known = {}
+  for _, c in ipairs(crafters or CW.Profit.Crafters("guild")) do
     for _, sp in ipairs(spells) do
       if c.known and c.known[sp] then
+        known[sp] = true
         local rank = c.me and 1 or (c.mine and 2 or 3)
         if not best or rank < best.rank then best = { name = c.name, me = c.me, mine = c.mine, rank = rank } end
       end
     end
   end
-  return best, true
+  return best, true, known
 end
 
 -- One writ: { want, item, writ, buy, buyFrom ("ah", "vendor"), craft, who, recipe (any recipe makes it), cost (the
--- cheapest way), how ("buy", "craft"), writPrice, writSold }
-function WR.Row(w)
+-- cheapest way), how ("buy", "craft"), writPrice, writSold }. craft: the cheapest recipe someone you know has; with
+-- nobody, the cheapest of any (shown greyed, never the way picked).
+-- crafters, forge (optional): CW.Profit.Crafters("guild") and Marketwright.ForgeItems(), read once for a whole list.
+function WR.Row(w, crafters, forge)
   local r = { want = w.want, item = w.item, writ = w.writ }
   local mw = MW()
   if w.item then
@@ -40,13 +45,14 @@ function WR.Row(w)
     if ok and low and (listed or 0) > 0 then r.buy, r.buyFrom = low, "ah" end
     local v = CW.Vendor(w.item)
     if v and (not r.buy or v <= r.buy) then r.buy, r.buyFrom = v, "vendor" end
-    r.craft = CW.Profit.CraftCost(w.item)
-    r.who, r.recipe = WR.Who(w.item)
+    local known
+    r.who, r.recipe, known = WR.Who(w.item, crafters)
+    r.craft = CW.Profit.CraftCost(w.item, r.who and known or nil)
   end
   if r.buy then r.cost, r.how = r.buy, "buy" end
   if r.craft and r.who and (not r.cost or r.craft < r.cost) then r.cost, r.how = r.craft, "craft" end
   if w.writ and mw.ForgeItems then
-    local items = mw.ForgeItems()
+    local items = forge or mw.ForgeItems()
     local e = items and items[w.writ]
     r.writPrice = type(e) == "table" and tonumber(e.typ) or nil
     r.writSold = mw.ForgeSold and mw.ForgeSold(w.writ) or nil
@@ -58,7 +64,10 @@ function WR.Rows()
   local mw = MW()
   if not (mw and mw.Writs and mw.Writs.All) then return {} end
   local out = {}
-  for _, w in ipairs(mw.Writs.All()) do out[#out + 1] = WR.Row(w) end
+  -- read once for the list, not once a writ (each is a copy of every character's recipes, or the Forge's whole table)
+  local crafters = CW.Profit.Crafters("guild")
+  local forge = mw.ForgeItems and mw.ForgeItems() or nil
+  for _, w in ipairs(mw.Writs.All()) do out[#out + 1] = WR.Row(w, crafters, forge) end
   table.sort(out, function(a, b)
     if (a.cost ~= nil) ~= (b.cost ~= nil) then return a.cost ~= nil end
     if a.cost and a.cost ~= b.cost then return a.cost < b.cost end
@@ -176,8 +185,6 @@ local function Set(fs, text, color) Kit.Fit(fs, text) fs.color = color Kit.Ink(f
 function WR.Render()
   if not wf then return end
   local list = wf.list or {}
-  local filled = 0
-  for _, r in ipairs(list) do if r.cost then filled = filled + 1 end end
   Kit.Fit(wf.sub, #list .. " writs, 1 each. Cheapest to fill first: green is the cheaper way.")
   for i, b in ipairs(wf.rows) do
     local r = list[i + WR.offset]

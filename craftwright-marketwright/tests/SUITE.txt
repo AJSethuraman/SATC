@@ -150,3 +150,6 @@ unit_fix_cwui_combat.lua
 unit_fix_cwui_misc.lua
 unit_fix_cwui_onhand.lua
 unit_fix_cwui_route.lua
+unit_fix_cwprofit_prices.lua
+unit_fix_cwprofit_timeoff.lua
+unit_fix_cwprofit_writs.lua

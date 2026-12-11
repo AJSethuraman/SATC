@@ -106,13 +106,14 @@ end
 -- "would be super cool if the tooltip on this would tell you how much it is to craft too ... just in the AH or
 -- inspecting it or something". Materials at what buying them costs (P.BuyPrice, as the crafts list prices them), the
 -- cheapest recipe for it, each made; against the lowest listing less the house's 5%, as the crafts list counts profit.
-function P.CraftCost(id)
+-- known (optional): { [spell] = true }, then only those recipes (the writ list's: the ones someone you know has).
+function P.CraftCost(id, known)
   local book = CW.Book and CW.Book.Known
   if not (book and book.Makers and book.Recipe) then return nil, false end
   local spells = book.Makers(id)
   local best
   for _, spell in ipairs(spells) do
-    local r = book.Recipe(spell)
+    local r = (not known or known[spell]) and book.Recipe(spell)
     local cost = r and r.reagents and #r.reagents > 0 and 0 or nil
     for i = 1, cost and #r.reagents or 0, 2 do
       local each = P.BuyPrice(r.reagents[i])
@@ -168,7 +169,8 @@ end
 -- Gyro-Shot at 49c that had sat at 9 to 10c the day before: "this is the kind of info that would be useful to be able
 -- to have the tooltip tell you with deterministic rules". The usual is Marketwright's (History: a 14-day average,
 -- a step a day), and only from 3 days or more.
--- nil, or { usual, days, times (the lowest over the usual), atUsual (profit each if it falls back to the usual),
+-- nil, or { usual, days, times (the lowest over the usual), atUsual (profit each if it falls back to the usual, less
+--           the deposits lost, as P.Hold counts it),
 --           test (crafts for P.TEST_HOURS of your share of sales), testUnits (the same, in items) }
 P.SPIKE, P.SPIKE_DAYS, P.TEST_HOURS = 2, 3, 3
 -- Also when its floor was just bought out and the price is still up (Marketwright's History.Reset): then the usual is
@@ -183,7 +185,7 @@ function P.Spike(row)
     if not bought then return nil end
     usual, days = bought.from, nil
   end
-  local s = { usual = usual, days = days, times = row.low / usual, atUsual = usual * 0.95 - (row.cost or 0), bought = bought }
+  local s = { usual = usual, days = days, times = row.low / usual, atUsual = usual * 0.95 - (row.cost or 0) - (row.depositLoss or 0), bought = bought }
   local per, makes = row.slice or row.perDay, math.max(1, row.makes or 1)
   if per and per > 0 then
     s.testUnits = math.max(1, math.ceil(per * P.TEST_HOURS / 24))
@@ -213,7 +215,9 @@ end
 -- P.SPIKE_DAYS of prices), less the house's 5% and the deposits lost. nil until it has the days. Returns {
 --   usual, days, over (the lowest is over its usual), hold (each makes this at the lower price; under 0: loses),
 --   holds (hold > 0), upside (each makes this much more while the price stays over its usual),
---   cheap = { { id, usual, each, under (0.2: 20% under) } } materials P.CHEAP or more under their own usual }.
+--   cheap = { { id, usual, each, under (0.2: 20% under) } } materials P.CHEAP or more under their own usual: only
+--     ones bought on the auction house at a price seen lately (one the row makes is priced at what making it costs,
+--     and an old price isn't one to buy at now) }.
 P.CHEAP = 0.15
 function P.Hold(row)
   local mw = MW()
@@ -228,7 +232,7 @@ function P.Hold(row)
   h.upside = over and (row.low - usual) * 0.95 or 0
   h.cheap = {}
   for _, m in ipairs(row.mats or {}) do
-    if m.each and not CW.Vendor(m.id) then
+    if m.from == "ah" and m.each and not CW.Vendor(m.id) then
       local okM, mu, _, _, md = pcall(mw.History.Get, m.id)
       if okM and mu and mu > 0 and (md or 0) >= P.SPIKE_DAYS and m.each <= mu * (1 - P.CHEAP) then
         h.cheap[#h.cheap + 1] = { id = m.id, usual = mu, each = m.each, under = 1 - m.each / mu }
@@ -323,14 +327,19 @@ end)
 -- What one of a material costs to buy: the auction house's typical price (the middle of the cheapest listings, what
 -- buying a few dozen costs), or a vendor's where one keeps it and that's no more; else its lowest, else Hammerprice's
 -- average. Returns price, where from ("vendor", "ah", "old"). Nightcrawlers sell for 36c on the auction house and 1s at
--- a vendor, Mild Spices for 19c and 2c.
+-- a vendor, Mild Spices for 19c and 2c. "old": Hammerprice's average, or an auction house price last seen too long ago
+-- to count as today's (CW.LiveUnit's "old", the 3 hours CW.Market holds a craft's own price to): still the price
+-- used, so the row keeps a cost, but not called the auction house's.
 function P.BuyPrice(id)
   local v = CW.Vendor(id)
   local mw = MW()
   if mw and mw.Item then
-    local ok, low, listed, typical = pcall(mw.Item, id)
+    local ok, low, listed, typical, at = pcall(mw.Item, id)
     local ah = ok and low and (listed or 0) > 0 and (typical or low) or nil
-    if ah and not (v and v <= ah) then return ah, "ah" end
+    if ah and not (v and v <= ah) then
+      if at and select(2, CW.LiveUnit(id)) == "old" then return ah, "old" end
+      return ah, "ah"
+    end
   end
   if v then return v, "vendor" end
   local u = CW.LiveUnit(id)
@@ -407,6 +416,8 @@ function P.Figures(spell, makers)
     spell = spell, item = r.item, skill = r.skill, makes = makes, low = m.lowest, listed = m.listed, lookAt = m.t, sell = sell, vendor = vendor,
     cost = cost / makes, mats = mats, unpriced = unpriced, perDay = perDay, hours = hours,
   }
+  -- a material at an old price (P.BuyPrice's "old"): the cost may be out of date
+  for _, x in ipairs(mats) do if x.from == "old" then f.stale = true end end
   -- SELLS from Marketwright's scans: whether it rests on thin evidence (Marketwright.SalesEvidence)
   local mwE = MW()
   if perDay and demandFrom == "scans" and mwE and mwE.SalesEvidence then
@@ -429,6 +440,13 @@ end
 --     not timed yet are left out (handsLeft says which); handsAbout: some of it isn't measured yet
 --   gph: A DAY over those hours; wait: days until what you'd list sells, at your share of the sales
 --   move: CW.Move.Of (draining, piling up, the price); turn: sales a day over what's listed on average
+-- Listings to put `units` of an item up: one for any number of something that stacks (Marketwright posts them in one,
+-- Marketwright/AH.lua Send), one each for things that don't.
+function P.Listings(item, units)
+  local stack = CW.StackSize and CW.StackSize(item) or 1
+  return (stack or 1) > 1 and 1 or math.ceil(units - 1e-9)
+end
+
 function P.Timing(f)
   local Tm = CW.Time
   local per = f.slice
@@ -475,9 +493,7 @@ function P.Timing(f)
   if buys > 0 then
     if buyEach then t.buy = buys * buyEach else left[#left + 1] = "buying" end
   end
-  -- listing: one for a stack of them, one each for things that don't stack
-  local stack = CW.StackSize and CW.StackSize(f.item) or 1
-  t.lists = (stack or 1) > 1 and 1 or math.ceil(per - 1e-9)
+  t.lists = P.Listings(f.item, per)
   local listEach = Tm.Click("list")
   if listEach then t.list = t.lists * listEach else left[#left + 1] = "listing" end
   local trip = Tm.Trip("ah")
@@ -884,8 +900,7 @@ function P.OnHand(scope)
       end
       c.onT = t
       if t then
-        local stack = CW.StackSize and CW.StackSize(f.item) or 1
-        local lists = (stack or 1) > 1 and math.ceil(k * makes / stack) or k * makes
+        local lists = P.Listings(f.item, k * makes)
         local listEach = Tm.Click("list")
         c.onHands = t + (listEach and lists * listEach or 0)
         c.onGph = c.onHands > 0 and c.onAdds / (c.onHands / 3600) or nil
