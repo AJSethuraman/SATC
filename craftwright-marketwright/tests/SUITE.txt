@@ -146,3 +146,7 @@ unit_fix_cwcore_plates.lua
 unit_fix_cwcore_speed.lua
 unit_fix_cwcore_switch.lua
 unit_fix_cwcore_target.lua
+unit_fix_cwui_combat.lua
+unit_fix_cwui_misc.lua
+unit_fix_cwui_onhand.lua
+unit_fix_cwui_route.lua

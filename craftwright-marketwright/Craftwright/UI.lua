@@ -130,6 +130,13 @@ local function ActionButton(parent)
     C_Timer.After(0.5, CW.Changed)
   end)
   b.use = use
+  -- the fight's over: the button waiting on it ("After combat") is drawn again
+  local regen = CreateFrame("Frame")
+  regen:RegisterEvent("PLAYER_REGEN_ENABLED")
+  regen:SetScript("OnEvent", function()
+    local db = CW.DB and CW.DB()
+    if not (db and db.off) then CW.Changed() end
+  end)
   function b:Set(a)
     self.action = a
     local kind = a.kind or "info"
@@ -141,8 +148,12 @@ local function ActionButton(parent)
       else
         self.use:Hide()
       end
+      self.useFor = a.useItem
     end
-    if a.useItem and fight and not self.use:IsShown() then
+    -- in combat the secure button stays as it was: not up for this item, or still up for another action (it would
+    -- take the click), the button waits
+    local up = self.use:IsShown()
+    if fight and ((a.useItem and not up) or (up and self.useFor ~= a.useItem)) then
       a = { kind = "info", label = a.label, sub = "After combat", icon = a.icon }
       self.action = a
       kind = "info"
@@ -803,7 +814,11 @@ local function BuildOpts()
     CW.DB().scale = v
     f:SetScale(v)
     opts:SetScale(v)
-    if sf then sf:SetScale(v) end
+    -- the other windows, open or not, by name: their locals are further down this file
+    for _, name in ipairs({ "CraftwrightPlanner", "CraftwrightMoney", "CraftwrightShop", "CraftwrightWrits" }) do
+      local w = _G[name]
+      if w then w:SetScale(v) end
+    end
     PlaceOpts()
     UI.SyncOpts()
   end)
@@ -1399,12 +1414,22 @@ local function RenderNow(c, y0)
   return y0 + y - 6
 end
 
+-- Whether the route's total leaves something out: the planner's own count (no price at all) or the money's (a count
+-- on a plan: fewer listed than needed).
+function UI.RouteUnpriced(plan)
+  local mo = plan and (plan.money or CW.PlanMoney(plan))
+  return plan ~= nil and ((plan.unpricedSteps or 0) > 0 or (mo and tonumber(mo.unpriced) or 0) > 0)
+end
+
 -- The route's total: what it costs in all after what its crafts bring back (or what it makes).
 function UI.RouteTotal(plan)
   local mo = plan and (plan.money or CW.PlanMoney(plan))
   local cost = mo and mo.net or 0
-  if cost < 0 then return "You make " .. CW.Money(-cost) end
-  return "Total to spend " .. CW.Money(cost)
+  -- a material with no price, or fewer listed than the route needs: the total is short by it, and says so here so
+  -- the mark is never the part cut from a line too wide
+  local gap = UI.RouteUnpriced(plan) and " + unpriced" or ""
+  if cost < 0 then return "You make " .. CW.Money(-cost) .. gap end
+  return "Total to spend " .. CW.Money(cost) .. gap
 end
 
 local function RenderRoute(top)
@@ -1425,10 +1450,9 @@ local function RenderRoute(top)
     if plan.stuck then tot[#tot + 1] = "stops at " .. plan.reached end
     local time = CW.Time and CW.Time.PlanText(CW.Time.PlanCached(plan))
     if time then tot[#tot + 1] = time end
-    if (plan.unpricedSteps or 0) > 0 then tot[#tot + 1] = plan.unpricedSteps .. " unpriced" end
     tot[#tot + 1] = plan.crafts .. " crafts"
   end
-  SetColor(routeF.total, plan and plan.stuck and T.warn or T.dim)
+  SetColor(routeF.total, plan and not plan.job and #steps > 0 and UI.RouteUnpriced(plan) and T.bad or (plan and plan.stuck and T.warn or T.dim))
   -- the total first, then whether it stops short, then the rest, as much as fits whole
   local text = table.concat(tot, "  ·  ")
   while #tot > 1 and Width(routeF.total, text) > routeF.total.boxW do
@@ -1445,11 +1469,12 @@ local function RenderRoute(top)
         r:ClearAllPoints()
         r:SetPoint("TOPLEFT", P, -28 - (i - 1) * ROW_H)
         local current = (i + routeOffset) == 1
-        r.mark:SetShown(current or CW.StepLearns(st)[1] ~= nil)
+        local learns = CW.StepLearns(st)[1] ~= nil
+        r.mark:SetShown(current or learns)
         Paint(r.mark, current and T.accent or T.warn)
         Paint(r.bg, T.panel, current and 1 or 0)
         r.icon:Set(CW.RecipeIcon(st.spell), T.diff[CW.K.Known.DifficultyAt(st.spell, st.from) or "trivial"])
-        SetColor(r.name, CW.StepLearns(st)[1] and T.warn or T.text)
+        SetColor(r.name, learns and T.warn or T.text)
         UI.Fit(r.name, CW.RecipeName(st.spell))
         UI.Fit(r.range, st.job and "to sell" or (st.from .. "-" .. st.to))
         UI.Fit(r.crafts, "x" .. math.ceil(st.crafts - 1e-9))
@@ -1986,9 +2011,10 @@ function UI.RenderPlanner()
         SetColor(r.spend, b.unpriced and T.bad or T.text)
         UI.Fit(r.spend, CW.Money(b.buy + b.learn))
         UI.Fit(r.back, b.back > 0 and CW.Money(b.back) or "-")
-        local net = b.net
+        -- to whole coppers before the sign: a step that breaks even is "0c", not "-0c"
+        local net = b.net < 0 and -math.floor(-b.net + 0.5) or math.floor(b.net + 0.5)
         SetColor(r.net, net < 0 and T.good or T.text)
-        UI.Fit(r.net, (net < 0 and "+" or "-") .. CW.Money(math.abs(net)))
+        UI.Fit(r.net, (net < 0 and "+" or (net > 0 and "-" or "")) .. CW.Money(math.abs(net)))
         r:Show()
       else
         r:Hide()
@@ -2247,10 +2273,13 @@ function UI.AskCount(row, anchor, forWho)
     K.go:SetLabel("Add")
   elseif row.onN then
     -- On hand: what the plan makes from what you hold
-    suggest = row.onN
+    -- onN counts crafts; the box, its cost line and the job count items
+    local makes = math.max(1, row.makes or 1)
+    local crafts = row.onN .. (row.onN == 1 and " craft" or " crafts")
+    suggest = row.onN * makes
     UI.Fit(K.title, "How many to make?")
     SetColor(K.hint, T.faint)
-    UI.Fit(K.hint, "From what you hold: " .. suggest .. (suggest == 1 and " craft" or " crafts"))
+    UI.Fit(K.hint, "From what you hold: " .. (makes > 1 and (suggest .. " (" .. crafts .. ")") or crafts))
     K.go:SetLabel("Make")
   else
     suggest = CW.Profit.MakeCount(row)
@@ -2393,7 +2422,7 @@ end
 
 local function MatFrom(m)
   if m.from == "vendor" then return "vendor" elseif m.from == "make" then return "you make it"
-  elseif m.from == "old" then return "an old average" end
+  elseif m.from == "old" then return "an old price" end
   return "AH"
 end
 
@@ -2713,7 +2742,9 @@ local function BuildMoney()
   mf.learnBtn:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     GameTooltip:SetText("Recipes to learn", 1, 1, 1)
-    Line("Crafts that would make money from recipes the crafters picked can learn now (their skill is up to it) and none of them knows: what learning one costs (LEARN), and how many days of sales pay it back. A guildmate's are the recipes their copy hasn't sent. Kept apart from what you can make today.", T.dim)
+    Line("Crafts that would make money from recipes the crafters picked can learn now (their skill is up to it) and none of them knows: what learning one costs (LEARN), and how many days of sales pay it back.", T.dim)
+    Line("A guildmate's are the recipes their copy hasn't sent.", T.dim)
+    Line("Kept apart from what you can make today.", T.dim)
     Line("Click a row to go and learn it (a guildmate's: who to tell).", T.accent)
     GameTooltip:Show()
   end)
@@ -2870,6 +2901,7 @@ local function BuildMoney()
       if t.hands > 0 then
         Double("Your time for it", (t.about and "est. " or "") .. CW.Time.Text(t.hands), T.text, T.text)
         Double("Gold an hour of that", CW.Money(t.adds / (t.hands / 3600)), T.text, T.good)
+        if t.about then Line("Est: cast times and map distance, until Craftwright has timed you.", T.dim) end
       end
       Line("At the lowest listings, less the 5% cut. The trip to the auction house isn't counted.", T.dim)
       GameTooltip:Show()
@@ -2884,7 +2916,7 @@ local function BuildMoney()
       Double("Your time for it", (t.about and "est. " or "") .. CW.Time.Text(t.hands), T.text, T.text)
       Double("Gold an hour of that", CW.Money(t.dayTimed / (t.hands / 3600)), T.text, T.good)
       if t.untimed > 0 then Line(t.untimed .. (t.untimed == 1 and " row isn't" or " rows aren't") .. " timed: its recipe's cast time isn't known yet.", T.dim) end
-      if t.about then Line("About: part of it is the game's cast time or a straight line on the map until Craftwright has timed you.", T.dim) end
+      if t.about then Line("Est: cast times and map distance, until Craftwright has timed you.", T.dim) end
     end
     if t.skipped > 0 then Line(t.skipped .. (t.skipped == 1 and " row has" or " rows have") .. " no sales figures yet: not counted.", T.dim) end
     if t.later > 0 then Line("Grey rows (you can't learn them yet) aren't counted.", T.dim) end
@@ -3268,7 +3300,9 @@ local profMenu
 function UI.ProfMenu()
   if profMenu and profMenu:IsShown() then profMenu:Hide() return end
   local skills, seen = {}, {}
-  for _, r in ipairs(mf.rows or {}) do
+  -- On hand keeps its crafts in its plan, not in mf.rows
+  local src = CW.DB().moneyOnHand and mf.plan and mf.plan.crafts or mf.rows or {}
+  for _, r in ipairs(src) do
     if r.skill and not seen[r.skill] then seen[r.skill] = true skills[#skills + 1] = r.skill end
   end
   table.sort(skills)
