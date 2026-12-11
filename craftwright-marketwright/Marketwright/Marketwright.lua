@@ -1736,8 +1736,12 @@ end
 
 -- The full scan goes first. The owner, 6 Dec 2026: "i would prefer a scan to go through than sweeps". While one is
 -- due (auto scan on, the game allows it) or asked for and its list not in yet, sweeps and background searches wait.
+-- Only the first ask is waited on: once the server has left one unanswered (it happens: no list comes, sometimes after
+-- "Internal auction error"), the next asks go between sweeps instead of holding everything for 90 s each. The owner,
+-- 11 Dec 2026: "the last couple times i opened AH the MW scan just hung".
 function MW.ScanFirst()
   if not (S.ahOpen and MW.On()) or S.reading or S.listWaiting then return false end
+  if S.unanswered then return false end
   if S.asked and GetTime() - S.asked < MW.SCAN_ANSWER then return true end
   if not (DB and DB.autoScan) or (S.listAt and GetTime() - S.listAt < 120) then return false end
   return (MW.CanScan())

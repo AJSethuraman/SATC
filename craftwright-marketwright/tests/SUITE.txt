@@ -156,3 +156,4 @@ unit_fix_cwprofit_writs.lua
 unit_fix_cworders_fill_price_writs.lua
 unit_fix_cwbook_check.lua
 unit_fix_cwbook_trainers.lua
+unit_scan_unanswered.lua
