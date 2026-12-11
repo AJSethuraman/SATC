@@ -153,3 +153,4 @@ unit_fix_cwui_route.lua
 unit_fix_cwprofit_prices.lua
 unit_fix_cwprofit_timeoff.lua
 unit_fix_cwprofit_writs.lua
+unit_fix_cworders_fill_price_writs.lua

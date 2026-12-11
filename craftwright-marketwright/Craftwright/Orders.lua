@@ -18,7 +18,9 @@
 --                                   under "For your crates" and "For your writs": { { id, n, head } }
 --   Craftwright.Orders.Show()       the panel (/cw orders); it shows itself when you carry a crate or a writ
 -- With auto on (CraftwrightDB.ordersAuto, the default), a writ's quest is accepted when you use it, and handed in when
--- you talk to its customer with the item: completed, and its reward taken when there's no choice to make.
+-- you talk to its customer with the item: completed, and its reward taken when there's no choice to make. Not with
+-- Craftwright off (/cw off). What's done today and a crate part filled are kept for each character
+-- (CraftwrightDB.writDone and orderFill, by CW.Char()).
 local _, CW = ...
 local O = {}
 CW.Orders = O
@@ -121,7 +123,7 @@ function O.MyRecipe(id)
   local P = CW.Profit
   if not (K and K.Makers and K.Recipe and P and P.Crafters and P.BuyPrice) then return nil end
   local me
-  for _, c in ipairs(P.Crafters("guild")) do if c.me then me = c break end end
+  for _, c in ipairs(P.Crafters("me")) do if c.me then me = c break end end   -- yours only: the guild's list isn't built
   if not (me and me.known) then return nil end
   local best
   for _, sp in ipairs(K.Makers(id)) do
@@ -144,37 +146,87 @@ end
 
 -- What `n` more of an item cost the cheapest way you can get them: { cost, how ("ah", "vendor", "craft"), recipe },
 -- or nil with no price. Buying is Craftwright's own figure (the auction house's listings, or a vendor's price);
--- crafting is a recipe of yours, its materials bought.
+-- crafting is a recipe of yours, its materials bought. With fewer than `n` listed (BuyCost's second answer; nil is
+-- not known, taken as enough) the buy doesn't cover it: { how = "ah", few = true, listed, cost (of those listed
+-- only) }, the last resort, behind a craft and behind anything that is covered.
 function O.Cost(id, n)
   if n <= 0 then return { cost = 0, how = "have" } end
   local best
-  local cost = CW.BuyCost and CW.BuyCost(id, n)
-  if cost then best = { cost = cost, how = CW.Vendor(id) and "vendor" or "ah" } end
+  local cost, listed
+  if CW.BuyCost then cost, listed = CW.BuyCost(id, n) end
+  local few = listed ~= nil and listed < n
+  if cost then best = { cost = cost, how = CW.Vendor(id) and "vendor" or "ah", few = few or nil, listed = few and listed or nil } end
   local rc = O.MyRecipe(id)
   if rc then
     local crafts = math.ceil(n / rc.makes)
     local c = rc.each * rc.makes * crafts
-    if not best or c < best.cost then best = { cost = c, how = "craft", recipe = rc, crafts = crafts } end
+    if not best or best.few or c < best.cost then best = { cost = c, how = "craft", recipe = rc, crafts = crafts } end
   end
   return best
 end
 
--- A writ handed in: when it can be done again (server time), or nil. Each writ once a day, till the daily reset.
-function O.DoneUntil(title)
+-- What's kept for this character alone (CraftwrightDB is the whole account's): DB[key][CW.Char()]. An older copy
+-- kept one for the account (orderFill = { crate, id, placed }, writDone[title] = when): that's passed over, and
+-- dropped on the next write. Core's FoldNames moves both when Marketwright learns this character's full name.
+local function Mine(key, set)
   local d = DB()
-  local t = d and d.writDone and d.writDone[title]
-  if t and t > (GetServerTime and GetServerTime() or time()) then return t end
+  if not d then return nil end
+  local all = d[key]
+  if type(all) ~= "table" or all.crate ~= nil then
+    if set == nil then return nil end
+    all = {}
+    d[key] = all
+  end
+  local who = CW.Char()
+  if set ~= nil then
+    all[who] = set or nil
+    if not next(all) then d[key] = nil end
+    return set or nil
+  end
+  local v = all[who]
+  return type(v) == "table" and v or nil
+end
+for _, key in ipairs({ "writDone", "orderFill" }) do
+  local has = false
+  for _, k in ipairs(CW.BY_CHAR or {}) do if k == key then has = true end end
+  if CW.BY_CHAR and not has then CW.BY_CHAR[#CW.BY_CHAR + 1] = key end
+end
+
+-- The item a writ's quest or item is for, from its title: its number. Marketwright's list by the writ's wording,
+-- else by the item's own name (the two don't always agree: Marketwright/Writs.lua). nil when it's not on the list.
+local function WritItem(title)
+  local want = WritWants(title)
+  local mw = MW()
+  local W = mw and mw.Writs
+  if not (want and W and W.ITEM) then return nil end
+  if W.ITEM[want] then return W.ITEM[want] end
+  for _, e in ipairs(W.LIST or {}) do
+    if CW.ItemName(e[2]) == want then return e[2] end
+  end
   return nil
 end
 
--- A writ's quest in your log now.
-function O.Accepted(title)
+-- A writ handed in by this character: when it can be done again (server time), or nil. Each writ once a day, till
+-- the daily reset. Kept under the number of the item it wants (`id`, or found from the title), so a quest worded
+-- otherwise than its writ is the same writ; under the title when it's not on Marketwright's list.
+function O.DoneUntil(title, id)
+  local mine = Mine("writDone")
+  local t = mine and mine[id or WritItem(title) or title]
+  if type(t) == "number" and t > (GetServerTime and GetServerTime() or time()) then return t end
+  return nil
+end
+
+-- A writ's quest in your log now: by its title, or a quest for the same item (`id`) worded otherwise.
+function O.Accepted(title, id)
   local Q = C_QuestLog
   if not (Q and Q.GetNumQuestLogEntries and Q.GetInfo) then return false end
   local ok, n = pcall(Q.GetNumQuestLogEntries)
   for i = 1, (ok and tonumber(n) or 0) do
     local ok2, info = pcall(Q.GetInfo, i)
-    if ok2 and info and not info.isHeader and info.title == title then return true end
+    if ok2 and info and not info.isHeader then
+      if info.title == title then return true end
+      if id and info.title ~= nil and WritItem(info.title) == id then return true end
+    end
   end
   return false
 end
@@ -202,7 +254,9 @@ local function Have(id, bags)
 end
 
 -- The bundle for a crate: one you hold, else the cheapest to get. `work` is what you hold not yet given to another
--- row. A crate part filled (DB.orderFill) stays with the bundle it started on.
+-- row. A crate part filled (this character's orderFill) stays with the bundle it started on. A bundle the auction
+-- house can't cover (fewer listed than are short) comes after every one that can be got, whatever those few cost;
+-- one with no price at all comes last.
 local function Choose(def, work, part)
   local best
   for _, b in ipairs(def.bundles) do
@@ -211,16 +265,21 @@ local function Choose(def, work, part)
       local short = math.max(0, need - (work[b.id] or 0))
       local c = O.Cost(b.id, short)   -- nothing short costs nothing, so a bundle you hold comes first
       local cost = c and c.cost or math.huge
-      if not best or cost < best.cost then best = { b = b, need = need, short = short, cost = cost, c = c } end
+      local rank = (not c and 2) or (c.few and 1) or 0
+      if not best or rank < best.rank or (rank == best.rank and cost < best.cost) then
+        best = { b = b, need = need, short = short, cost = cost, c = c, rank = rank }
+      end
     end
   end
   return best
 end
 
 -- { rows, buys, bags }. A row: { kind ("crate", "writ"), name, at (its bag slot), id (what goes in), item (its name),
--- qty (to put in), short (to get), cost (of the short, the cheapest way; nil with no price), how ("ah", "vendor",
--- "craft"), recipe and crafts (how = "craft"), favor, part (a crate part filled), done (a writ handed in today),
--- accepted }. buys: { [id] = n } to buy at the auction house: what's short, or a craft's materials.
+-- qty (to put in), short (to get), cost (of the short, the cheapest way; nil with no price, or with too few listed:
+-- few), how ("ah", "vendor", "craft"; nil with no price), recipe and crafts (how = "craft"), favor, part (a crate
+-- part filled), done (a writ handed in today), accepted, away (of qty, how many aren't in your bags though you hold
+-- them: bank or mailbox) }. buys: { [id] = n } to buy at the auction house: what's short (priced or not: the list
+-- there searches for it), or a craft's materials.
 -- reserve: { [id] = n } of what you hold that's spoken for already (the route's materials, on the auction house list).
 function O.Plan(bags, reserve)
   bags = bags or O.Bags()
@@ -243,8 +302,15 @@ function O.Plan(bags, reserve)
     local id = row.id
     Avail(id)
     work[id] = math.max(0, work[id] - (row.qty - row.short))
-    if row.short <= 0 or not c then return end
-    if c.how == "ah" then Buy(id, row.short)
+    if row.short <= 0 then
+      if not row.done then
+        local away = math.min(row.qty, row.qty - (bags.count[id] or 0))
+        if away > 0 then row.away = away end
+      end
+      return
+    end
+    -- no price (never seen listed, none listed now): on the list all the same, so a search there prices it
+    if not c or c.how == "ah" then Buy(id, row.short)
     elseif c.how == "craft" then
       local r = c.recipe
       for i = 1, #r.reagents, 2 do
@@ -255,7 +321,7 @@ function O.Plan(bags, reserve)
       end
     end
   end
-  local part = DB() and DB().orderFill
+  local part = Mine("orderFill")
   local partUsed = false
   for _, at in ipairs(bags.crates) do
     local def = O.CRATES[at.name]
@@ -265,23 +331,24 @@ function O.Plan(bags, reserve)
     local best = Choose(def, work, p) or (p and Choose(def, work, nil))
     if best then
       local row = { kind = "crate", name = at.name, at = at, id = best.b.id, item = best.b.item, qty = best.need,
-                    full = best.b.qty, short = best.short, cost = best.cost < math.huge and best.cost or nil,
+                    full = best.b.qty, short = best.short,
+                    cost = (best.cost < math.huge and not (best.c and best.c.few)) and best.cost or nil,
                     how = best.c and best.c.how, recipe = best.c and best.c.recipe, crafts = best.c and best.c.crafts,
-                    favor = def.favor, part = p ~= nil }
+                    few = best.c and best.c.few or nil, favor = def.favor, part = p ~= nil }
       Take(row, best.c)
       rows[#rows + 1] = row
     end
   end
   for _, at in ipairs(bags.writs) do
     local id, qty, want = Wanted(at)
-    local done = O.DoneUntil(at.name)
+    local done = O.DoneUntil(at.name, id)
     local row = { kind = "writ", name = at.name, at = at, id = id, item = want, qty = qty, short = 0,
-                  done = done ~= nil, accepted = O.Accepted(at.name) }
+                  done = done ~= nil, accepted = O.Accepted(at.name, id) }
     if not done and id then
       row.short = math.max(0, qty - Avail(id))
       local c = O.Cost(id, row.short)
-      row.cost, row.how = c and c.cost, c and c.how
-      row.recipe, row.crafts = c and c.recipe, c and c.crafts
+      row.cost, row.how = c and not c.few and c.cost or nil, c and c.how
+      row.recipe, row.crafts, row.few = c and c.recipe, c and c.crafts, c and c.few or nil
       Take(row, c)
     end
     rows[#rows + 1] = row
@@ -313,6 +380,8 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- One press a step
 
+local USE = "/use [nocombat] %d %d"
+
 local function ProfOpen(skill)
   local S = CW.S
   return S and S.ctx and S.ctx.prof and S.openSkill == skill or false
@@ -320,7 +389,9 @@ end
 
 -- The next press: a crate you can fill (the crate, then a stack of what goes in); a writ's item to craft, its
 -- materials in your bags; a Sealed Writ to open; a writ to accept. nil when there's nothing to press for. A crate part
--- filled goes first. Buying is on Craftwright's own list at the auction house.
+-- filled goes first. Buying is on Craftwright's own list at the auction house. Every use line is [nocombat]: the
+-- macro names bag slots and can't be changed in a fight, so a press then does nothing rather than use whatever has
+-- moved into those slots.
 function O.Next(rows, bags)
   if not rows then
     local _
@@ -340,7 +411,7 @@ function O.Next(rows, bags)
       for _, s in ipairs(stacks) do if s.count >= r.qty then pick = s end end
       return { kind = "fill", row = r, stack = pick, label = "Fill " .. r.name:gsub("^Waylaid Crate: ", ""),
                sub = math.min(pick.count, r.qty) .. " " .. r.item .. " of " .. r.qty,
-               macro = ("/use %d %d\n/use %d %d"):format(r.at.bag, r.at.slot, pick.bag, pick.slot) }
+               macro = (USE .. "\n" .. USE):format(r.at.bag, r.at.slot, pick.bag, pick.slot) }
     end
   end
   -- a craft, its materials in your bags
@@ -362,48 +433,73 @@ function O.Next(rows, bags)
     end
   end
   local s = bags.sealed[1]
-  if s then return { kind = "open", label = "Open " .. s.name, macro = ("/use %d %d"):format(s.bag, s.slot) } end
+  if s then return { kind = "open", label = "Open " .. s.name, macro = USE:format(s.bag, s.slot) } end
   for _, r in ipairs(rows) do
     if r.kind == "writ" and not r.done and not r.accepted then
-      return { kind = "accept", row = r, label = "Accept " .. (r.item or r.name), macro = ("/use %d %d"):format(r.at.bag, r.at.slot) }
+      return { kind = "accept", row = r, label = "Accept " .. (r.item or r.name), macro = USE:format(r.at.bag, r.at.slot) }
     end
   end
   return nil
 end
 
 -- After a Fill press: how many of the stack left your bags. A crate takes a bundle in stacks, so one part filled is
--- kept (DB.orderFill = { crate, id, placed }) until it's full or gone.
+-- kept for this character (DB.orderFill[CW.Char()] = { crate, id, placed }) until it's full or gone.
 function O.Filled(crate, id, full, before)
   local d = DB()
   if not d then return 0 end
   local used = before - (CW.Count and CW.Count(id) or 0)
   if used <= 0 then return 0 end
-  local p = d.orderFill
-  if p and p.crate == crate and p.id == id then p.placed = p.placed + used
-  else d.orderFill = { crate = crate, id = id, placed = used } end
-  if d.orderFill.placed >= full then d.orderFill = nil end
+  local p = Mine("orderFill")
+  if p and p.crate == crate and p.id == id then p.placed = (p.placed or 0) + used
+  else p = Mine("orderFill", { crate = crate, id = id, placed = used }) end
+  if p.placed >= full then Mine("orderFill", false) end
   CW.Log("orders: %d x %d into %s", used, id, crate)
   return used
 end
 
--- A crate part filled that's gone from your bags (handed in, sold) is forgotten.
+-- A crate of this character's part filled that's gone from its bags (handed in, sold) is forgotten. Another
+-- character's is left alone.
 function O.Forget(bags)
-  local d = DB()
-  local p = d and d.orderFill
+  local p = Mine("orderFill")
   if not p then return end
   for _, at in ipairs((bags or O.Bags()).crates) do if at.name == p.crate then return end end
-  d.orderFill = nil
+  Mine("orderFill", false)
+end
+
+-- A Fill press, once for each press of yours. The game runs the button's PostClick for the press and again for the
+-- release (it's registered for both), and the stack leaves your bags a moment later, so: one count, 1.5 seconds
+-- after the last press, of what left since before the first. A press for another crate or item counts the one
+-- waiting first.
+local pending
+local function Settle()
+  local p = pending
+  pending = nil
+  if p then O.Filled(p.crate, p.id, p.full, p.before) end
+end
+function O.Pressed(row)
+  if pending and (pending.crate ~= row.name or pending.id ~= row.id) then Settle() end
+  pending = pending or { crate = row.name, id = row.id, full = row.full, before = CW.Count and CW.Count(row.id) or 0 }
+  local mine = {}
+  pending.token = mine
+  C_Timer.After(1.5, function()
+    if not (pending and pending.token == mine) then return end   -- a later press counts it
+    Settle()
+    O.Update()
+  end)
 end
 
 ---------------------------------------------------------------------------------------------------------------------
 -- Writs' quests: accepted, completed and handed in for you (auto, on unless CraftwrightDB.ordersAuto is false)
 
 function O.Auto()
+  if CW.On and not CW.On() then return false end   -- /cw off: nothing runs on its own
   local d = DB()
   return not (d and d.ordersAuto == false)
 end
 
-local lastTitle
+-- The writ whose reward window was last open (its title, and its quest's number when the game gives it): what a
+-- hand-in is taken for when the quest's title can't be read once it has left the log.
+local lastTitle, lastID
 local function Title() local ok, t = pcall(GetTitleText) return ok and t or nil end
 
 O.events = {
@@ -420,8 +516,11 @@ O.events = {
   -- the reward: taken when there's none to choose
   QUEST_COMPLETE = function()
     local t = Title()
+    lastTitle, lastID = nil, nil   -- another quest's reward window: the writ's wasn't taken
     if not (WritWants(t) and GetQuestReward) then return end
     lastTitle = t
+    local okI, qid = pcall(function() return GetQuestID and GetQuestID() end)
+    lastID = okI and tonumber(qid) and tonumber(qid) > 0 and tonumber(qid) or nil
     local choices = GetNumQuestChoices and GetNumQuestChoices() or 0
     if O.Auto() and choices <= 1 then GetQuestReward(choices) end
   end,
@@ -440,21 +539,26 @@ O.events = {
       if WritWants(t) and done then SelectActiveQuest(i) return end
     end
   end,
-  -- handed in: done till the daily reset
+  -- handed in: done till the daily reset, for this character (kept with Craftwright off too: it's your hand-in).
+  -- A title that can't be read is taken for the writ whose reward window was open, and only then: a quest known to
+  -- be another, or with another number, isn't the writ.
   QUEST_TURNED_IN = function(questID)
     local t
     if C_QuestLog and C_QuestLog.GetTitleForQuestID then
       local ok, v = pcall(C_QuestLog.GetTitleForQuestID, questID)
-      if ok then t = v end
+      if ok and type(v) == "string" and v ~= "" then t = v end
     end
-    t = WritWants(t) and t or lastTitle
-    lastTitle = nil
+    if t == nil and lastTitle and (lastID == nil or lastID == questID) then t = lastTitle end
+    lastTitle, lastID = nil, nil
     if not WritWants(t) then return end
-    local d = DB()
-    if not d then return end
+    if not DB() then return end
+    local now = GetServerTime and GetServerTime() or time()
     local left = GetQuestResetTime and GetQuestResetTime() or 86400
-    d.writDone = d.writDone or {}
-    d.writDone[t] = (GetServerTime and GetServerTime() or time()) + left
+    local mine = Mine("writDone") or Mine("writDone", {})
+    for k, v in pairs(mine) do if type(v) ~= "number" or v <= now then mine[k] = nil end end   -- past the reset
+    local all = DB().writDone
+    for k, v in pairs(all) do if type(v) ~= "table" then all[k] = nil end end   -- an older copy's, for the account
+    mine[WritItem(t) or t] = now + left
     CW.Log("orders: handed in %s", t)
   end,
 }
@@ -462,10 +566,20 @@ O.events = {
 local ev = CreateFrame("Frame")
 for e in pairs(O.events) do ev:RegisterEvent(e) end
 ev:RegisterEvent("BAG_UPDATE_DELAYED")
+-- the press can't be redrawn in combat (O.Update): its label says so going in, and it's redrawn coming out
+ev:RegisterEvent("PLAYER_REGEN_DISABLED")
+ev:RegisterEvent("PLAYER_REGEN_ENABLED")
 ev:SetScript("OnEvent", function(_, e, ...)
+  if e == "PLAYER_REGEN_DISABLED" then
+    if O.Fight then O.Fight() end
+    return
+  end
   if O.events[e] then
     local ok, err = pcall(O.events[e], ...)
     if not ok then CW.Log("orders %s: %s", e, tostring(err)) end
+  end
+  if e == "PLAYER_REGEN_ENABLED" and InCombatLockdown and InCombatLockdown() then
+    C_Timer.After(0, function() if O.Update then O.Update() end end)   -- still locked as the event runs
   end
   if O.Update then O.Update() end
 end)
@@ -480,7 +594,8 @@ local pf
 local function Money(c) return CW.Money(math.floor(c + 0.5)) end
 
 -- The panel's lines: a title ("2 crates, 1 writ"), what to get and where, and what's done today.
--- "Auction house: 8 Thorium Bar, est. 4s" / "Auction house: 3 items, est. 9s 20c" / "Vendor: 1 item" / "Craft: 1".
+-- "Auction house: 8 Thorium Bar, est. 4s" / "Auction house: 3 items, est. 9s 20c" / "Vendor: 1 item" / "Craft: 1" /
+-- "Bank or mail: 12 Thorium Bar" (held, not in your bags). "est." only when every item is priced for all of it.
 function O.Lines(rows, buys)
   local crates, writs, done = 0, 0, 0
   for _, r in ipairs(rows) do
@@ -495,13 +610,18 @@ function O.Lines(rows, buys)
   for id, n in pairs(buys or {}) do
     ah = ah + 1
     one = n .. " " .. CW.ItemName(id)
-    local c = CW.BuyCost and CW.BuyCost(id, n)
-    if c then total = total + c else priced = false end
+    local c, listed
+    if CW.BuyCost then c, listed = CW.BuyCost(id, n) end
+    if c and not (listed and listed < n) then total = total + c else priced = false end
   end
-  local vendor, craft = 0, 0
+  local vendor, craft, away, awayOne = 0, 0, 0, nil
   for _, r in ipairs(rows) do
     if (r.short or 0) > 0 and not r.done then
       if r.how == "vendor" then vendor = vendor + 1 elseif r.how == "craft" then craft = craft + 1 end
+    end
+    if r.away then
+      away = away + 1
+      awayOne = r.away .. " " .. (r.item or CW.ItemName(r.id))
     end
   end
   local get = {}
@@ -511,6 +631,7 @@ function O.Lines(rows, buys)
   end
   if vendor > 0 then get[#get + 1] = "Vendor: " .. vendor .. (vendor == 1 and " item" or " items") end
   if craft > 0 then get[#get + 1] = "Craft: " .. craft end
+  if away > 0 then get[#get + 1] = "Bank or mail: " .. (away == 1 and awayOne or (away .. " items")) end
   local line = #get > 0 and table.concat(get, ". ") or "Nothing to get."
   return title, line, done > 0 and (done .. " done today.") or nil
 end
@@ -588,9 +709,7 @@ local function Build()
   b:SetAttribute("type", "macro")
   b:HookScript("PostClick", function(self)
     local nx = self.next
-    if not (nx and nx.kind == "fill") then return end
-    local r, before = nx.row, CW.Count and CW.Count(nx.row.id) or 0
-    C_Timer.After(1.5, function() O.Filled(r.name, r.id, r.full, before) O.Update() end)
+    if nx and nx.kind == "fill" then O.Pressed(nx.row) end
   end)
   pf.press = b
 end
@@ -600,11 +719,16 @@ function O.Update()
   if InCombatLockdown and InCombatLockdown() then return end
   local d = DB()
   if not (d and CW.ready) then return end
+  -- off or hidden: no plan on every bag change, only a crate part filled looked for while one is kept
+  if (CW.On and not CW.On()) or d.ordersHidden then
+    if pf then pf:Hide() end
+    if Mine("orderFill") then O.Forget() end
+    return
+  end
   local rows, buys, bags = O.Plan()
   O.Forget(bags)
   local nx = O.Next(rows, bags)
-  local off = CW.On and not CW.On()
-  if off or d.ordersHidden or (#rows == 0 and not nx) then if pf then pf:Hide() end return end
+  if #rows == 0 and not nx then if pf then pf:Hide() end return end
   if not pf then Build() end
   if not pf then return end
   local title, buy, wait = O.Lines(rows, buys)
@@ -622,9 +746,15 @@ function O.Update()
   pf:Show()
 end
 
+-- Going into combat: the press does nothing till it's over (its use lines are [nocombat]), and says so.
+function O.Fight()
+  if pf and pf:IsShown() and pf.press:IsShown() then pf.show:SetLabel("After combat") end
+end
+
 function O.Show()
   local d = DB()
   if d then d.ordersHidden = nil end
+  if CW.On and not CW.On() then CW.Msg(CW.OFF_SAY or "Craftwright is off. /cw on to turn it on.", "warn") return end
   O.Update()
   if not pf or not pf:IsShown() then CW.Msg("No crates or writs in your bags.", "warn") end
 end

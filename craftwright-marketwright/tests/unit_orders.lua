@@ -109,7 +109,7 @@ C_Item.GetItemNameByID, C_Item.GetItemInfo = GN, GI
 
 -- the next press: nothing to fill yet, so accept the writ (using it starts its quest)
 local nx = O.Next()
-check(nx and nx.kind == "accept" and nx.macro:find("^/use %d+ %d+$"), "accept the writ (got " .. tostring(nx and nx.kind) .. ")")
+check(nx and nx.kind == "accept" and nx.macro:find("^/use %[nocombat%] %d+ %d+$"), "accept the writ (got " .. tostring(nx and nx.kind) .. ")")
 -- a sealed writ to open comes before it
 AddItem(900002, 1)
 nx = O.Next()
@@ -147,28 +147,30 @@ KNOW = false
 -- the 8 bought: fill it, the crate and then the stack of 20
 AddItem(12359, 8)
 nx = O.Next()
-check(nx and nx.kind == "fill" and nx.label == "Fill Artisan Ingots" and nx.macro:find("^/use %d+ %d+\n/use %d+ %d+$"),
+check(nx and nx.kind == "fill" and nx.label == "Fill Artisan Ingots" and nx.macro:find("^/use %[nocombat%] %d+ %d+\n/use %[nocombat%] %d+ %d+$"),
   "fill the crate (got " .. tostring(nx and nx.label) .. ")")
-local cb, cs = nx.macro:match("^/use (%d+) (%d+)")
-local sb, ss = nx.macro:match("\n/use (%d+) (%d+)$")
+-- each use line refuses in combat: the slots can't be redrawn then
+local cb, cs = nx.macro:match("^/use %[nocombat%] (%d+) (%d+)")
+local sb, ss = nx.macro:match("\n/use %[nocombat%] (%d+) (%d+)$")
 check(BAGS[tonumber(cb)][tonumber(cs)].itemID == 900001 and BAGS[tonumber(sb)][tonumber(ss)].itemID == 12359, "the crate's slot, then the bars'")
 
--- a stack goes in: what left your bags is kept, and the crate stays with that bundle till it's full
+-- a stack goes in: what left your bags is kept (for this character), and the crate stays with that bundle till it's full
+local function Fill() local f = CraftwrightDB.orderFill return f and f[CW.Char()] end
 RemoveItem(12359, 20)
 AddItem(12359, 12)
 O.Filled("Waylaid Crate: Artisan Ingots", 12359, 20, 20)
-check(CraftwrightDB.orderFill and CraftwrightDB.orderFill.placed == 8, "8 went in")
+check(Fill() and Fill().placed == 8, "8 went in")
 AddItem(6037, 10)   -- a full Truesilver bundle, but the crate's on Thorium
 rows = O.Plan()
 check(rows[1].id == 12359 and rows[1].qty == 12 and rows[1].short == 0 and rows[1].part, "part filled: 12 more Thorium, held")
 O.Filled("Waylaid Crate: Artisan Ingots", 12359, 20, 24)
-check(CraftwrightDB.orderFill == nil, "full: forgotten")
-CraftwrightDB.orderFill = { crate = "Waylaid Crate: Artisan Ingots", id = 12359, placed = 4 }
+check(Fill() == nil, "full: forgotten")
+CraftwrightDB.orderFill = { [CW.Char()] = { crate = "Waylaid Crate: Artisan Ingots", id = 12359, placed = 4 } }
 O.Forget()
-check(CraftwrightDB.orderFill ~= nil, "the crate still in your bags: kept")
+check(Fill() ~= nil, "the crate still in your bags: kept")
 RemoveItem(900001, 1)
 O.Forget()
-check(CraftwrightDB.orderFill == nil, "the crate gone from your bags: forgotten")
+check(Fill() == nil, "the crate gone from your bags: forgotten")
 
 -- writs' quests, for you
 local CALLS = {}
