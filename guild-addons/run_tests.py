@@ -3,6 +3,7 @@
 
     python guild-addons/run_tests.py                  all of them
     python guild-addons/run_tests.py marketwright     only the folders whose name contains the word
+    python guild-addons/run_tests.py "Service Inviter"   the title works too; spaces and hyphens don't matter
 
 Needs: pip install lupa pytest. Exit code 1 if any add-on fails.
 The list is guild-addons/addons.json; a new add-on is added there. The list's own checks always run too.
@@ -15,11 +16,16 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from addons import ADDONS, REPO  # noqa: E402
 
 
+def _plain(s):
+    return s.lower().replace(" ", "").replace("-", "")
+
+
 def main(argv):
-    words = [w.lower() for w in argv]
+    words = [_plain(w) for w in argv]
     folders = []
     for a in ADDONS:
-        if a.tests not in folders and (not words or any(w in (a.tests + " " + a.name).lower() for w in words)):
+        known = [_plain(a.tests), _plain(a.name), _plain(a.title)]
+        if a.tests not in folders and (not argv or any(w and w in k for w in words for k in known)):
             folders.append(a.tests)
     if not folders:
         sys.exit("no add-on matches " + " ".join(argv))
@@ -34,6 +40,10 @@ def main(argv):
         summary = [l for l in r.stdout.splitlines() if " passed" in l or " failed" in l or " error" in l]
         if r.returncode != 0:
             print("\n".join(l for l in r.stdout.splitlines() if l.startswith(("FAILED", "ERROR", "E "))))
+        if r.returncode != 0 and not summary:
+            # pytest never got to its summary (not installed, a usage error, a crash): show what it did say
+            for stream in (r.stdout, r.stderr):
+                print("\n".join("   | " + l for l in (stream or "").splitlines()[-15:] if l.strip()))
         print("   " + (summary[-1] if summary else "no summary (exit %d)" % r.returncode))
         results.append((folder, r.returncode))
     bad = [f for f, code in results if code != 0]

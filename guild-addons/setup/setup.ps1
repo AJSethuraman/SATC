@@ -5,7 +5,11 @@ $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $tailscale = 'C:\Program Files\Tailscale\tailscale.exe'
 
+# Windows PowerShell 5.1 under 'Stop' ends the script when a program writes to its error stream while that stream is
+# redirected (2>`$null). So the functions that run a program quietly turn 'Stop' off for themselves (the setting is
+# theirs alone and ends with them) and judge by the exit code and what was printed.
 function Find-Python {
+    $ErrorActionPreference = 'Continue'
     foreach ($v in '313', '312', '311', '310') {
         $p = Join-Path $env:LOCALAPPDATA "Programs\Python\Python$v\python.exe"
         if (Test-Path $p) { return $p }
@@ -46,6 +50,7 @@ if (-not (Test-Path $tailscale)) {
     if (-not (Test-Path $tailscale)) { Write-Host '  Tailscale still not found. Run Setup again.'; exit 1 }
 }
 function Get-TailscaleState {
+    $ErrorActionPreference = 'Continue'
     try { return ((& $tailscale status --json 2>$null) | Out-String | ConvertFrom-Json).BackendState } catch { return '' }
 }
 $state = Get-TailscaleState

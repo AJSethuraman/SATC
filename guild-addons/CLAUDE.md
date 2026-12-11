@@ -17,6 +17,7 @@ Gauntlet (`fps-addon/`) and Dread (`dread-addon/`) are **not** part of this. The
 | Craftwright | `craftwright-marketwright/Craftwright` | `craftwright-marketwright` | `/cw` | same, and `docs/redesign-handoff.md` |
 | DezzStreak | `dezzstreak/DezzStreak` | `dezzstreak` | `/dezz` | `dezzstreak/HANDOFF.md` |
 | Service Inviter | `service-inviter/ServiceInviter` | `service-inviter` | `/si` | `service-inviter/HANDOVER.md`, `docs/DESIGN.md` |
+| All At Once | `all-at-once/AllAtOnce` | `all-at-once` | `/allatonce` | `all-at-once/CLAUDE.md`, `all-at-once/README.md` |
 
 Each add-on's own notes hold its hard-won gotchas (the lone `|` that silently drops a chat line, the 200-local
 limit, protected frames in combat, Marketwright's guild-sharing format that older copies still speak). Read the
