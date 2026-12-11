@@ -666,9 +666,65 @@ function DezzStreak_PName()
     return n
 end
 
-local function Expand(text, victim, entry)
-    if not (entry and (entry.b or 0) > 0) and text:find("%g", 1, true) then
-        -- no bounty: drop the sentence that would say "0g bounty"; a line that is only that sentence says "no" instead
+-- %g on a kill with no bounty to name (any kill but a Kill List kill with a bounty). The words that only go with the
+-- bounty go with it, so the line stays a whole sentence:
+--   "%s! %p is on a %n kill streak, %g so far!"  the clause between commas goes        "... kill streak!"
+--   "%p has %n kills (%g)"                       the brackets go                       "... kills"
+--   "%p strikes again for %g!"                   the small word before it goes         "... strikes again!"
+--   "... streak. %g bounty collected!"           a sentence that is only bounty goes   "... streak."
+-- Dropping every sentence that holds %g (right for the Kill List line below) turned the first into "First Blood!" alone,
+-- so when the drops would leave nothing but the title, only the token goes instead.
+do -- its own block: the file is at the 200 local variable limit
+local BOUNTY_LEAD = { ["for"] = true, of = true, with = true, worth = true, ["and"] = true, plus = true, at = true }
+local function BountyToken(text)
+    return (text:gsub("(,?%s*)(%a*)(%s*)%%g", function(lead, word)
+        if word == "" or BOUNTY_LEAD[word:lower()] then return "" end
+        return lead .. word
+    end))
+end
+function DezzStreak_NoBounty(text)
+    if not text:find("%g", 1, true) then return text end
+    -- brackets that hold only the bounty
+    local src = text:gsub("%s*(%b())", function(br) if br:find("%g", 1, true) and not br:find("%%[^g]") then return "" end end)
+    src = src:gsub("%s*(%b[])", function(br) if br:find("%g", 1, true) and not br:find("%%[^g]") then return "" end end)
+    local out = {}
+    for body, stop in src:gmatch("([^%.!?]*)([%.!?]*%s*)") do
+        if not body:find("%g", 1, true) then
+            out[#out + 1] = body .. stop
+        else
+            local lead = body:match("^%s*")
+            local kept, n, cut = {}, 0, false
+            for clause in (body .. ","):gmatch("([^,]*),") do
+                n = n + 1
+                local open = select(2, clause:gsub("[%(%[]", "")) - select(2, clause:gsub("[%)%]]", ""))
+                local piece = (n > 1 and "," or "") .. clause -- each clause carries the comma before it
+                if not clause:find("%g", 1, true) then
+                    kept[#kept + 1] = piece
+                elseif clause:find("%%[^g]") or open ~= 0 then
+                    kept[#kept + 1] = BountyToken(piece)
+                else
+                    cut = cut or n == 1
+                end
+            end
+            local s = table.concat(kept)
+            if cut then s = lead .. s:gsub("^,?%s*", "") end
+            if s:find("%S") then out[#out + 1] = s .. stop end
+        end
+    end
+    local res = table.concat(out):gsub("%s+$", "")
+    -- nothing left but the title: keep the words rather than send the title alone
+    if not res:gsub("%%[stm]", ""):find("[%w%%]") then res = BountyToken(src) end
+    -- "%n kills - %g": the dash or colon that led up to the bounty goes too
+    return (res:gsub("%s*[%-:]+%s*([%.!?]*)$", "%1"))
+end
+end
+
+-- kl: this is the Kill List line itself (klText), the one line written around the bounty
+local function Expand(text, victim, entry, kl)
+    if not (entry and kl) and not (entry and (entry.b or 0) > 0) then
+        text = DezzStreak_NoBounty(text)
+    elseif not ((entry.b or 0) > 0) and text:find("%g", 1, true) then
+        -- a Kill List kill with no bounty: drop the sentence that would say "0g bounty"; a line that is only that sentence says "no" instead
         local rest = text:gsub("[^%.!?]*%%g[^%.!?]*[%.!?]*%s*", ""):gsub("%s+$", "")
         if rest ~= "" then text = rest else text = text:gsub("%%g", "no") end
     end
@@ -692,8 +748,13 @@ local function Title(str)
 end
 
 -- ALL CAPS when the line's own switch is on
+-- only a-z: the game's upper() must never touch the bytes of an accented letter (in a name), or the line is not valid text.
+-- The message editor's "Looks like" line uses the same call, so it shows what is sent.
+function DezzStreak_Upper(msg)
+    return (msg:gsub("[a-z]+", string.upper))
+end
 local function Caps(msg, key)
-    if key and DB[key] then return msg:upper() end
+    if key and DB[key] then return DezzStreak_Upper(msg) end
     return msg
 end
 
@@ -730,7 +791,7 @@ end
 
 local function Yell(text, victim, entry, capsKey, pre)
     pre = pre or "ch"
-    local msg = Caps(Expand(text, victim, entry), capsKey)
+    local msg = Caps(Expand(text, victim, entry, pre == "kch"), capsKey)
     if msg == "" then return end
     msg = Cut(msg, 250)
     local lang = FindLanguage(DB.lang)
@@ -857,6 +918,33 @@ local function ListLookup(victim)
     end
 end
 
+-- The same answer for the nearby list, which asks about every unit it can see twice a second (a raid: 60 units and more).
+-- Walking every entry per unit was tens of thousands of throwaway strings a second with a long Kill List, so the names are
+-- indexed once per moment of game time (GetTime is the same for a whole frame) and each unit is then one table read.
+do
+local klIndex, klIndexAt, klIndexOf
+function DezzStreak_ListLookupFast(name)
+    if not DB.klOn then return nil end
+    local nk = _G.NexiumKillListDB
+    if type(nk) ~= "table" or type(nk.lists) ~= "table" then return nil end
+    local now = GetTime()
+    if klIndexAt ~= now or klIndexOf ~= nk.lists then
+        klIndex, klIndexAt, klIndexOf = {}, now, nk.lists
+        for _, l in pairs(nk.lists) do
+            if type(l) == "table" and type(l.entries) == "table" then
+                for _, e in pairs(l.entries) do
+                    if type(e) == "table" and not e.d then
+                        local key = Canon((e.f or "") .. (e.l or ""))
+                        if key ~= "" and not klIndex[key] then klIndex[key] = e end
+                    end
+                end
+            end
+        end
+    end
+    return klIndex[Canon(name)]
+end
+end
+
 ---------------------------------------------------------------- logic
 local function RebuildTiers()
     ACTIVE = {}
@@ -964,7 +1052,7 @@ local function YellRules(victim, newHigh, listed, hit, mt)
     if hit and DB.yellTier and not (sentMulti and DB.combine) then
         sentTier = Yell(DB.tierText, victim, listed, "capsTier") or false
     end
-    if sentMulti or sentTier then return end
+    if sentMulti or sentTier then return sentTier end
     if not DB.yell then return end
     if DB.yellEvery > 0 and streak % DB.yellEvery == 0 then
         Yell(DB.yellText, victim, listed, "capsYell")
@@ -1076,11 +1164,12 @@ local function RegisterKill(victimName, victimGUID, isTest, fakeEntry, late)
     curMulti = mt and mt[6] or ""
     curTitle = (mt and mt[6]) or (hitTier and hitTier[6]) or (streak .. " Kill Streak")
     Announce(streak, multi >= 2 and multi or nil, shownName, newHigh, listed, newSession)
-    YellRules(victimName, newHigh, listed, hitTier, mt)
-    if DB.say and not testing and IsInGroup() then
+    local sentTier = YellRules(victimName, newHigh, listed, hitTier, mt)
+    -- "Post tiers to party": skipped when the streak line itself just went to the group (the Group channel), or the party gets the tier twice
+    if DB.say and not testing and IsInGroup() and not (sentTier and DB.chGroup) then
         local hit = TierFor(streak)
         if hit then
-            pendingYell[#pendingYell + 1] = { ch = "GROUP", msg = ("%s: %s (%d kills)"):format(DezzStreak_PName(), hit[2], streak), t = GetTime() }
+            pendingYell[#pendingYell + 1] = { ch = "GROUP", msg = ("%s: %s (%d %s)"):format(DezzStreak_PName(), hit[2], streak, streak == 1 and "kill" or "kills"), t = GetTime() }
             while #pendingYell > 10 do table.remove(pendingYell, 1) end
         end
     end
@@ -1423,7 +1512,7 @@ local function RadarRefresh()
                     if not r.awayT or now - r.awayT > 2 then
                         r.awayT = now
                         local d = DezzStreakRNG.ToSpot(r.m, r.x, r.y)
-                        r.away = d and ("~%d yd"):format(math.floor(d + 0.5)) or nil
+                        r.away = d and ("est. %d yd"):format(math.floor(d + 0.5)) or nil
                     end
                 end
                 row[#row + 1] = { r.zone ~= "" and (mute .. r.zone .. "|r") or "", 5 }
@@ -1464,7 +1553,7 @@ end
 local function RadarAdd(name, class, level, silent, dist, guild)
     local key = Canon(name)
     if key == "" then return end
-    local listed = ListLookup(name) and true or false
+    local listed = DezzStreak_ListLookupFast(name) and true or false
     local rec = radarSeen[key]
     local now = GetTime()
     if rec then
@@ -1765,7 +1854,7 @@ local function ReadUnit(unit)
     -- someone of your own faction can be attackable too (a duel opponent): only trust "hostile" when the faction is unknown
     local sameFaction = f and mine and f == mine
     if not hostile and not sameFaction and (PTrue(UnitCanAttack, "player", unit) or PTrue(UnitIsEnemy, "player", unit)) then hostile, why = true, "hostile" end
-    local listed = ListLookup(name) ~= nil
+    local listed = DezzStreak_ListLookupFast(name) ~= nil
     if not hostile and not listed then return nil, "friendly or neutral" end
     local okc, _, class = pcall(UnitClass, unit)
     local okl, lvl = pcall(UnitLevel, unit)
@@ -2054,9 +2143,13 @@ local function OnPartyKill(attacker, target)
     -- not knowing who it was is not "no kill": it still counts, as "someone"
     if not name and DB.debug then Out("|cffffd100DezzStreak debug:|r PARTY_KILL of a player whose name could not be found; counted without a name") end
     local t0 = GetTime()
+    -- dead as the blow lands (your DoT or pet finished them after you fell). Read now, not when the kill is counted: the
+    -- honor wait is 2 seconds, long enough to be brought back up
+    local dead = UnitIsDeadOrGhost and PTrue(UnitIsDeadOrGhost, "player") and not (UnitIsFeignDeath and PTrue(UnitIsFeignDeath, "player"))
     local function count()
         partyCounted = partyCounted + 1
-        RegisterKill(name, target, nil, nil, lastDeath >= t0)
+        -- "late": you died after the blow (the honor wait), or you were dead when it landed
+        RegisterKill(name, target, nil, nil, lastDeath >= t0 or dead or false)
     end
     if DB.noHonorKills then count()
     else
@@ -2443,11 +2536,20 @@ local function BLSend(ask, only)
     local chans = only and { only } or BLChannels()
     if #chans == 0 then return end
     local mine = BLMine()
+    -- a line already waiting for that channel is not queued again: a new send on top of an unfinished one (a raid whose
+    -- roster keeps changing, a guildmate asking) used to pile up faster than one line per 0.6 s could clear
+    local waiting = {}
+    for _, m in ipairs(blSendQ) do waiting[m.ch .. "\0" .. m.msg] = true end
+    local function add(ch, msg)
+        if waiting[ch .. "\0" .. msg] then return end
+        waiting[ch .. "\0" .. msg] = true
+        blSendQ[#blSendQ + 1] = { ch = ch, msg = msg }
+    end
     for _, ch in ipairs(chans) do
-        if ask then blSendQ[#blSendQ + 1] = { ch = ch, msg = "R" } end
+        if ask then add(ch, "R") end
         for i = 1, math.min(#mine, 250) do
             local e = mine[i]
-            blSendQ[#blSendQ + 1] = { ch = ch, msg = ("E;%s;%d;%d"):format(e.n, e.f, e.u) }
+            add(ch, ("E;%s;%d;%d"):format(e.n, e.f, e.u))
         end
     end
     BLX.lastSend = GetTime()
@@ -3293,14 +3395,17 @@ local function BuildConfig()
     local function Preview()
         local m = EDIT[curLine]
         local txt = DB[m[1]] or ""
+        -- only the Kill List line always has a bounty to show: the others are previewed as an ordinary kill, as they are mostly sent
+        if curLine ~= "kl" then txt = DezzStreak_NoBounty(txt) end
         local out = txt:gsub("%%(%a)", function(c) if c == "p" then return DezzStreak_PName() end return SAMPLE[c] end)
-        if DB[m[2]] then out = out:upper() end
+        if DB[m[2]] then out = DezzStreak_Upper(out) end
         out = out:gsub("|", "||")
-        Fit(pv, txt == "" and "" or ("" .. DezzStreakTheme.ui.mute .. "Looks like:|r  " .. DezzStreakTheme.ui.lite .. "" .. out .. "|r"), 408, 11, "")
+        Fit(pv, out == "" and "" or ("" .. DezzStreakTheme.ui.mute .. "Looks like:|r  " .. DezzStreakTheme.ui.lite .. "" .. out .. "|r"), 408, 11, "")
     end
     local function Load()
         local m = EDIT[curLine]
         edit:SetText(DB[m[1]] or "")
+        edit.undo, edit.undoKey = DB[m[1]] or "", m[1]
         edit:SetCursorPosition(0)
         capsBox:Sync()
         firstBox:Sync()
@@ -3311,7 +3416,15 @@ local function BuildConfig()
     E.Preview = Preview
     edit:SetScript("OnTextChanged", function(self, user) if user then DB[EDIT[curLine][1]] = self:GetText() Preview() end end)
     edit:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-    edit:SetScript("OnEscapePressed", function(self) self:SetText(DB[EDIT[curLine][1]] or "") self:ClearFocus() Preview() end)
+    -- every keystroke is saved, so Escape puts back the line as it was when the box was clicked into (or the line was picked)
+    edit:SetScript("OnEditFocusGained", function(self) self.undo, self.undoKey = DB[EDIT[curLine][1]] or "", EDIT[curLine][1] end)
+    edit:SetScript("OnEscapePressed", function(self)
+        local key = EDIT[curLine][1]
+        if self.undoKey == key and self.undo then DB[key] = self.undo end
+        self:SetText(DB[key] or "")
+        self:ClearFocus()
+        Preview()
+    end)
 
     local TOKENS = {
         { "Your name", "%p" }, { "Kills in a row", "%n" }, { "All-time best", "%b" }, { "Victim", "%v" }, { "Bounty", "%g" },
