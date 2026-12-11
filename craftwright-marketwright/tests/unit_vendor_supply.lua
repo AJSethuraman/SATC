@@ -23,7 +23,9 @@ CraftwrightDB.autoTravel = false
 CraftwrightDB.autoRefresh = false
 FireEvent("PLAYER_LOGIN")
 Advance(0.1)
-check(CraftwrightDB.vendor == nil and CraftwrightDB.vendorLimited == nil, "Craftwright keeps none of its own")
+-- (until 11 Dec 2026 they were deleted from Craftwright's save, which an older Craftwright still reads)
+check(CraftwrightDB.vendor and CraftwrightDB.vendor[7005] == 82 and CraftwrightDB.vendorLimited and CraftwrightDB.vendorLimited[7006] == 300,
+  "Craftwright's own are left where they were, for an older copy of it")
 check(MarketwrightDB.vendor[7005] == 82 and MarketwrightDB.vendorLimited[7006] == 300, "handed to Marketwright")
 check(Marketwright.Vendor.Price(7005) == 82 and Marketwright.Vendor.Limited(7006) == 300, "and read from there")
 local B = CW.Book

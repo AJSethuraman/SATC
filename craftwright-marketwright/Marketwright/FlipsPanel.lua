@@ -21,6 +21,7 @@ local rows, offset = {}, 0
 local function Fit(fs, text) Kit.Fit(fs, text) end
 local function Ink(fs, c) fs.color = c Kit.Ink(fs, c) end
 local function Money(c) return F.Money(c) end
+local function Signed(c) return F.Signed(c) end   -- "+27s", or "-10s" for a loss
 
 ---------------------------------------------------------------------------------------------------------------------
 -- The status line: what's searched between full scans. { text, scan }
@@ -38,8 +39,9 @@ function U.WatchStatus()
   if A and A.Sweeping then okW, sweepAt, page = pcall(A.Sweeping) end
   local lastAt, lastPages
   if A and A.LastSweep then
-    local okL, at, _, _, pages = pcall(A.LastSweep)
-    if okL then lastAt, lastPages = at, pages end
+    local okL, at, _, _, pages, whole = pcall(A.LastSweep)
+    -- a sweep that stopped short says nothing of how long the list is
+    if okL then lastAt, lastPages = at, (whole ~= false) and pages or nil end
   end
   local nextIn = lastAt and math.max(0, math.ceil(lastAt + F.SWEEP_EVERY - GetTime())) or nil
   -- your own search took the house's list: no sweep for 2 minutes (AH.SWEEP_QUIET)
@@ -81,7 +83,7 @@ function U.QuickLabel(a)
   local name = F.ItemName(a.row.id)
   if a.n == 0 then return "Not enough gold for " .. name, "Not enough gold" end
   if not a.n then return "Check " .. name, "Check the next one" end
-  return "Buy " .. a.n .. " " .. name .. "  +" .. Money(a.gain or 0), "Buy " .. a.n .. "  +" .. Money(a.gain or 0)
+  return "Buy " .. a.n .. " " .. name .. "  " .. Signed(a.gain or 0), "Buy " .. a.n .. "  " .. Signed(a.gain or 0)
 end
 
 -- The button as things are now: { long, short, can, next }. A buy under way (a price to pay, gear to bid on again, the
@@ -108,7 +110,7 @@ function U.ResellNote()
   local a = F.FlipNext()
   local row = a and a.row
   if row and row.kind == "resell" and row.plan and a.n and a.n > 0 then
-    return "Relist at " .. Money(row.plan.relist) .. ": +" .. Money(a.gain or 0) .. "." .. MW.Resell.SpendNote(a.pay), false
+    return "Relist at " .. Money(row.plan.relist) .. ": " .. Signed(a.gain or 0) .. "." .. MW.Resell.SpendNote(a.pay), false
   end
   return nil
 end
@@ -156,7 +158,8 @@ local function RowTip(self)
   if GameTooltip.SetItemByID then GameTooltip:SetItemByID(row.id) else GameTooltip:SetText(F.ItemName(row.id), 1, 1, 1) end
   local function line(text, c) GameTooltip:AddLine(text, c[1], c[2], c[3], true) end
   line("A vendor pays " .. Money(row.sell or 0) .. " each.", T.text)
-  if row.done then line("Bought " .. (row.got or 0) .. ". They come by mail.", T.good)
+  -- a stack comes straight to your bags (row.inBags, set when its buy went through); gear comes by mail
+  if row.done then line("Bought " .. (row.got or 0) .. (row.inBags and ". In your bags." or ". They come by mail."), T.good)
   elseif row.gone then line("None left under that.", T.dim)
   else
     local n = F.FlipOffer(row)
@@ -351,7 +354,7 @@ function U.Render()
     if left > 0 then what[#what + 1] = left .. (left == 1 and " flip" or " flips") end
     if rleft > 0 then what[#what + 1] = rleft .. (rleft == 1 and " resell" or " resells") end
     Ink(pf.sum.text, S.flipRun and T.accent or T.dim)
-    Fit(pf.sum.text, table.concat(what, ", ") .. "  ·  +" .. Money(gain)
+    Fit(pf.sum.text, table.concat(what, ", ") .. "  ·  " .. Signed(gain)
       .. (left == 0 and "" or (S.flipRun and "  ·  buying: click to stop" or "  ·  click to buy all")))
   else
     Ink(pf.sum.text, T.dim)
@@ -372,7 +375,7 @@ function U.Render()
   elseif note then ShowNote()
   elseif book.life.sold > 0 then
     Ink(pf.foot, T.good)
-    pf.foot:SetText("Made +" .. Money(F.FlipMade(S.flipSession)) .. " this session, +" .. Money(F.FlipMade(book.life)) .. " in all")
+    pf.foot:SetText("Made " .. Signed(F.FlipMade(S.flipSession)) .. " this session, " .. Signed(F.FlipMade(book.life)) .. " in all")
   else
     Ink(pf.foot, T.faint)
     pf.foot:SetText("Click a row to buy just that one.")
@@ -405,7 +408,7 @@ function U.Render()
       Fit(r.n, row.done and tostring(row.got or 0) or (row.n and tostring(row.n) or "?"))
       Ink(r.gain, row.gone and T.dim or T.good)
       Fit(r.gain, row.gone and "too high"
-        or ("+" .. Money(row.done and ((row.sell or 0) * (row.got or 0) - (row.spent or 0)) or row.profit)))
+        or Signed(row.done and ((row.sell or 0) * (row.got or 0) - (row.spent or 0)) or row.profit))
       r.mark:SetShown((row.done or ready) and true or false)
       Kit.Paint(r.mark, ready and T.good or T.accent)
       r:Show()
@@ -470,7 +473,7 @@ function U.RenderSell()
     return
   end
   local _, units, value, cost = F.FlipSellable()
-  Fit(sell.line, units .. " held  ·  " .. Money(value) .. "  ·  +" .. Money(value - cost))
+  Fit(sell.line, units .. " held  ·  " .. Money(value) .. "  ·  " .. Signed(value - cost))
   sell.button:SetLabel(a.label)
   sell.button:SetOn(true)
 end

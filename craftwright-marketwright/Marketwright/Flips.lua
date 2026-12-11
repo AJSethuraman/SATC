@@ -42,6 +42,8 @@ local WANT_KEEP = 20     -- seconds a press waits for a busy house
 local HOLD_KEEP = 5      -- seconds a hold lasts unless it's said again
 F.SWEEP_EVERY = 10       -- seconds between sweeps of the whole auction house's list
 F.HOT_KEEP = 30          -- seconds a sweep's find waits to be checked before it's dropped
+F.MISS_KEEP = 180        -- seconds a sweep's find whose check came back with nothing to buy isn't searched again,
+                         -- unless it's listed lower than it was then
 F.WATCH_RECENT = 24 * 3600
 F.FLIP_FRESH = FLIP_FRESH
 
@@ -76,6 +78,21 @@ function F.Money(c)
   return MW.Money(c)
 end
 local Money = F.Money
+
+-- A gain or a loss with its sign: "+27s", "-10s". Money puts the "-" on a loss itself, so a "+" in front of it read
+-- "+-10s" until 11 Dec 2026.
+function F.Signed(c)
+  if not c then return "+?" end
+  c = c < 0 and -math.floor(-c + 0.5) or math.floor(c + 0.5)
+  if c < 0 then return Money(c) end
+  return "+" .. Money(c)
+end
+local Signed = F.Signed
+-- What a sale made against what it cost, in words: "+27s over what they cost", "10s under what they cost".
+local function OverCost(c)
+  if c and math.floor(-c + 0.5) > 0 then return Money(-c) .. " under what they cost" end
+  return Signed(c) .. " over what they cost"
+end
 
 function F.Ago(t)
   if not t then return "never" end
@@ -684,6 +701,12 @@ function F.Selling()
   return false
 end
 function F.BgWait() return F.Selling() or GetTime() < (S.bgQuiet or 0) end
+-- Our searches wait sec more seconds, and why (for the log, F.CheckBlocked): the reason is the one whose wait ends
+-- last. Until 11 Dec 2026 your own browsing was logged as "the game said too fast".
+function F.BgQuiet(sec, why)
+  local till = GetTime() + sec
+  if till > (S.bgQuiet or 0) or GetTime() >= (S.bgQuiet or 0) then S.bgQuiet, S.bgWhy = till, why end
+end
 
 -- The full scan is due and not asked for yet: a press waits for it to go (MW.ScanFirst), then goes.
 local function ScanDue()
@@ -703,7 +726,7 @@ function F.CheckBlocked(w)
   local oq, who
   if MW.AH.OtherQuiet then oq, who = MW.AH.OtherQuiet() end   -- both answers: "a and f()" keeps only the first
   if oq then return tostring(who) .. " is searching" end
-  if F.BgWait() then return F.Selling() and "you're selling" or "the game said too fast" end
+  if F.BgWait() then return F.Selling() and "you're selling" or S.bgWhy or "the game said too fast" end
   if MW.ScanFirst and MW.ScanFirst() then return "the full scan goes first" end
   if not AHReady() then return "the auction house not ready (a sweep page, or the server)" end
   if MW.AH.Busy and MW.AH.Busy() then return "another search still out" end
@@ -790,15 +813,29 @@ end
 function F.FlipWatched(id, ls, kind)
   local w = S.watch
   if not (w and w.cur and w.cur.id == id) then return end
+  -- a sweep's find (F.FlipLooked), and the lowest price the sweep saw it at
+  local low = w.cur.hot and S.flipLow and S.flipLow[id]
+  if S.flipLow then S.flipLow[id] = nil end
   w.cur, w.seen, w.lastAt, w.lastGT, w.lastId = nil, w.seen + 1, Now(), GetTime(), id
   local sell = F.SellPrice(id) or 0
   local under = false
   for _, l in ipairs(ls or {}) do if not l.own and (l.price or 0) > 0 and l.price < sell then under = true break end end
   local onList
   for _, r in ipairs(S.flips and S.flips.rows or {}) do if r.id == id then onList = r end end
-  if not (under or onList) then return end
+  -- a sweep's find with nothing to buy: remembered a while, so the next sweeps don't send it to be searched again
+  local function Missed()
+    if not low then return end
+    S.flipMiss = S.flipMiss or {}
+    S.flipMiss[id] = { b = low, t = GetTime() }
+  end
+  if not (under or onList) then Missed() return end
   -- what the search found is what a press buys now: ready, on top of the list
-  if kind and S.flips and not S.flipBuy and not S.quote then pcall(F.FlipFound, id, ls, kind, onList) end
+  if kind and S.flips and not S.flipBuy and not S.quote then
+    pcall(F.FlipFound, id, ls, kind, onList)
+    local ready
+    for _, r in ipairs(S.flips and S.flips.rows or {}) do if r.id == id and F.FlipIsReady(r) then ready = true end end
+    if ready then if S.flipMiss then S.flipMiss[id] = nil end else Missed() end
+  end
   local fl = S.flips
   if not fl or fl.rebuildAt then return end
   fl.rebuildAt = true
@@ -885,11 +922,26 @@ function F.FlipLooked(ids)
         local single = (F.StackSize(id) or 1) == 1
         local gain = single and (sell - e.b) or (sell - e.b) * e.q
         local floor = F.FlipFloor(single)
+        -- What its check would turn down anyway isn't searched: a vendor price in doubt, or one the game hasn't
+        -- given this session (asked for; the next sweep finds it again). Nor what was just checked and had nothing
+        -- worth a click (S.flipMiss), while it's listed no lower: the gain here is the best case, the lowest price
+        -- times everything listed, so 1 unit a copper under with 500 above it looked like a find at every sweep, and
+        -- went ahead of real flips each time.
+        local miss = S.flipMiss and S.flipMiss[id]
         if floor and gain >= floor and not S.flipHot[id] then
-          local ready
-          for _, r in ipairs(S.flips and S.flips.rows or {}) do if r.id == id and F.FlipIsReady(r) then ready = true end end
-          if not ready then S.flipHot[id] = now end
-          F.FlipSeen(id)
+          if F.Doubt(id, sell) then   -- never bought on, so never searched for
+          elseif not F.SellFresh(id) then F.WantSellPrice(id)
+          elseif miss and now - miss.t < F.MISS_KEEP and e.b >= miss.b then   -- checked just now: nothing to buy
+          else
+            local ready
+            for _, r in ipairs(S.flips and S.flips.rows or {}) do if r.id == id and F.FlipIsReady(r) then ready = true end end
+            if not ready then
+              S.flipHot[id] = now
+              S.flipLow = S.flipLow or {}
+              S.flipLow[id] = e.b
+            end
+            F.FlipSeen(id)
+          end
         end
       end
     end
@@ -1254,8 +1306,20 @@ function F.PumpFlipWant()
   end
   if S.quote or S.checking or S.flipBuy or F.Held() or not AHReady() or ScanDue() then return end
   S.flipWant = nil
-  -- ready already (its check came back while the press waited): bought as if pressed now; else checked first
-  if F.FlipIsReady(w.row) then F.FlipDo(w.row) else F.FlipCheck(w.row, true) end
+  -- ready already (its check came back while the press waited): bought as if pressed now; else checked first. But not
+  -- where the game has said it wants a press for that step (startByClick for a stack's price, bidByClick for gear's
+  -- bid, both learned in Blocked): this runs from the timer, with no press behind it, so there the row is put up as
+  -- the one a press buys, with the flip sound.
+  if not F.FlipIsReady(w.row) then F.FlipCheck(w.row, true) return end
+  local d = DB()
+  local stack = w.row.live.kind == "commodity"
+  if d and ((stack and d.startByClick) or (not stack and d.bidByClick)) then
+    S.flipReady = w.row
+    F.FlipPing(w.row)
+    F.Msg(F.ItemName(w.row.id) .. " ready. Press to buy.", "good")
+    return
+  end
+  F.FlipDo(w.row)
 end
 
 -- An item auction bought (or the answer that it was).
@@ -1288,7 +1352,7 @@ function F.FlipBought(auctionID)
   if not (live and #live.auctions > 0) then row.done, row.doneAt, row.live = true, Now(), nil else S.flipReady = row end
   if row.done then S.flipBuy = nil if S.flipReady == row then S.flipReady = F.FlipBestReady() end end
   Log("flip: bought %d x %d for %s", a.units, row.id, Money(a.pay))
-  F.Msg("Bought " .. a.units .. " " .. F.ItemName(row.id) .. ": +" .. Money(row.sell * a.units - a.pay) .. " at a vendor", "good")
+  F.Msg("Bought " .. a.units .. " " .. F.ItemName(row.id) .. ": " .. Signed(row.sell * a.units - a.pay) .. " at a vendor", "good")
   return true
 end
 
@@ -1370,9 +1434,9 @@ function F.Action()
     local worth = q.flip and q.flip.worth or q.total
     local p = q.flip and q.flip.resell and q.flip.row.plan
     return { kind = "confirm", label = "Pay " .. Money(q.total) .. ": " .. q.n .. " " .. name,
-             sub = p and ("Relist at " .. Money(p.relist) .. ": +" .. Money(worth - q.total) .. "." .. MW.Resell.SpendNote(q.total)
+             sub = p and ("Relist at " .. Money(p.relist) .. ": " .. Signed(worth - q.total) .. "." .. MW.Resell.SpendNote(q.total)
                .. " Click to buy.")
-               or ("A vendor pays " .. Money(worth) .. ": +" .. Money(worth - q.total) .. ". Click to buy."),
+               or ("A vendor pays " .. Money(worth) .. ": " .. Signed(worth - q.total) .. ". Click to buy."),
              id = q.id, run = F.ConfirmPurchase, key = false }
   end
   if S.checking then
@@ -1385,7 +1449,7 @@ function F.Action()
     local n, pay, worth = F.FlipOffer(fb.row)
     if n and n > 0 and fb.row.live and fb.row.live.kind ~= "commodity" then
       return { kind = "confirm", label = "Buy " .. n .. " more " .. F.ItemName(id) .. " for " .. Money(pay),
-               sub = "A vendor pays " .. Money(worth) .. ": +" .. Money(worth - pay) .. ". " .. fb.n .. " bid on, waiting for the house",
+               sub = "A vendor pays " .. Money(worth) .. ": " .. Signed(worth - pay) .. ". " .. fb.n .. " bid on, waiting for the house",
                id = id, run = function() F.FlipDo(fb.row) end }
     end
     return { kind = "busy", label = "Buying " .. F.ItemName(id), sub = "Waiting for the auction house", id = id }
@@ -1399,9 +1463,9 @@ function F.Action()
       local all = fr.live and fr.live.kind == "commodity" and part and fr.live.n
       local p = fr.kind == "resell" and fr.plan
       return { kind = "confirm", label = "Buy " .. n .. (all and (" of " .. all) or "") .. " " .. F.ItemName(fr.id) .. " for " .. Money(pay),
-               sub = p and ("Relist at " .. Money(p.relist) .. ": +" .. Money(worth - pay) .. "." .. MW.Resell.SpendNote(pay))
-                 or part and ("What your gold buys. A vendor pays " .. Money(worth) .. ": +" .. Money(worth - pay))
-                 or ("A vendor pays " .. Money(worth) .. ": +" .. Money(worth - pay) .. ". Click to buy."),
+               sub = p and ("Relist at " .. Money(p.relist) .. ": " .. Signed(worth - pay) .. "." .. MW.Resell.SpendNote(pay))
+                 or part and ("What your gold buys. A vendor pays " .. Money(worth) .. ": " .. Signed(worth - pay))
+                 or ("A vendor pays " .. Money(worth) .. ": " .. Signed(worth - pay) .. ". Click to buy."),
                id = fr.id, run = function() F.FlipDo(fr) end }
     end
   end
@@ -1479,8 +1543,36 @@ function F.FlipNoteSold(id, n, got)
   for _, t in ipairs({ b.life, S.flipSession }) do t.sold, t.got, t.cost = t.sold + n, t.got + got, t.cost + cost end
   Log("flip: sold %d x %d to a vendor for %s (cost %s)", n, id, Money(got), Money(cost))
   -- in Your sales too, with what they cost: what you buy that comes straight to your bags sends no mail to take it from
-  if MW.Inventory and MW.Inventory.NoteVendorSale then pcall(MW.Inventory.NoteVendorSale, id, n, got, F.ItemName(id), cost) end
+  -- (a name not known yet is left to Your sales to find: "Item 1234" is never saved as one)
+  local name = F.ItemName(id)
+  if name == "Item " .. id then name = nil end
+  if MW.Inventory and MW.Inventory.NoteVendorSale then pcall(MW.Inventory.NoteVendorSale, id, n, got, name, cost) end
   return got - cost, n, got
+end
+
+-- Held flips that left this character away from a vendor (mailed, crafted with, posted, destroyed) come off the book.
+-- Until 11 Dec 2026 only a vendor's gold took them off, so 20 Runecloth bought as a flip and mailed away stayed "held"
+-- for good, and the next 20 you farmed were offered as "Sell 20 vendor flips". Counted in bags and bank together (a
+-- trip to the bank is not a loss), and only a fall seen this session counts: gear still in the mail has not been in
+-- your bags yet, so it stays. Your own of the same item are used up first: no more comes off than leaves fewer in
+-- hand than the book holds. At a vendor the sale is judged first (Judge); what it didn't book is taken off on closing.
+function F.Have(id) return C_Item and C_Item.GetItemCount and C_Item.GetItemCount(id, true) or 0 end
+function F.FlipHeldCheck()
+  if not DB() or S.merchant then return end
+  local _, held = F.FlipBook()
+  local was, seen = S.heldSeen or {}, {}
+  for id, h in pairs(held) do
+    local have = F.Have(id)
+    seen[id] = have
+    if was[id] and have < was[id] and h.n > have then
+      local gone = math.min(was[id] - have, h.n - have)
+      Log("flip book: %d x %d left your bags, not at a vendor: %d still held", gone, id, h.n - gone)
+      h.paid, h.n = h.paid * (h.n - gone) / h.n, h.n - gone
+      if h.n <= 0 then held[id] = nil end
+      F.Changed()
+    end
+  end
+  S.heldSeen = seen
 end
 
 -- What a tally has made: vendors' money for what was sold, less what those cost.
@@ -1519,7 +1611,7 @@ function F.FlipSellAction()
   local list, units, value, cost = F.FlipSellable()
   if units == 0 then return nil end
   return { kind = "primary", label = "Sell " .. units .. " vendor flips",
-           sub = "For " .. Money(value) .. ": +" .. Money(value - cost) .. " over what they cost",
+           sub = "For " .. Money(value) .. ": " .. OverCost(value - cost),
            run = function()
              local l = F.FlipSellable()
              if #l == 0 then return end
@@ -1579,9 +1671,16 @@ function F.FlipWatchStart()
   local _, held = F.FlipBook()
   watch = { money = GetMoney(), n = BagCounts(held) }
 end
--- A repair at the vendor takes gold for nothing that left the bags: whatever's being judged then isn't judged.
+-- A repair at the vendor takes gold for nothing that left the bags: whatever's being judged then isn't judged, and
+-- nor is what sells in the next moment (a repair first, by you or an add-on, used to open the batch unmarked: its 5s
+-- read as 20 Linen Cloth paying 75c each, kept for good). A repair the guild pays for moves no gold of yours, so the
+-- hook marks it too.
 if hooksecurefunc then
-  pcall(hooksecurefunc, "RepairAllItems", function() if watch and watch.batch then watch.batch.mixed = true end end)
+  pcall(hooksecurefunc, "RepairAllItems", function()
+    if not watch then return end
+    watch.batch = watch.batch or { gone = {}, gained = 0, at = GetTime() }
+    watch.batch.mixed = true
+  end)
 end
 function F.FlipWatch()
   if not (watch and S.merchant) then return end
@@ -1590,7 +1689,10 @@ function F.FlipWatch()
   local money = GetMoney()
   local b = watch.batch or { gone = {}, gained = 0 }
   local moved = money ~= watch.money
-  b.gained = b.gained + money - watch.money
+  -- gold only comes in from a sale: gold going out (a repair of any kind, something bought) is not a vendor paying
+  -- less, so it isn't taken off what the sale paid, and the batch isn't judged
+  if money > watch.money then b.gained = b.gained + money - watch.money
+  elseif money < watch.money then b.mixed = true end
   watch.money = money
   for id, before in pairs(watch.n) do
     local n = now[id] or 0
@@ -1609,14 +1711,39 @@ local function Judge(b)
   if not (d and next(b.gone)) then return end
   local _, held = F.FlipBook()
   local expect, flips, kinds, only, unknown = 0, {}, 0, nil, false
+  local gained = b.gained
+  for id in pairs(b.gone) do kinds, only = kinds + 1, id end
+  -- The way back from a wrong lesson, when one kind sold by itself and nothing else moved the gold:
+  --   an item kept as one vendors refuse (F.NoVendor) that a vendor has now paid for is back at its price;
+  --   a lower price a vendor was once seen to pay (vendorPaid) is dropped once a vendor pays the game's figure in full.
+  -- Neither was ever undone until 11 Dec 2026.
+  if kinds == 1 and not b.mixed and gained > 0 then
+    if d.noVendor and d.noVendor[only] and not F.NO_VENDOR[only] then
+      d.noVendor[only] = nil
+      if d.sellPrices then d.sellPrices[only] = nil end
+      fresh[only] = nil
+      Log("a vendor paid for %s: no longer kept as not sold to vendors", F.ItemName(only))
+      local say = F.ItemName(only) .. ": a vendor bought it. Back on vendor flips."
+      F.Msg(say, "good")
+      F.Say(say)
+      S.flips = nil
+    end
+    local paid, known = d.vendorPaid and d.vendorPaid[only], d.sellPrices and d.sellPrices[only]
+    if paid and known and known > paid and F.SellFresh(only) and gained >= b.gone[only] * known * 0.98 then
+      d.vendorPaid[only] = nil
+      Log("vendor paid %s for %s again, not %s", Money(known), F.ItemName(only), Money(paid))
+      local say = F.ItemName(only) .. ": the vendor paid " .. Money(known) .. " each. Flips use " .. Money(known) .. " again."
+      F.Msg(say, "good")
+      F.Say(say)
+      S.flips = nil
+    end
+  end
   for id, n in pairs(b.gone) do
     local sell = Said(id, held)
     if not sell then unknown = true sell = 0 end
     flips[id] = { n = n, sell = sell }
     expect = expect + n * sell
-    kinds, only = kinds + 1, id
   end
-  local gained = b.gained
   local judged = not (b.mixed or unknown) and expect > 0 and gained > 0
   if judged and gained < expect * 0.9 then
     if kinds == 1 and (held[only] or (d.sellPrices and d.sellPrices[only])) then
@@ -1659,8 +1786,10 @@ local function Judge(b)
     end
   end
   -- held flips sold: booked at the gold that came in, shared by what each was said to pay, never more than said. Gold
-  -- under half of it: not sold to the vendor (mailed, banked, destroyed), so not booked.
-  if expect > 0 and gained >= expect * 0.5 then
+  -- under half of it: not sold to the vendor (mailed, banked, destroyed), so not booked. But one kind gone by itself
+  -- with gold in is a sale however little it paid (the Bottled Screams at a fifth): booked, as the loss it was. Left
+  -- unbooked it stayed on the book for good.
+  if expect > 0 and (gained >= expect * 0.5 or (judged and kinds == 1)) then
     local share = math.min(1, gained / expect)
     local made, units, got = 0, 0, 0
     for id, g in pairs(flips) do
@@ -1692,9 +1821,9 @@ function F.FlipWatchEnd()
   local sd = S.flipSold
   S.flipSold = nil
   if sd and sd.units > 0 then
-    F.Say("vendor flips: sold " .. sd.units .. " for " .. Money(sd.got) .. ", +" .. Money(sd.made)
-      .. " over what they cost. This session +" .. Money(F.FlipMade(S.flipSession)) .. ", in all +"
-      .. Money(F.FlipMade(F.FlipBook().life)) .. ".")
+    F.Say("vendor flips: sold " .. sd.units .. " for " .. Money(sd.got) .. ", " .. OverCost(sd.made)
+      .. ". This session " .. Signed(F.FlipMade(S.flipSession)) .. ", in all "
+      .. Signed(F.FlipMade(F.FlipBook().life)) .. ".")
   end
 end
 
@@ -1704,8 +1833,8 @@ function F.FlipBookText()
   local hn, hp = 0, 0
   for _, h in pairs(held) do hn, hp = hn + h.n, hp + h.paid end
   local ses, life = S.flipSession, b.life
-  local parts = { "this session +" .. Money(F.FlipMade(ses)) .. " (" .. ses.sold .. " sold)",
-                  "in all +" .. Money(F.FlipMade(life)) .. " (" .. life.sold .. " sold for " .. Money(life.got) .. ")" }
+  local parts = { "this session " .. Signed(F.FlipMade(ses)) .. " (" .. ses.sold .. " sold)",
+                  "in all " .. Signed(F.FlipMade(life)) .. " (" .. life.sold .. " sold for " .. Money(life.got) .. ")" }
   if hn > 0 then parts[#parts + 1] = hn .. " bought and not sold yet (" .. Money(hp) .. ")" end
   return "made " .. table.concat(parts, "; ")
 end
@@ -1726,6 +1855,7 @@ end
 function F.Stop()
   F.CancelPurchase()
   S.checking, S.flipBuy, S.flipWant, S.flipRun, S.flipReady, S.watch, S.flipHot = nil, nil, nil, nil, nil, nil, nil
+  S.flipMiss, S.flipLow = nil, nil
   local A = MW.AH
   if A and A.Sweeping and A.Sweeping() and A.SweepEnd then pcall(A.SweepEnd, false) end
   F.Changed()
@@ -1749,7 +1879,7 @@ function F.SayFlips()
       F.Say("nothing on the auction house under what a vendor pays by enough (" .. F.FlipFloorText() .. ")" .. from .. "." .. later)
       return
     end
-    F.Say(fl.count .. (fl.count == 1 and " item" or " items") .. " listed under what a vendor pays, +" .. Money(fl.total)
+    F.Say(fl.count .. (fl.count == 1 and " item" or " items") .. " listed under what a vendor pays, " .. Signed(fl.total)
       .. " in all" .. from .. ":")
     for i = 1, math.min(10, #fl.rows) do
       local r = fl.rows[i]
@@ -1758,10 +1888,10 @@ function F.SayFlips()
         F.Say("  " .. name .. ": bought " .. (r.got or 0) .. ".")
       elseif r.n then
         F.Say("  " .. name .. ": " .. r.n .. " for " .. Money(r.cost) .. ", a vendor pays " .. Money(r.sell * r.n)
-          .. " (+" .. Money(r.profit) .. ")")
+          .. " (" .. Signed(r.profit) .. ")")
       else
-        F.Say("  " .. name .. ": from " .. Money(r.low) .. " each, a vendor pays " .. Money(r.sell) .. " (+"
-          .. Money(r.profit) .. " each)")
+        F.Say("  " .. name .. ": from " .. Money(r.low) .. " each, a vendor pays " .. Money(r.sell) .. " ("
+          .. Signed(r.profit) .. " each)")
       end
     end
     F.Say((fl.count > 10 and (fl.count - 10 .. " more. ") or "") .. "At the auction house, the flip list beside it buys them." .. later)
@@ -1878,7 +2008,7 @@ On("PLAYER_LOGIN", function()
     MW.OnLook(function(ids, kind)
       if kind ~= "browse" or not F.ready then return end
       -- you browsing the house's list (not a sweep of ours): our searches wait a few seconds
-      if not (A and A.Sweeping and A.Sweeping()) then S.bgQuiet = math.max(S.bgQuiet or 0, GetTime() + 4) end
+      if not (A and A.Sweeping and A.Sweeping()) then F.BgQuiet(4, "you browsing the auction house") end
       F.FlipLooked(ids)
     end, "flips")
   end
@@ -1890,6 +2020,7 @@ On("AUCTION_HOUSE_CLOSED", function()
   F.CancelPurchase()
   S.checking, S.flipBuy, S.flipReady, S.flips, S.flipRun, S.watch = nil, nil, nil, nil, nil, nil
   S.flipAuto, S.flipWant, S.flipHeard, S.flipHot, S.panelClosed = nil, nil, nil, nil, nil
+  S.flipMiss, S.flipLow = nil, nil
   if MW.Resell then MW.Resell.Clear() end
   F.Changed()
 end)
@@ -1972,6 +2103,7 @@ On("COMMODITY_PURCHASE_SUCCEEDED", function()
   if not fl then return end
   local row = fl.row
   row.got, row.spent = (row.got or 0) + q.n, (row.spent or 0) + q.total
+  row.inBags = true   -- a stack bought this way comes straight to your bags, not by mail (the row's tooltip says so)
   if fl.resell then MW.Resell.Bought(row, q.n, q.total) else F.FlipNoteBuy(q.id, q.n, q.total) end
   local where = fl.resell and row.plan and (" to relist at " .. Money(row.plan.relist)) or " at a vendor"
   Log("flip: bought %d x %d for %s", q.n, q.id, Money(q.total))
@@ -1980,13 +2112,13 @@ On("COMMODITY_PURCHASE_SUCCEEDED", function()
     -- what your gold paid for: the rest stays on the list, checked again on the next press
     row.n, row.cost = left, math.max(0, (fl.allCost or q.total) - fl.expect)
     row.profit, row.live = row.sell * row.n - row.cost, nil
-    F.Msg("Bought " .. q.n .. " " .. F.ItemName(q.id) .. ": +" .. Money(fl.worth - q.total) .. ". " .. left .. " left", "good")
+    F.Msg("Bought " .. q.n .. " " .. F.ItemName(q.id) .. ": " .. Signed(fl.worth - q.total) .. ". " .. left .. " left", "good")
     return
   end
   row.n, row.cost, row.profit = 0, 0, 0
   row.done, row.doneAt, row.live = true, Now(), nil
   if S.flipReady == row or not S.flipReady then S.flipReady = F.FlipBestReady() end
-  F.Msg("Bought " .. q.n .. " " .. F.ItemName(q.id) .. ": +" .. Money(fl.worth - q.total) .. where, "good")
+  F.Msg("Bought " .. q.n .. " " .. F.ItemName(q.id) .. ": " .. Signed(fl.worth - q.total) .. where, "good")
 end)
 
 On("COMMODITY_PURCHASE_FAILED", function()
@@ -1994,11 +2126,26 @@ On("COMMODITY_PURCHASE_FAILED", function()
 end)
 
 -- "Interface action failed because of an AddOn": the game wants a press for the price, or to pay. Only while a flip's
--- price is out: Craftwright's own buys have their own.
+-- price is out: Craftwright's own buys have their own. Or for a bid on gear (PlaceBid) while one of ours is out: a
+-- waiting press bids from the timer when the house frees (F.PumpFlipWant), and a bid turned away used to sit 10
+-- seconds as "Buying", then throw the check away. Now it's put back at once and kept (bidByClick), so the timer
+-- doesn't bid again.
 local function Blocked(addon, fn)
+  local d = DB()
+  local fb = S.flipBuy
+  if fb and d and tostring(fn):find("PlaceBid") then
+    Log("BLOCKED: %s called %s", tostring(addon), tostring(fn))
+    d.bidByClick = true
+    local a = fb.a
+    if a then a.bids = math.max(0, (a.bids or 1) - 1) end
+    fb.n = (fb.n or 1) - 1
+    if fb.n <= 0 then S.flipBuy = nil end
+    if F.FlipIsReady(fb.row) then S.flipReady = fb.row end
+    F.Msg("The game wants a click to buy. Click Buy.", "warn")
+    return
+  end
   local q = S.quote
   if not q then return end
-  local d = DB()
   if tostring(fn):find("StartCommoditiesPurchase") and not q.total then
     Log("BLOCKED: %s called %s", tostring(addon), tostring(fn))
     d.startByClick = true
@@ -2015,9 +2162,17 @@ end
 On("ADDON_ACTION_BLOCKED", Blocked)
 On("ADDON_ACTION_FORBIDDEN", Blocked)
 
-On("MERCHANT_SHOW", function() S.merchant = true pcall(F.FlipWatchStart) F.Changed() end)
-On("MERCHANT_CLOSED", function() pcall(F.FlipWatchEnd) S.merchant = false S.selling = nil F.Changed() end)
-On("BAG_UPDATE_DELAYED", function() if S.merchant then pcall(F.FlipWatch) F.Changed() end end)
+On("MERCHANT_SHOW", function() pcall(F.FlipHeldCheck) S.merchant = true pcall(F.FlipWatchStart) F.Changed() end)
+On("MERCHANT_CLOSED", function()
+  pcall(F.FlipWatchEnd)
+  S.merchant = false
+  S.selling = nil
+  pcall(F.FlipHeldCheck)
+  F.Changed()
+end)
+On("BAG_UPDATE_DELAYED", function()
+  if S.merchant then pcall(F.FlipWatch) F.Changed() elseif F.ready then pcall(F.FlipHeldCheck) end
+end)
 On("PLAYER_MONEY", function() if S.merchant then pcall(F.FlipWatch) end end)
 On("GET_ITEM_INFO_RECEIVED", function(id)
   F.SellArrived(id)
@@ -2030,11 +2185,20 @@ On("UI_ERROR_MESSAGE", function(_, msg)
   if type(msg) ~= "string" then return end
   local low = msg:lower()
   if S.merchant and (msg == (ERR_VENDOR_DOESNT_BUY or "") or low:find("want that item", 1, true)) then
-    local u = S.lastUse
-    if u and GetTime() - u.t < 3 then F.NoVendor(u.id) end
+    -- only when one kind was used in the last 3 seconds: with two (a fast second right-click, a sell-all add-on, our
+    -- own Sell button's six a moment) the refusal used to land on the last one used, a perfectly good item marked
+    -- for good. Which of several it was isn't known, so nothing is learned: it's refused again when sold alone.
+    local id
+    for _, u in ipairs(S.uses or {}) do
+      if GetTime() - u.t < 3 then
+        if id and id ~= u.id then id = false break end
+        id = u.id
+      end
+    end
+    if id then F.NoVendor(id) end
   end
   if AHOpen() and low:find("too fast", 1, true) then
-    S.bgQuiet = math.max(S.bgQuiet or 0, GetTime() + 10)
+    F.BgQuiet(10, "the game said too fast")
     local A = MW.AH
     if A and A.Sweeping and A.Sweeping() and A.SweepEnd then A.SweepEnd(false) end
     Log("auction house: too fast, flip searches wait 10 s")
@@ -2042,12 +2206,16 @@ On("UI_ERROR_MESSAGE", function(_, msg)
 end)
 
 -- Something used from your bags at a vendor (a right-click, the Sell button, another add-on): what, kept a moment, so
--- a vendor refusing it knows which item it was.
+-- a vendor refusing it knows which item it was (S.uses: the last 3 seconds' worth).
 if hooksecurefunc and C_Container and C_Container.UseContainerItem then
   pcall(hooksecurefunc, C_Container, "UseContainerItem", function(bag, slot)
     if not S.merchant then return end
     local info = C_Container.GetContainerItemInfo(bag, slot)
-    if info and info.itemID then S.lastUse = { id = info.itemID, t = GetTime() } end
+    if not (info and info.itemID) then return end
+    local uses, now = S.uses or {}, GetTime()
+    S.uses = uses
+    while uses[1] and now - uses[1].t >= 3 do table.remove(uses, 1) end
+    uses[#uses + 1] = { id = info.itemID, t = now }
   end)
 end
 

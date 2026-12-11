@@ -86,17 +86,20 @@ function V.Record()
   return n
 end
 
--- What Craftwright had kept, handed over once: what Marketwright has seen since wins.
+-- What Craftwright had kept, handed over once (vendorHandedOver: when): what Marketwright has seen since wins.
+-- Craftwright's own are left where they were, as the flips' carry-over leaves its keys (F.CarryOver): a Craftwright
+-- from before 10 Dec 2026 still reads them, and until 11 Dec 2026 a newer Marketwright beside it wiped them at every
+-- login. A login without Craftwright's save doesn't count as the hand-over.
 function V.HandOver()
   local d, cw = DB(), rawget(_G, "CraftwrightDB")
-  if not (d and type(cw) == "table") then return end
+  if not (d and type(cw) == "table") or d.vendorHandedOver then return end
   for id, each in pairs(type(cw.vendorLimited) == "table" and cw.vendorLimited or {}) do
     if not (d.vendorLimited and d.vendorLimited[id]) then Keep(d, id, each, true) end
   end
   for id, each in pairs(type(cw.vendor) == "table" and cw.vendor or {}) do
     if not (d.vendor and d.vendor[id]) then Keep(d, id, each, false) end
   end
-  cw.vendor, cw.vendorLimited = nil, nil
+  d.vendorHandedOver = (GetServerTime and GetServerTime()) or true
 end
 
 local ev = CreateFrame("Frame")

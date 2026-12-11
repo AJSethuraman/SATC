@@ -126,3 +126,6 @@ unit_fix_mwah_search.lua
 unit_fix_mwah_sweep.lua
 unit_fix_mwcore_browse.lua
 unit_fix_mwcore_misc.lua
+unit_fix_mwflips_handover.lua
+unit_fix_mwflips_house.lua
+unit_fix_mwflips_vendor.lua
