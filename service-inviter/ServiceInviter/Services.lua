@@ -159,12 +159,16 @@ function C.OfferedPrice(text)
 end
 
 -- How many people a request is for ("for 2", "x2", "2x", "2 ppl", "3 of us"), or nil for
--- one. "summon 2 uc" (2 = to) and "for 2 gold" (a price) are not a head count.
+-- one. "summon 2 uc" (2 = to) and "for 2 gold" (a price) are not a head count. Nor is a bare
+-- "for 40": past a party of 5 it is a head count only with a word saying so ("for 10 ppl"). Until
+-- 1.0.2 "wtb summon to TB for 40", an offer of 40 silver, was refused as forty people.
 local HEADS = { ppl = true, people = true, players = true, peeps = true, guys = true, of = true, chars = true }
 function C.PartySize(text)
     local t = " " .. tostring(text or ""):lower():gsub("[^%w]", " ") .. " "
     local n
-    for num, after in t:gmatch(" for (%d+) (%a*)") do if not UNIT[after] then n = tonumber(num) end end
+    for num, after in t:gmatch(" for (%d+) (%a*)") do
+        if not UNIT[after] and tonumber(num) <= 5 then n = tonumber(num) end
+    end
     n = n or tonumber(t:match(" x(%d+) ") or t:match(" (%d+)x "))
     if not n then
         for num, word in t:gmatch(" (%d+) (%a+)") do if HEADS[word] then n = tonumber(num) end end

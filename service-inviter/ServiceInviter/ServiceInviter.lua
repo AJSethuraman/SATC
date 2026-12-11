@@ -1,4 +1,4 @@
--- Service Inviter v1.0.1
+-- Service Inviter v1.0.2
 -- Watches chat for people asking to BUY what your group sells right now (summons to
 -- where the warlock is, the mage's portals, lockpicking, water, stones, buffs) and sends
 -- them a group invite. The rules live in Services.lua; docs/DESIGN.md says why. It also talks in your group and may
@@ -870,6 +870,11 @@ function Jobs.PriceWhy(key, dest, market)
 end
 -- A rival's ad: a seller word, a summon word, a price, and the cities it names. Not you, not
 -- anyone in your group, not your workers.
+Jobs.RIVAL_BUYER = { "wtb", "wtbuy", "buying" }
+-- these open a seller's ad as well ("LF a summon to TB? selling for 20s", "Stop paying 50s!
+-- selling summons", "LF customers, selling ..."), so they mark a buyer only when not such a hook
+Jobs.RIVAL_ASKING = { "lf", "lfs", "lfp", "looking for", "paying" }
+Jobs.RIVAL_WANTS = { "customers", "customer", "buyers", "more customers", "more buyers" }
 function Jobs.WatchRival(text, sender, market)
     if type(text) ~= "string" or IsSecret(text) or type(sender) ~= "string" then return end
     if not market or market == "Whisper" then return end
@@ -885,6 +890,39 @@ function Jobs.WatchRival(text, sender, market)
         while #Jobs.rivalLog > 15 do table.remove(Jobs.rivalLog) end
     end
     if not HasAny(norm, SELLER) then return end
+    -- a buying word ahead of any seller word is a buyer ("WTB summoning service to TB 15s",
+    -- "wtb summon TB 15s, anyone selling?"): until 1.0.2 it counted as a rival at that price
+    -- read again with every ? and ! kept as a word, to tell a seller's opening question from a buyer's
+    local MARK = " zqz "
+    local marked = Norm((text:gsub("[?!]+", MARK)))
+    local function first(list)
+        local at
+        for _, w in ipairs(list) do
+            local i = marked:find(" " .. w .. " ", 1, true)
+            if i and (not at or i < at) then at = i end
+        end
+        return at
+    end
+    local sellAt = first(SELLER) or (#marked + 1)
+    local buyAt = first(Jobs.RIVAL_BUYER)
+    local buyer = buyAt and buyAt < sellAt
+    for _, w in ipairs(Jobs.RIVAL_ASKING) do
+        local i = marked:find(" " .. w .. " ", 1, true)
+        if not buyer and i and i < sellAt then
+            -- a hook: it wants customers, or it ends in ? or ! and the seller word comes straight
+            -- after. Anything in between ("LF summon TB? anyone selling?") leaves it a buyer's:
+            -- a missed ad costs less than a buyer's lowball taken for a rival's price
+            local hook = false
+            for _, c in ipairs(Jobs.RIVAL_WANTS) do
+                if marked:find(" " .. c .. " ", i + #w + 1, true) == i + #w + 1 then hook = true end
+            end
+            local between = marked:sub(i, sellAt)
+            local tail = between:match("^.*" .. MARK .. "(.*)$")
+            if tail and not tail:find("%S") then hook = true end
+            if not hook then buyer = true end
+        end
+    end
+    if buyer then note("not counted: a buyer's line") return end
     local price = Core.OfferedPrice(text)
     if not price or price <= 0 then note("not counted: no price in it") return end
     local named = false
@@ -1196,10 +1234,19 @@ end
 -- Times they used you before this visit (0 for someone new).
 function Jobs.Before(j)
     if j and j.previewBefore then return j.previewBefore end   -- Preview's pretend regular
-    local c
-    if j then for k, v in pairs(Jobs.Book()) do if k:lower() == j.name:lower() then c = v end end end
-    if not c then return 0 end
-    return c.n - (j.recorded and 1 or 0)
+    if not j then return 0 end
+    -- counted straight from your book and each teammate's: Jobs.Book() builds the whole team's
+    -- book afresh, and this runs for every row of the list every second
+    local db, key, n, found = ServiceInviterDB, j.name:lower(), 0, false
+    local function count(t)
+        for k, c in pairs(type(t) == "table" and t or {}) do
+            if k:lower() == key then n, found = n + (c.n or 0), true end
+        end
+    end
+    count(db.customers)
+    for _, b in pairs(type(db.teambooks) == "table" and db.teambooks or {}) do count(b.customers) end
+    if not found then return 0 end
+    return n - (j.recorded and 1 or 0)
 end
 function Jobs.Ordinal(n)
     local tail = n % 100
@@ -1578,7 +1625,11 @@ local function Handle(text, sender, guid)
 
     local now = GetTime()
     local cooldown = ServiceInviterDB.cooldown or 180
-    if lastInvite[short] and now - lastInvite[short] < cooldown then D(short .. ": invited recently (cooldown)") return end
+    -- the wait stops the same line inviting twice; a whisper from someone who declined or never
+    -- answered is a new ask (until 1.0.2 it was dropped without a word for the rest of the wait)
+    local back = Jobs.Get(short)
+    back = curChannel == "whisper" and back and (back.status == "declined" or back.status == "noanswer") and back or nil
+    if not back and lastInvite[short] and now - lastInvite[short] < cooldown then D(short .. ": invited recently (cooldown)") return end
 
     local norm = Norm(text)
     local kw = KeywordHit(text, curChannel == "whisper")
@@ -1670,7 +1721,7 @@ local function Handle(text, sender, guid)
     -- an Asked buyer who now says just "inv": what they asked for, at the price they were told.
     -- Until 6 Dec 2026 the row was rebuilt from "inv" alone and lost the city and the service.
     local asked = Jobs.Get(short)
-    if not svc and asked and asked.status == "asked" and asked.service then
+    if not svc and asked and (asked.status == "asked" or asked == back) and asked.service then
         svc, dest, quote = asked.service, asked.dest, asked.price
     end
     -- a whisper naming no city ("inv", answering the ad): the lowest of the cities you sell, which
@@ -2130,6 +2181,10 @@ f.Handle = function(_, event, text, sender, arg3, channelName, _, _, _, chanInde
     if event == "PLAYER_LOGIN" then
         MigrateLegacy()
         MigrateServices()
+        -- 1.0.1 and before saved "stopped asking" on a teammate's book, for good
+        for _, tb in pairs(type(ServiceInviterDB.teambooks) == "table" and ServiceInviterDB.teambooks or {}) do
+            if type(tb) == "table" then tb.giveUp, tb.gaps = nil, nil end
+        end
         Report("theme", pcall(Jobs.Kit.Load))
         Report("minimap", pcall(Jobs.MakeMinimap))
         local isLoaded = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
@@ -3659,8 +3714,17 @@ end
 function Jobs.HandOff(poc, buyer, svc, dest, quote, channel, market, said, why, auto)
     local db = ServiceInviterDB
     local test = db.dryrun and "1" or "0"
-    Jobs.TeamSay("BUY", poc, buyer, svc or "summons", dest or "", quote or "", channel or "", market or "", test,
-        db.dryrun and (db.testto or FullName("player") or "") or "", why or "", tostring(said or ""):sub(1, 60), auto and "1" or "0")
+    -- the last field says whether to invite, and a message is cut at 250: what they said and why
+    -- are shortened to fit, so it is never the part lost (until 1.0.2 a long hand-off of a
+    -- channel buyer arrived without it and was invited with no click)
+    local head = { "BUY", poc, buyer, svc or "summons", dest or "", quote or "", channel or "", market or "", test,
+        db.dryrun and (db.testto or FullName("player") or "") or "" }
+    local room = 250 - 13   -- the tabs between 13 fields, and the flag
+    for _, v in ipairs(head) do room = room - #tostring(v) end
+    local saidCut = tostring(said or ""):sub(1, math.max(0, math.min(60, room)))
+    local whyCut = tostring(why or ""):sub(1, math.max(0, room - #saidCut))
+    Jobs.TeamSay(head[1], head[2], head[3], head[4], head[5], head[6], head[7], head[8], head[9], head[10],
+        whyCut, saidCut, auto and "1" or "0")
     P((db.dryrun and "|cffffd100TEST|r " or "") .. "handed " .. buyer .. " " .. Jobs.ChanTag(market or channel) .. " quoted " ..
         (Core.Money(quote) or "free") .. " to |cff" .. Jobs.PRICE_COLORS.team .. poc .. "|r")
     if svc then P("|cff999999   quoted|r " .. Jobs.PriceWhy(svc, dest, market)) end
@@ -4296,7 +4360,9 @@ function Jobs.CheckBook(who, rev)
         b.rev, b.customers, b.scammers, b.an = 0, {}, {}, {}
     end
     if rev <= (b.rev or 0) then return nil end
-    if b.giveUp then return "their book: stopped asking (pieces kept going missing)" end
+    -- three lossy sends stop the asking for this session only. Until 1.0.2 the count and the
+    -- stop were kept on the saved book, so they added up over every session and never cleared.
+    if Jobs.Team.giveUp and Jobs.Team.giveUp[who:lower()] then return "their book: stopped asking (pieces kept going missing)" end
     Jobs.Team.asked = Jobs.Team.asked or {}
     local was = Jobs.Team.asked[who]
     if was and was.rev >= rev and GetTime() - was.t < 20 then return "their book: already asked" end
@@ -4318,6 +4384,33 @@ local function Unpairs(s, numkeys)
     end
     return t
 end
+-- A long list in pieces of at most `budget` bytes, so no book line is cut by the game's 250 (a cut
+-- line loses its number, the last field, and that send could never complete).
+function Jobs.PairChunks(t, budget)
+    local out, cur, size = {}, {}, 0
+    local all = Pairs(t)
+    for pair in all:gmatch("[^,]+") do
+        if #pair <= budget then
+            if #cur > 0 and size + #pair + 1 > budget then out[#out + 1] = table.concat(cur, ",") cur, size = {}, 0 end
+            cur[#cur + 1] = pair size = size + #pair + 1
+        end
+    end
+    if #cur > 0 or #out == 0 then out[#out + 1] = table.concat(cur, ",") end
+    return out
+end
+-- One customer's list in a single piece: the most-used entries that fit.
+function Jobs.PairsFit(t, budget)
+    local all = Pairs(t)
+    if #all <= budget then return all end
+    local list, keep, size = {}, {}, 0
+    for k, v in pairs(t) do list[#list + 1] = { k = k, v = tonumber(v) or 0 } end
+    table.sort(list, function(x, y) if x.v ~= y.v then return x.v > y.v end return tostring(x.k) < tostring(y.k) end)
+    for _, e in ipairs(list) do
+        local len = #(tostring(e.k) .. "=" .. tostring(t[e.k])) + 1
+        if size + len <= budget then keep[e.k] = t[e.k] size = size + len end
+    end
+    return Pairs(keep)
+end
 -- What changed in your book since `since`, a line each, oldest first, then END.
 -- Customers go several to a line (CB: records split by \30, fields by \31), so a 310-customer
 -- book is about a hundred lines, not three hundred: the game limits how much one character sends
@@ -4330,7 +4423,8 @@ function Jobs.BookLines(since)
     local rev = Jobs.BookRev()
     for name, c in pairs(type(db.customers) == "table" and db.customers or {}) do
         if (c.rev or 0) > since then
-            items[#items + 1] = { c.rev, "c", table.concat({ c.rev, name, c.n or 0, c.worth or 0, c.first or 0, c.last or 0, Pairs(c.by), Pairs(c.to) }, Jobs.FLD) }
+            local by = Jobs.PairsFit(c.by, 80)
+            items[#items + 1] = { c.rev, "c", table.concat({ c.rev, name, c.n or 0, c.worth or 0, c.first or 0, c.last or 0, by, Jobs.PairsFit(c.to, 120 - #by) }, Jobs.FLD) }
         end
     end
     for name, e in pairs(type(db.scammers) == "table" and db.scammers or {}) do
@@ -4343,9 +4437,14 @@ function Jobs.BookLines(since)
         local nm = type(a.near) == "table" and a.near or { n = 0, worth = 0 }
         local r = a.rev
         items[#items + 1] = { r, "line", { "A", r, "base", (a.n or 0) .. "|" .. (a.worth or 0) .. "|" .. (a.since or 0) .. "|" .. (nm.n or 0) .. "|" .. (nm.worth or 0) } }
-        for _, part in ipairs({ "to", "by", "hour", "day" }) do items[#items + 1] = { r, "line", { "A", r, part, Pairs(a[part]) } } end
-        items[#items + 1] = { r, "line", { "A", r, "nwhy", Pairs(nm.why) } }
-        items[#items + 1] = { r, "line", { "A", r, "nto", Pairs(nm.to) } }
+        -- a long list goes over several lines of the same part: the first replaces what the
+        -- teammate holds, the rest add to it (a copy before 1.0.2 keeps the last piece only)
+        local function stat(part, t)
+            for _, piece in ipairs(Jobs.PairChunks(t, 200)) do items[#items + 1] = { r, "line", { "A", r, part, piece } } end
+        end
+        for _, part in ipairs({ "to", "by", "hour", "day" }) do stat(part, a[part]) end
+        stat("nwhy", nm.why)
+        stat("nto", nm.to)
     end
     table.sort(items, function(x, y) return x[1] < y[1] end)
     local lines, pack, packRev = {}, {}, 0
@@ -4419,7 +4518,11 @@ function Jobs.BookHear(kind, f, who, me)
     if kind ~= "END" then
         local seq = tonumber(f[#f])
         if seq then
-            if seq == 1 or not Jobs.Team.recv[who] then Jobs.Team.recv[who] = { got = {}, rev = {} } end
+            -- a number no higher than one already held is a new send whose line 1 was lost, after
+            -- a send whose END was lost: it starts again, not on top of the old one
+            local held = Jobs.Team.recv[who]
+            if seq == 1 or not held or seq <= (held.max or 0) then Jobs.Team.recv[who] = { got = {}, rev = {} } end
+            Jobs.Team.recv[who].max = seq
             Jobs.Team.recv[who].got[seq] = true
             Jobs.Team.recv[who].rev[seq] = tonumber(f[2]) or 0
         end
@@ -4427,6 +4530,9 @@ function Jobs.BookHear(kind, f, who, me)
     if kind == "END" then
         local r, n = tonumber(f[2]) or 0, tonumber(f[3])
         local batch = Jobs.Team.recv[who]
+        -- no line at all arrived before this END: every one is missing (until 1.0.2 that was
+        -- taken for a complete send, and the lost lines were never asked for again)
+        if n and n > 0 and not batch then batch = { got = {}, rev = {} } end
         if n and batch then
             local missing
             for i = 1, n do if not batch.got[i] then missing = i break end end
@@ -4437,11 +4543,13 @@ function Jobs.BookHear(kind, f, who, me)
                 -- adds to it. Three tries a session at most.
                 local upTo = missing > 1 and ((batch.rev[missing - 1] or 1) - 1) or (b.rev or 0)
                 if upTo > (b.rev or 0) then b.rev = upTo end
-                b.gaps = (b.gaps or 0) + 1
+                local key = who:lower()
+                Jobs.Team.gaps, Jobs.Team.giveUp = Jobs.Team.gaps or {}, Jobs.Team.giveUp or {}
+                Jobs.Team.gaps[key] = (Jobs.Team.gaps[key] or 0) + 1
                 Jobs.Team.asked = Jobs.Team.asked or {}
                 Jobs.Team.asked[who] = { t = GetTime(), rev = r }
-                if b.gaps >= 3 then
-                    b.giveUp = true
+                if Jobs.Team.gaps[key] >= 3 then
+                    Jobs.Team.giveUp[key] = true
                     P("|cffff8040" .. who .. "'s customer book keeps arriving with pieces missing|r. Stopped asking until you log in again.")
                 end
                 Jobs.bookNote = "line " .. missing .. " of " .. n .. " didn't arrive: will ask again from change " .. (b.rev or 0) .. " at their next hello"
@@ -4449,6 +4557,7 @@ function Jobs.BookHear(kind, f, who, me)
             end
         end
         if r > (b.rev or 0) then b.rev = r end
+        if Jobs.Team.gaps then Jobs.Team.gaps[who:lower()] = nil end   -- a clean send: three in a row, not three ever
         Jobs.bookNote = "their book is up to date (change " .. r .. ")"
         local n = 0
         for _ in pairs(b.customers or {}) do n = n + 1 end
@@ -4489,6 +4598,13 @@ function Jobs.BookHear(kind, f, who, me)
         end
     else
         local part = f[3]
+        -- a second line of the same part in this send is the next piece of a long list
+        local batch = Jobs.Team.recv[who]
+        local more = batch and batch.parts and batch.parts[part]
+        if batch then batch.parts = batch.parts or {} batch.parts[part] = true end
+        local function put(holder, key, t)
+            if more and type(holder[key]) == "table" then for k, v in pairs(t) do holder[key][k] = v end else holder[key] = t end
+        end
         if part == "base" then
             local n, worth, since, nn, nw = tostring(f[4] or ""):match("^(%-?[%d.]*)|(%-?[%d.]*)|(%-?[%d.]*)|(%-?[%d.]*)|(%-?[%d.]*)$")
             b.an.n, b.an.worth, b.an.since = tonumber(n) or 0, tonumber(worth) or 0, tonumber(since)
@@ -4496,9 +4612,9 @@ function Jobs.BookHear(kind, f, who, me)
             b.an.near.n, b.an.near.worth = tonumber(nn) or 0, tonumber(nw) or 0
         elseif part == "nwhy" or part == "nto" then
             b.an.near = b.an.near or {}
-            b.an.near[part == "nwhy" and "why" or "to"] = Unpairs(f[4])
+            put(b.an.near, part == "nwhy" and "why" or "to", Unpairs(f[4]))
         elseif part == "to" or part == "by" or part == "hour" or part == "day" then
-            b.an[part] = Unpairs(f[4], part == "hour" or part == "day")
+            put(b.an, part, Unpairs(f[4], part == "hour" or part == "day"))
         end
         Jobs.bookNote = "saved their stats (" .. tostring(part) .. ")"
     end
@@ -4514,7 +4630,7 @@ function Jobs.BookTick()
         for _, l in ipairs(lines) do Jobs.outbox[#Jobs.outbox + 1] = l end
         Jobs.bookSending, Jobs.bookSendingSince = true, Jobs.wantSince or 0
         local n = #lines - 1
-        if n > 20 then P("sending your customer book to the team: " .. n .. " lines, about " .. math.ceil(n * Jobs.OUT_EVERY / 60 + 0.5) .. " min") end
+        if n > 20 then P("sending your customer book to the team: " .. n .. " lines, est. " .. math.ceil(n * Jobs.OUT_EVERY / 60 + 0.5) .. " min") end
         Jobs.wantAt, Jobs.wantSince = nil, nil
     end
     if Jobs.TeamOn() and Jobs.bookTold and Jobs.BookRev() > Jobs.bookTold and GetTime() - Jobs.Team.lastHi > 10 then
