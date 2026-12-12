@@ -3407,6 +3407,7 @@ local function BuildConfig()
         capsBox:Sync()
         firstBox:Sync()
         for _, s in ipairs(segs) do s:SetSelected(s.key == curLine) end
+        if E.LayTokens then E.LayTokens() end
         Preview()
     end
     for _, s in ipairs(segs) do s.owner = { Load = Load } end
@@ -3444,11 +3445,10 @@ local function BuildConfig()
     }
     local measure = E:CreateFontString(nil, "OVERLAY")
     ApplyFont(measure, nil, 12, "")
-    local cx, cy = 0, -102
+    local tokenBtns = {}
     for _, tk in ipairs(TOKENS) do
         measure:SetText(tk[1])
         local w = math.ceil((measure:GetStringWidth() or 60) + 22)
-        if cx + w > 428 then cx, cy = 0, cy - 32 end
         local token = tk[2]
         local b = FlatButton(E, tk[1], w, 26, function()
             edit:SetFocus()
@@ -3456,10 +3456,26 @@ local function BuildConfig()
             DB[EDIT[curLine][1]] = edit:GetText()
             Preview()
         end)
-        b:SetPoint("TOPLEFT", E, "TOPLEFT", cx, cy)
-        cx = cx + w + 6
+        b.token, b.w = token, w
+        tokenBtns[#tokenBtns + 1] = b
     end
     measure:SetText("")
+    -- the Bounty token is offered only on the Kill List line, the one kill that has a bounty (a line already holding %g still works)
+    E.LayTokens = function()
+        local cx, cy = 0, -102
+        for _, b in ipairs(tokenBtns) do
+            if b.token == "%g" and curLine ~= "kl" then
+                b:Hide()
+            else
+                if cx + b.w > 428 then cx, cy = 0, cy - 32 end
+                b:ClearAllPoints()
+                b:SetPoint("TOPLEFT", E, "TOPLEFT", cx, cy)
+                b:Show()
+                cx = cx + b.w + 6
+            end
+        end
+    end
+    E.LayTokens()
 
     local function ConfigSegs(defs)
         for i, s in ipairs(segs) do

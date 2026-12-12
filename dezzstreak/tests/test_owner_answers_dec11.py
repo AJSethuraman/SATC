@@ -154,9 +154,8 @@ def test_default_on_the_kill_list_tab_puts_the_kill_list_line_back():
     assert ev(l, "return DB.klText") == "%v was on the Kill List! %g bounty claimed by %p!"
 
 
-def test_the_default_button_fits_the_editor_and_overlaps_nothing():
-    l = world()
-    ev(l, "OPEN() CLICK('Yelling')")
+def _no_overlaps(l, tab):
+    ev(l, "CLICK('%s')" % tab)
     rects, ew, eh = ev(l, "return EDITOR_RECTS()")
     rows = [r.split("\t") for r in rects.split("\n")]
     boxes = [(float(x), float(y), float(w), float(h), s == "1", n) for x, y, w, h, s, n in rows]
@@ -165,9 +164,45 @@ def test_the_default_button_fits_the_editor_and_overlaps_nothing():
     shown = [b for b in boxes if b[4]]
     for x, y, w, h, _, n in shown:
         assert x >= 0 and x + w <= ew and y <= 0 and -y + h <= eh, ("outside the editor", n, x, y, w, h, ew, eh)
+        assert -y + h <= 172, ("runs into the 'Looks like' bar at 172 down", n, y, h)
     for i, a in enumerate(shown):
         for b in shown[i + 1:]:
             ax, ay, aw, ah = a[0], -a[1], a[2], a[3]
             bx, by, bw, bh = b[0], -b[1], b[2], b[3]
             apart = ax + aw <= bx or bx + bw <= ax or ay + ah <= by or by + bh <= ay
-            assert apart, ("overlap", a, b)
+            assert apart, ("overlap", tab, a, b)
+    return names
+
+
+def test_the_default_button_fits_the_editor_and_overlaps_nothing():
+    """Checked on both tabs the editor sits on; the token buttons re-flow when Bounty is left out."""
+    l = world()
+    ev(l, "OPEN()")
+    _no_overlaps(l, "Yelling")
+    assert "Bounty" in _no_overlaps(l, "Kill List")
+
+
+# --------------------------------------------------------------------------------------- 28: Bounty only on Kill List
+def _bounty_shown(l):
+    return ev(l, "local b = LABELLED('Bounty') return b and not rawget(b, '_hid')")
+
+
+def test_bounty_token_is_offered_only_on_the_kill_list_line():
+    l = world()
+    ev(l, "OPEN() CLICK('Kill List')")
+    assert _bounty_shown(l) is True  # control: the button exists and shows where it belongs
+    assert ev(l, "return not rawget(LABELLED('Reason'), '_hid')") is True
+    for line in ("Milestone", "High score", "Streak tier", "Multi-kill"):
+        ev(l, "CLICK('Yelling') CLICK('%s')" % line)
+        assert _bounty_shown(l) is False, line
+        assert ev(l, "return not rawget(LABELLED('Reason'), '_hid')") is True, line
+    ev(l, "CLICK('Kill List')")
+    assert _bounty_shown(l) is True
+
+
+def test_a_streak_line_already_holding_a_bounty_token_still_works():
+    nk = "NexiumKillListDB={lists={a={entries={x={f='Foe',l='Last',b=1500}}}},settings={}}"
+    l = world(nk)
+    msg = ev(l, "OPEN() CLICK('Yelling') CLICK('Streak tier') "
+                "DB.klYell=false DB.chYell=true DB.tierText='%s! %g bounty!' T=T+100 BLOW('Foe Last') FLUSH() return SENT[1].msg")
+    assert msg == "First Blood! 1,500g bounty!", msg
