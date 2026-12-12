@@ -3378,7 +3378,7 @@ local function BuildConfig()
         function(v) DB.pFirst = v and true or false E.Preview() end)
     firstBox:SetPoint("TOPLEFT", E, "TOPLEFT", 246, -81)
 
-    local edit = EditField(E, 428, 30, 13)
+    local edit = EditField(E, 360, 30, 13)
     edit:SetPoint("TOPLEFT", E, "TOPLEFT", 0, -48)
     edit:SetMaxLetters(200)
     Label(E, "Click to add to the line:", 0, -86, 11, K.muted, 230)
@@ -3411,6 +3411,21 @@ local function BuildConfig()
     end
     for _, s in ipairs(segs) do s.owner = { Load = Load } end
     E.Preview = Preview
+    -- Default: the line on screen goes back to its built-in text (a line saved short is never repaired on its own)
+    local LINE_NAME = { milestone = "Milestone", high = "High score", tier = "Streak tier", multi = "Multi-kill", kl = "Kill List" }
+    local defBtn = FlatButton(E, "Default", 62, 30, function()
+        local key, name = EDIT[curLine][1], LINE_NAME[curLine]
+        DezzStreakKit.Confirm({
+            title = "Put the line back?",
+            lines = { name .. " goes back to:", DEFAULTS[key] },
+            yes = "Put it back",
+            onYes = function()
+                DB[key] = DEFAULTS[key]
+                Load()
+            end,
+        })
+    end, "ghost")
+    defBtn:SetPoint("TOPLEFT", E, "TOPLEFT", 366, -48)
     edit:SetScript("OnTextChanged", function(self, user) if user then DB[EDIT[curLine][1]] = self:GetText() Preview() end end)
     edit:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
     -- every keystroke is saved, so Escape puts back the line as it was when the box was clicked into (or the line was picked)

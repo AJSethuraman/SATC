@@ -19,13 +19,17 @@ ev = A.ev
 _h = A._h
 
 # frames remember SetPoint / SetSize / SetWidth / SetHeight (font strings keep the harness's own _w untouched)
-_HOOK = 'if k=="HookScript" then'
+_HOOK = 'if k=="SetScript" then'  # first in the proxy's lookup, so these win over the harness's own Show / Hide
 _GEOM = ('if k=="SetPoint" then return function(self,p,rel,rp,x,y) if type(rel)=="number" then rel,rp,x,y=nil,nil,rel,rp end '
          'self._pt={p,rel,rp,x or 0,y or 0} end end\n    '
          'if k=="ClearAllPoints" then return function(self) self._pt=nil end end\n    '
          'if k=="SetSize" then return function(self,w,h) self._bw,self._bh=w,h end end\n    '
          'if k=="SetWidth" then return function(self,w) self._bw=w end end\n    '
-         'if k=="SetHeight" then return function(self,h) self._bh=h end end\n    ' + _HOOK)
+         'if k=="SetHeight" then return function(self,h) self._bh=h end end\n    '
+         # a frame is shown until hidden, as in the game (the harness's own _shown starts false and stays as it was)
+         'if k=="Show" then return function(self) self._shown=true self._hid=false end end\n    '
+         'if k=="Hide" then return function(self) self._shown=false self._hid=true end end\n    '
+         'if k=="SetShown" then return function(self,v) self._shown=v and true or false self._hid=not v end end\n    ' + _HOOK)
 assert _HOOK in A.PRELUDE
 PRELUDE = A.PRELUDE.replace(_HOOK, _GEOM, 1)
 
@@ -46,7 +50,7 @@ end
 function MSGBOX()
   for _, fr in ipairs(EVS_ALL) do
     local s = fr._scripts
-    if s.OnTextChanged and s.OnEscapePressed and s.OnEnterPressed and fr._bw and fr._bw > 200 then return fr end
+    if s.OnTextChanged and s.OnEscapePressed and s.OnEnterPressed and (rawget(fr, "_bw") or 0) > 200 then return fr end
   end
   error("message edit box not found")
 end
@@ -56,18 +60,18 @@ function NO() local n = NAMED.DezzStreakConfirm.no n._scripts.OnClick(n) end
 -- every frame placed TOPLEFT on the message editor, as "x y w h name" lines
 function EDITOR_RECTS()
   local box = MSGBOX()
-  local E = box._pt[2]
+  local E = rawget(box, "_pt")[2]
   local o = {}
   for _, f in ipairs(EVS_ALL) do
-    local p = f._pt
-    if p and p[2] == E and p[1] == "TOPLEFT" and p[3] == "TOPLEFT" and f._bw and f._bh then
+    local p = rawget(f, "_pt")
+    if p and p[2] == E and p[1] == "TOPLEFT" and p[3] == "TOPLEFT" and rawget(f, "_bw") and rawget(f, "_bh") then
       local t = rawget(f, "text")
       local name = (f == box and "EDITBOX") or (t and rawget(t, "_text")) or "?"
-      local shown = f._shown or f == box
+      local shown = not rawget(f, "_hid")
       o[#o + 1] = table.concat({ p[4], p[5], f._bw, f._bh, shown and "1" or "0", name }, "\t")
     end
   end
-  return table.concat(o, "\n"), E._bw, E._bh
+  return table.concat(o, "\n"), rawget(E, "_bw"), rawget(E, "_bh")
 end
 '''
 
@@ -123,3 +127,47 @@ def test_the_post_tiers_box_is_gone_from_settings():
     texts = ev(l, "OPEN() return TEXTS()")
     assert "Minimap button" in texts  # control: the Display page's boxes are found
     assert "Post tiers to party" not in texts
+
+
+# ------------------------------------------------------------------------------------------------ 27: Default button
+def test_default_puts_the_streak_tier_line_back_after_asking():
+    l = world()
+    ev(l, "OPEN() CLICK('Yelling') CLICK('Streak tier') TYPE(MSGBOX(), '%s!')")
+    assert ev(l, "return DB.tierText") == "%s!"
+    ev(l, "CLICK('Default')")
+    assert ev(l, "return NAMED.DezzStreakConfirm._shown") is True
+    assert ev(l, "return DB.tierText") == "%s!", "Default changed the line before asking"
+    ev(l, "NO()")
+    assert ev(l, "return DB.tierText") == "%s!"
+    ev(l, "CLICK('Default') YES()")
+    want = "%s! %p is on a %n kill streak!"
+    assert ev(l, "return DB.tierText") == want
+    assert ev(l, "return MSGBOX()._text") == want
+    assert ev(l, "return DB.yellText") == "%n kills and still standing! Who is next?"  # the other lines untouched
+    assert ev(l, "return ERRS()") == ""
+
+
+def test_default_on_the_kill_list_tab_puts_the_kill_list_line_back():
+    l = world()
+    ev(l, "OPEN() CLICK('Kill List') TYPE(MSGBOX(), '%v')")
+    ev(l, "CLICK('Default') YES()")
+    assert ev(l, "return DB.klText") == "%v was on the Kill List! %g bounty claimed by %p!"
+
+
+def test_the_default_button_fits_the_editor_and_overlaps_nothing():
+    l = world()
+    ev(l, "OPEN() CLICK('Yelling')")
+    rects, ew, eh = ev(l, "return EDITOR_RECTS()")
+    rows = [r.split("\t") for r in rects.split("\n")]
+    boxes = [(float(x), float(y), float(w), float(h), s == "1", n) for x, y, w, h, s, n in rows]
+    names = [b[5] for b in boxes]
+    assert "EDITBOX" in names and "Default" in names and "Reason" in names, names  # control: the editor is read
+    shown = [b for b in boxes if b[4]]
+    for x, y, w, h, _, n in shown:
+        assert x >= 0 and x + w <= ew and y <= 0 and -y + h <= eh, ("outside the editor", n, x, y, w, h, ew, eh)
+    for i, a in enumerate(shown):
+        for b in shown[i + 1:]:
+            ax, ay, aw, ah = a[0], -a[1], a[2], a[3]
+            bx, by, bw, bh = b[0], -b[1], b[2], b[3]
+            apart = ax + aw <= bx or bx + bw <= ax or ay + ah <= by or by + bh <= ay
+            assert apart, ("overlap", a, b)
