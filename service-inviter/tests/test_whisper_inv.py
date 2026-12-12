@@ -28,3 +28,13 @@ def test_not_while_selling_is_off():
     g.run('ServiceInviterDB.opts.enabled = false')
     g.event("CHAT_MSG_WHISPER", "inv", "Kaldrok", "", "", "", "", "", "", "")
     assert list(g.g.INVITED.values()) == []
+def test_with_selling_off_a_keyword_invite_is_not_counted_as_an_ad_answer():
+    """Keywords on, selling off: "inv" still invites as a keyword, but is not an answer to the ad (item 29)."""
+    g = world(LOCK, "summons = { price = 35 }")
+    g.run('ServiceInviterDB.role = "lock" ServiceInviterDB.opts = { marks = false, kwon = true }')
+    g.run("ServiceInviter_Test.PostAd()")
+    assert [m for ch, to, m in g.sent() if ch == "CHANNEL"], "the ad must have gone out for this test to mean anything"
+    g.run('ServiceInviterDB.opts.enabled = false')
+    g.event("CHAT_MSG_WHISPER", "inv", "Kaldrok", "", "", "", "", "", "", "")
+    assert list(g.g.INVITED.values()) == ["Kaldrok"]
+    assert "answered your ad" not in g.eval('ServiceInviter_Test.Jobs.Get("Kaldrok").why')
