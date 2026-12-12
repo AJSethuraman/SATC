@@ -2025,7 +2025,7 @@ function CW.BuyNext(b, count)
   if not (b and S.ctx.ah) or S.quote then return end
   -- one to an auction (a rod, a piece of gear): no commodity price exists for it. Found and bought as a recipe is,
   -- the cheapest one a click.
-  if CW.NotCommodity(b.id) then CW.FindRecipe(b.id, "buy") return end
+  if CW.NotCommodity(b.id) then CW.FindRecipe(b.id, "buy", b.row) return end
   S.shop = S.shop or { done = 0 }
   if count then S.shop.total = S.shop.done + count end
   CW.StartPurchase(b.id, b.n, b.cost)
@@ -2082,12 +2082,13 @@ end
 
 -- A recipe item on the auction house: the first press looks for it, the second buys the cheapest.
 -- kind: the kind of row in the auction house list it's for ("recipe" unless given; "buy" for a material that is one
--- to an auction, CW.BuyNext).
-function CW.FindRecipe(id, kind)
+-- to an auction, CW.BuyNext). row: the auction house list row it was pressed from, so the purchase is counted to
+-- that row (a guildmate's order, or the route's), not the first row for the item.
+function CW.FindRecipe(id, kind, row)
   if not S.ctx.ah or S.offer then return end
   if CW.FlipsOut() then CW.Msg(FLIP_WAIT, "warn") return end
   CW.HoldFlips(true)
-  S.offer = { id = id, at = GetTime(), kind = kind }
+  S.offer = { id = id, at = GetTime(), kind = kind, row = row }
   MW().AH.Search(id)
 end
 
@@ -4264,10 +4265,10 @@ On("PLAYER_LOGIN", function()
       end)
       MW().AH.OnBought(function(auctionID)
         if S.offer and S.offer.confirmed then
-          local id, kind = S.offer.id, S.offer.kind or "recipe"
+          local id, kind, row = S.offer.id, S.offer.kind or "recipe", S.offer.row
           S.offer = nil
           CW.NoteBought(id, 1)
-          CW.AHDone(kind, id, 1)
+          CW.AHDone(kind, id, 1, row)
           CW.Msg("Bought " .. CW.ItemName(id) .. ". Get it from your mailbox.", "good")
         end
       end)
