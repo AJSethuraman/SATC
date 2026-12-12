@@ -12,7 +12,7 @@
     "title": "Craftwright",
     "folder": "craftwright-marketwright/Craftwright",
     "tests": "craftwright-marketwright",
-    "command": "/cw",
+    "command": "/craft",
     "blurb": "Plans your profession leveling and finds crafts that make money. Needs Marketwright."
   },
   {

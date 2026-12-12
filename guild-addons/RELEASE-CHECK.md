@@ -10,15 +10,15 @@ fails, stop and say which one and what you saw.
 2. **Clear old errors so you only see new ones: `/mw errors clear`.**
    Pass: it says how many it cleared.
 
-3. **Open the settings: `/mw` and `/cw settings`.**
+3. **Open the settings: `/mw` and `/craft settings`.**
    Pass: the version at the bottom of Marketwright's window is the one you're releasing. Every word fits its box,
    nothing is cut off with "..." and nothing runs past the edge.
 
-4. **Open a profession window (any of yours), wait 5 seconds, then `/cw check`.**
+4. **Open a profession window (any of yours), wait 5 seconds, then `/craft check`.**
    Pass: a line like "Tailoring, just now: 212 checked, all match the book". A few "differ" lines are worth a look
    but don't stop a release unless they are recipes you level with.
 
-5. **Look at a route: `/cw`, pick a profession, read the Route list.**
+5. **Look at a route: `/craft`, pick a profession, read the Route list.**
    Pass: the steps make sense, the costs look like today's prices, and the big button names the next step.
 
 6. **Open the auction house.**

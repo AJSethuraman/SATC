@@ -16,10 +16,10 @@
 --                                   item: the game's secure button) or run (a craft) }, or nil
 --   Craftwright.Orders.Buys()       what to buy at the auction house, on Craftwright's own list there (CW.BuildAHList)
 --                                   under "For your crates" and "For your writs": { { id, n, head } }
---   Craftwright.Orders.Show()       the panel (/cw orders); it shows itself when you carry a crate or a writ
+--   Craftwright.Orders.Show()       the panel (/craft orders); it shows itself when you carry a crate or a writ
 -- With auto on (CraftwrightDB.ordersAuto, the default), a writ's quest is accepted when you use it, and handed in when
 -- you talk to its customer with the item: completed, and its reward taken when there's no choice to make. Not with
--- Craftwright off (/cw off). What's done today and a crate part filled are kept for each character
+-- Craftwright off (/craft off). What's done today and a crate part filled are kept for each character
 -- (CraftwrightDB.writDone and orderFill, by CW.Char()).
 local _, CW = ...
 local O = {}
@@ -492,7 +492,7 @@ end
 -- Writs' quests: accepted, completed and handed in for you (auto, on unless CraftwrightDB.ordersAuto is false)
 
 function O.Auto()
-  if CW.On and not CW.On() then return false end   -- /cw off: nothing runs on its own
+  if CW.On and not CW.On() then return false end   -- /craft off: nothing runs on its own
   local d = DB()
   return not (d and d.ordersAuto == false)
 end
@@ -586,7 +586,7 @@ end)
 
 ---------------------------------------------------------------------------------------------------------------------
 -- The panel: what's in your bags, what to buy, and one button for the next press. It shows itself while you carry a
--- crate or a writ (unless hidden: CraftwrightDB.ordersHidden; /cw orders brings it back).
+-- crate or a writ (unless hidden: CraftwrightDB.ordersHidden; /craft orders brings it back).
 
 local Kit = Marketwright and Marketwright.Kit
 local pf
@@ -686,7 +686,7 @@ local function Build()
   pf.wait:SetPoint("TOPLEFT", 10, -45)
   local close = Kit.Glyph(pf, "close")
   close:SetPoint("TOPRIGHT", -6, -6)
-  close.tip = "Hide (/cw orders shows it)"
+  close.tip = "Hide (/craft orders shows it)"
   close:SetScript("OnClick", function() if DB() then DB().ordersHidden = true end pf:Hide() end)
   pf:SetScript("OnEnter", function(self)
     if not GameTooltip then return end
@@ -754,7 +754,7 @@ end
 function O.Show()
   local d = DB()
   if d then d.ordersHidden = nil end
-  if CW.On and not CW.On() then CW.Msg(CW.OFF_SAY or "Craftwright is off. /cw on to turn it on.", "warn") return end
+  if CW.On and not CW.On() then CW.Msg(CW.OFF_SAY or "Craftwright is off. /craft on to turn it on.", "warn") return end
   O.Update()
   if not pf or not pf:IsShown() then CW.Msg("No crates or writs in your bags.", "warn") end
 end

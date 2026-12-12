@@ -44,7 +44,7 @@ so an edit is in the game after `/reload`. The guild's Discord bot hands them ou
 | Add-on | What it does | Money role |
 |---|---|---|
 | **Marketwright** (`/mw`) | Auction house data: full scans, browse prices, sweeps, sales estimates, price history, guild sharing of scans, an item page with graphs, "Your sales" with profit. Several guildies run it. | The market's memory. Everything else prices from it. |
-| **Craftwright** (`/cw`) | The owner's planner: the cheapest route to level a profession, "Crafts that make money", the auction house buy flow, and vendor flips. Only the owner runs it. Needs Marketwright and two third-party add-ons, Hammerprice and Hammerprice_Crafting (recipe data; not in this repository). | Turns the data into what to make, buy and sell. |
+| **Craftwright** (`/craft`) | The owner's planner: the cheapest route to level a profession, "Crafts that make money", the auction house buy flow, and vendor flips. Only the owner runs it. Needs Marketwright and two third-party add-ons, Hammerprice and Hammerprice_Crafting (recipe data; not in this repository). | Turns the data into what to make, buy and sell. |
 | **Service Inviter** (`/si`) | Sells summons and portals: posts ads in city channels, matches the cheapest rival's price per city, invites whispering buyers. | A service business, not goods. |
 | **All At Once** (`/allatonce`) | Hold Alt and right-click an item: every stack of it is sold to a vendor, banked, or moved to or from the guild bank. | Cuts clicks when selling flips and moving stock. |
 | **DezzStreak** (`/dezz`) | PvP kill streak announcer. | None. |

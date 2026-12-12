@@ -831,7 +831,7 @@ local function BuildOpts()
   opts.mini:HookScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     GameTooltip:SetText("Minimap button", 1, 1, 1)
-    Line("Left click: the plan window. Right click: turn Craftwright on or off. Drag: move it around the minimap. /cw minimap", T.dim)
+    Line("Left click: the plan window. Right click: turn Craftwright on or off. Drag: move it around the minimap. /craft minimap", T.dim)
     GameTooltip:Show()
   end)
   opts.mini:HookScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1045,8 +1045,8 @@ function UI.Build()
     GameTooltip:SetText(CW.On() and "Craftwright is on" or "Craftwright is off", 1, 1, 1)
     Line("Off: the window closes and nothing runs on its own: no opening with the profession window, no price searches, "
       .. "no pointing the way, no learning at trainers or taking from the mailbox, and no list at the auction house.", T.dim)
-    Line("Your plans and saved data stay as they are. /cw and the keys say it's off until you turn it on.", T.dim)
-    Line("Click to turn it " .. (CW.On() and "off" or "on") .. ". Also /cw on, /cw off, or right-click the minimap button.", T.accent)
+    Line("Your plans and saved data stay as they are. /craft and the keys say it's off until you turn it on.", T.dim)
+    Line("Click to turn it " .. (CW.On() and "off" or "on") .. ". Also /craft on, /craft off, or right-click the minimap button.", T.accent)
     GameTooltip:Show()
   end)
   head.onOff:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1630,7 +1630,7 @@ function UI.Render()
     lastErr = err
     CW.Log("render error: %s", tostring(err))
     if CW.Caught then CW.Caught(err, "the main window") end
-    CW.Say("display error. Type /cw log and send me the text.")
+    CW.Say("display error. Type /craft log and send me the text.")
   end
 end
 
@@ -1957,7 +1957,7 @@ function UI.RenderPlanner()
     SetColor(pf.detail, T.dim) UI.Fit(pf.detail, "")
   elseif pv.err or not pv.plan then
     noFigs()
-    SetColor(pf.detail, T.bad) UI.Fit(pf.detail, "Couldn't work out a plan. /cw log shows why.")
+    SetColor(pf.detail, T.bad) UI.Fit(pf.detail, "Couldn't work out a plan. /craft log shows why.")
   else
     plan = pv.plan
     steps = plan.steps
@@ -2304,7 +2304,7 @@ function UI.OrderFor(row, crafts)
   if not o then return end
   local who = row.who[1].name:gsub("%-.*$", "")
   CW.Msg("For " .. who .. ": " .. o.crafts .. " " .. CW.ItemName(row.item) .. (o.crafts == 1 and " craft" or " crafts")
-    .. ". Buy " .. CW.Profit.BuysText(o.buys) .. ". It's on your auction house list; /cw for shows it.", "good")
+    .. ". Buy " .. CW.Profit.BuysText(o.buys) .. ". It's on your auction house list; /craft for shows it.", "good")
 end
 
 -- A money row's tooltip: your time for a day's share of its sales, gold an hour of it, and how long it waits to sell.
@@ -2776,7 +2776,7 @@ local function BuildMoney()
   mf.writsBtn:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     GameTooltip:SetText("Craftsman's Writs", 1, 1, 1)
-    Line("Every writ and the cheapest way to fill it: buy the item or craft it. Also /cw writs.", T.dim)
+    Line("Every writ and the cheapest way to fill it: buy the item or craft it. Also /craft writs.", T.dim)
     GameTooltip:Show()
   end)
   mf.writsBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -3505,7 +3505,7 @@ end
 
 function UI.ChartsShown() local C = Charts() return C and C.Shown() or false end
 function UI.ShowOpts()
-  if not opts and not f and UI.Build then UI.Build() end   -- /cw settings before the main window was ever built
+  if not opts and not f and UI.Build then UI.Build() end   -- /craft settings before the main window was ever built
   if opts then UI.SyncOpts() PlaceOpts() opts:Show() end
 end
 -- worked out again: logged when it takes long enough to be felt (a frame is about 16 ms), at most every 30 s
@@ -4024,7 +4024,7 @@ local function Tab(parent)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetText("Craftwright", T.accent[1], T.accent[2], T.accent[3])
     Line("Level this profession the cheap way.", T.dim)
-    if not CW.On() then Line("Craftwright is off. /cw on to turn it on.", T.warn) end
+    if not CW.On() then Line("Craftwright is off. /craft on to turn it on.", T.warn) end
     GameTooltip:Show()
   end)
   b:SetScript("OnLeave", function() GameTooltip:Hide() end)

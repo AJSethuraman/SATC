@@ -3,7 +3,7 @@
 --   bought for the order, in the mail or bags: no row; mailed away: still no row
 --   part bought: the rest shows, whether the part bought is still held or mailed
 --   a purchase made from the route's own row is not counted to the order
---   /cw for clear forgets what was bought, so a new order starts whole
+--   /craft for clear forgets what was bought, so a new order starts whole
 dofile(TEST_ROOT .. "/stubs.lua")
 ITEMS[2840] = { name = "Copper Bar", icon = 1, stack = 20, sell = 2 }
 ITEMS[2853] = { name = "Copper Bracers", icon = 5, stack = 1, sell = 20 }
@@ -83,7 +83,7 @@ row = rowFor("For Zed", 2840)
 check(row and row.n == 3, "4 bought held and 3 spare: 3 to buy (got " .. tostring(row and row.n) .. ")")
 RemoveItem(2840, 100000)
 
--- /cw for clear forgets what was bought
+-- /craft for clear forgets what was bought
 SlashCmdList.CRAFTWRIGHT("for clear")
 check(CraftwrightDB.orders == nil or next(CraftwrightDB.orders) == nil, "cleared")
 check(not (CraftwrightDB.ordersBought and next(CraftwrightDB.ordersBought)), "and what was bought for them")

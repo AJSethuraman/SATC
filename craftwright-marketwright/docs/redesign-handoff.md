@@ -53,12 +53,12 @@ Marketwright was diffed line by line against the 0.7.0 copy in `AddOns/Claude ou
 **Craftwright**
 - **Vendor flips** (Core.lua "Vendor flips" and "What vendor flips have made" sections, about 600 lines). Auctions listed under what a vendor pays are found from Marketwright's scans, shown in the At the auction house list, bought with a click (one row, or all of them with the Vendor flips line), sold at any vendor, and tracked in `DB.flipBook` (this session and all time). Likely flips are watched between scans while the window is open at the AH (`CW.PumpFlipWatch` on the 1-second ticker), and sales of held flips are counted at a merchant (`CW.FlipWatchStart`, `FlipWatch`, `FlipWatchEnd` on merchant events and `PLAYER_MONEY`).
 - New setting **Vendor flips worth**: Off, 1s, 10s, 1g (`DB.flipMin`, default 100 copper = 1s, false = off). Each button has a tooltip.
-- New command **`/cw flips`** (also `/cw flip`): lists flips in chat anywhere, and brings back the AH list if you closed it.
+- New command **`/craft flips`** (also `/craft flip`): lists flips in chat anywhere, and brings back the AH list if you closed it.
 - **Crafts that make money** gained a **To learn** button (`DB.moneyLearn`, its own list of recipes your characters could learn, with a tooltip), a **SPEND** column (`dayCost`, with tooltip "Spend for a day's sales"), and a **totals row** at the bottom ("A day of everything listed", with its own tooltip).
 - Commodity buys can fall back to a click when the game blocks an addon call: `DB.startByClick` and `DB.confirmByClick` are set from the "Interface action failed" event, with the message "The game wants a click for the price. Click to buy." Keep this path. It is easy to break when restyling the action button or the AH list.
 - Craftwright listens to `Marketwright.OnLook` so the money list refreshes when you browse or search at the AH.
 - `DB.version` 7 clears `DB.intraday` and `DB.watch`. Leave that migration alone.
-- GearSets.lua grew. `/cw sets` and `/cw sets check` are unchanged.
+- GearSets.lua grew. `/craft sets` and `/craft sets check` are unchanged.
 
 **Marketwright**
 - **Browse prices**: the AH's own list (typing a name, opening a category) now records each item's lowest and count (`MW.NoteBrowse`, `m.browsed`), used by `MW.Item` until a newer scan. New public API `MW.OnLook(fn)` that Craftwright uses.
@@ -148,7 +148,7 @@ Same chart, same data, same Week and 3 days buttons, same hover and right-click 
 - Right click: turn the addon on or off.
 - Drag: move around the minimap edge. Position saved.
 - The tooltip shows the key numbers and the click hints.
-- Add a checkbox and a slash command (`/cw minimap`, `/mw minimap`) to hide the button.
+- Add a checkbox and a slash command (`/craft minimap`, `/mw minimap`) to hide the button.
 - Guard `Minimap`, `GetMinimapShape` and wrap risky calls in `pcall`.
 
 ### Themes
@@ -173,9 +173,9 @@ The theme is saved once and used by both addons. If Marketwright is the owner of
 
 ### Master ON/OFF: define it precisely
 This is the one new behavior that can break things, so define it in code comments and in your report.
-- **Craftwright OFF**: the window hides, and everything automatic stops: auto open, auto price search at the AH, auto travel pointer and nameplate marker, auto learn, auto mail, the "At the auction house" list window, **flip watching at the AH and the flip sale tracking at a merchant**, and the `OnLook` refresh. The 1-second ticker returns early. The tabs on the profession and AH windows stay, but their tooltip says it is off. Flips already bought stay in `DB.flipBook`, and when it is turned back on, a flip sold to a vendor while it was off is not counted. Say so in the ON/OFF tooltip. The key bindings and `/cw` still work and say plainly "Craftwright is off. /cw on to turn it on." Do not clear any saved data.
+- **Craftwright OFF**: the window hides, and everything automatic stops: auto open, auto price search at the AH, auto travel pointer and nameplate marker, auto learn, auto mail, the "At the auction house" list window, **flip watching at the AH and the flip sale tracking at a merchant**, and the `OnLook` refresh. The 1-second ticker returns early. The tabs on the profession and AH windows stay, but their tooltip says it is off. Flips already bought stay in `DB.flipBook`, and when it is turned back on, a flip sold to a vendor while it was off is not counted. Say so in the ON/OFF tooltip. The key bindings and `/craft` still work and say plainly "Craftwright is off. /craft on to turn it on." Do not clear any saved data.
 - **Marketwright OFF**: no scan starts (including the new retry while standing at the AH), no browse prices recorded and no `OnLook` callbacks fired, no tooltip lines (Hammerprice's tooltip comes back), no chart hooks, no sharing out. The Restore.lua one-time fix still runs at login, because it only repairs saved data. Saved prices stay readable so Craftwright still plans from them. The ON/OFF tooltip says guildmates will not get this character's scans while it is off.
-- Both: `/cw on|off|toggle` and `/mw on|off|toggle`. Default ON for every existing save. The ON/OFF button and the minimap right click do the same thing.
+- Both: `/craft on|off|toggle` and `/mw on|off|toggle`. Default ON for every existing save. The ON/OFF button and the minimap right click do the same thing.
 - This is separate from `Craftwright_Toggle`, which only shows or hides the window and is bound to a key. Do not change that binding or its meaning.
 
 ## 6. The usability contract
@@ -206,11 +206,11 @@ This is the one new behavior that can break things, so define it in code comment
 - [ ] Hint line and the Skip step link. While making something it reads "Stop making it". Both tooltips.
 - [ ] ROUTE: total line, empty state, row per step, left click and right click on a row (right click is `CW.PreviewSkip`), the row tooltip (`StepTip`), mouse wheel scroll with the thumb, skipped rows.
 - [ ] Footer: freshness dot color logic, text, Search now button and its tooltip, which changes when the AH is closed.
-- [ ] Planner (`/cw plan [skill]`): skill picker, "from" and "to" boxes (Tab moves between them), Plan button, settings summary and its tooltip, un-skip link, list with columns name, range, crafts, spend, back, net, Search prices.
-- [ ] Crafts that make money (`/cw money`, `/cw profit`): title, scope buttons You, Your characters, Guild, profession picker, Whose crafts picker, **To learn** (`DB.moneyLearn`, its tooltip, it takes the picker's place for You, grey rows for not yet), prices line including "Searching prices N of M", detail line, how line, every column header with its tooltip including **SPEND**, sorting by click, **Shift-click secondary sort** with accent and blue headings, row tooltips, click a To learn row to go learn it, **right-click a row opens its chart**, wheel scroll, empty text, **totals row** and its tooltip, footer, "Your sales" link. Rows keep the green, white, blue and orange meanings. The list refreshes on `Marketwright.OnLook`.
-- [ ] At the auction house list (`CraftwrightShop`): title, summary (three wordings), Update link and tooltip, grouped headings, rows with tooltips (`ShopTip`, including the flip row and flip heading tooltips), click a row does that one (`CW.AHDo`), **click the Vendor flips heading starts or stops buying all** (`CW.FlipRun`), flip rows: accent when ready, "gone", "+profit" in green, done check, wheel scroll, footer with flips made, close sets `S.shopClosed`, `/cw flips` brings it back. Position beside the main window, left or right.
+- [ ] Planner (`/craft plan [skill]`): skill picker, "from" and "to" boxes (Tab moves between them), Plan button, settings summary and its tooltip, un-skip link, list with columns name, range, crafts, spend, back, net, Search prices.
+- [ ] Crafts that make money (`/craft money`, `/craft profit`): title, scope buttons You, Your characters, Guild, profession picker, Whose crafts picker, **To learn** (`DB.moneyLearn`, its tooltip, it takes the picker's place for You, grey rows for not yet), prices line including "Searching prices N of M", detail line, how line, every column header with its tooltip including **SPEND**, sorting by click, **Shift-click secondary sort** with accent and blue headings, row tooltips, click a To learn row to go learn it, **right-click a row opens its chart**, wheel scroll, empty text, **totals row** and its tooltip, footer, "Your sales" link. Rows keep the green, white, blue and orange meanings. The list refreshes on `Marketwright.OnLook`.
+- [ ] At the auction house list (`CraftwrightShop`): title, summary (three wordings), Update link and tooltip, grouped headings, rows with tooltips (`ShopTip`, including the flip row and flip heading tooltips), click a row does that one (`CW.AHDo`), **click the Vendor flips heading starts or stops buying all** (`CW.FlipRun`), flip rows: accent when ready, "gone", "+profit" in green, done check, wheel scroll, footer with flips made, close sets `S.shopClosed`, `/craft flips` brings it back. Position beside the main window, left or right.
 - [ ] Vendor flips end to end: found from Marketwright's scan at the chosen floor, watched between scans at the AH, bought by click, sold at a vendor and counted in `DB.flipBook`, totals for this session and all time.
-- [ ] Debug log (`/cw log`): selectable and copyable text, Ctrl+A and Ctrl+C work, Esc closes.
+- [ ] Debug log (`/craft log`): selectable and copyable text, Ctrl+A and Ctrl+C work, Esc closes.
 - [ ] World pieces: pointer arrow to the next place (`UI.ShowArrow`), nameplate marker (`UI.MarkPlate`), the Craftwright tab on the profession window and the AH window with its tooltip.
 - [ ] Gear set marks in bags and bank (`GearSets.lua`).
 
@@ -231,7 +231,7 @@ This is the one new behavior that can break things, so define it in code comment
 - [ ] Defaults unchanged: `learn` true, `resale` "vendor", `minListed` 20, `makeOwn` true, `buyAhead` true, `ahTrust` 0.75, `autoTravel` true, `autoLearn` true, `autoMail` true, `sellCrafts` true, `autoRefresh` true, `autoOpen` false, `flipMin` 100, `compact` false, `scale` 1, `debug` false
 
 **Craftwright commands and bindings**
-- [ ] `/cw` and `/craftwright` toggle the window. `/cw next`, `log`, `debug`, `reset` (resets position and scale), `money`, `profit`, `flips`, `flip`, `chat` and `chat <tab>`, `stop`, `plan` and `plan <profession prefix>`, `sets`, `sets check`.
+- [ ] `/craft` and `/craftwright` toggle the window. `/craft next`, `log`, `debug`, `reset` (resets position and scale), `money`, `profit`, `flips`, `flip`, `chat` and `chat <tab>`, `stop`, `plan` and `plan <profession prefix>`, `sets`, `sets check`.
 - [ ] New: `on`, `off`, `toggle`, `minimap`.
 - [ ] Bindings `CRAFTWRIGHT_NEXT` ("Do the next step (the big button)") and `CRAFTWRIGHT_TOGGLE` ("Show or hide Craftwright") still appear in the key bindings list under CRAFTWRIGHT, with the same names.
 - [ ] The not-ready message "needs Hammerprice and Hammerprice Crafting loaded" still appears when `CW.ready` is false.

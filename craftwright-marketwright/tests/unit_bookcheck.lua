@@ -3,7 +3,7 @@
 -- many, from the same materials, and does the book have you knowing it as the game does; then what the book has for
 -- that profession that the game doesn't list. A little a frame, once a window open. Kept in CraftwrightDB.bookCheck,
 -- logged in one line, sent with the errors to whoever makes the add-ons (Marketwright's Errors.lua), and said only
--- when asked: /cw check.
+-- when asked: /craft check.
 dofile(TEST_ROOT .. "/stubs.lua")
 local fails = 0
 local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) end end
@@ -214,11 +214,11 @@ Advance(1)
 e = DB.bookCheck.Tailoring
 check(e.differ == 40 and #e.found == B.CHECK_KEEP, "40 differ, " .. B.CHECK_KEEP .. " kept (got " .. #e.found .. ")")
 
--- /cw check: the latest, said only when asked
+-- /craft check: the latest, said only when asked
 CHAT = {}
 SlashCmdList.CRAFTWRIGHT("check")
-check(said("Tailoring, just now: 41 checked, 40 differ, 1 more in the book the game doesn't list"), "/cw check: the summary (got " .. tostring(CHAT[1]) .. ")")
-check(said("   New 1 (500001): not in the book") and #CHAT == 10 and said("and 35 more: /cw check tailoring"), "five, and how to see the rest (got " .. #CHAT .. ")")
+check(said("Tailoring, just now: 41 checked, 40 differ, 1 more in the book the game doesn't list"), "/craft check: the summary (got " .. tostring(CHAT[1]) .. ")")
+check(said("   New 1 (500001): not in the book") and #CHAT == 10 and said("and 35 more: /craft check tailoring"), "five, and how to see the rest (got " .. #CHAT .. ")")
 check(CHAT[1] and CHAT[1]:find("Checked against the game: 1 of 6 recipes.", 1, true), "the total first (got " .. tostring(CHAT[1]) .. ")")
 CHAT = {}
 SlashCmdList.CRAFTWRIGHT("check tail")

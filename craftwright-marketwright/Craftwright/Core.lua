@@ -26,7 +26,7 @@ local GONE = 12 * 3600        -- a look that found none listed (a search, or a f
 -- Helpers
 
 local LOG = {}
--- The log: this session's last 400 lines for /cw log, and the last CW.LOG_KEEP kept across reloads and logins in
+-- The log: this session's last 400 lines for /craft log, and the last CW.LOG_KEEP kept across reloads and logins in
 -- CraftwrightDB.log (about 300 KB at most), each with its date, a line marking where each session starts.
 CW.LOG_KEEP = 3000
 function CW.LogTrim(t, keep)
@@ -61,7 +61,7 @@ function CW.LogStart()
   local okV, v = pcall(get or function() end, "Craftwright", "Version")
   CW.Log("=== session: %s, Craftwright %s ===", CW.Char(), okV and tostring(v) or "?")
 end
--- Chat lines go to the chat tab named in DB.chatTab ("SI" unless set: /cw chat <tab>), else the main one.
+-- Chat lines go to the chat tab named in DB.chatTab ("SI" unless set: /craft chat <tab>), else the main one.
 local function Out(line)
   local mw = rawget(_G, "Marketwright")
   local f = mw and mw.ChatFrame and mw.ChatFrame(DB and DB.chatTab)
@@ -591,7 +591,7 @@ end
 
 -- Nothing planned (per character, kept across /reload): no leveling route, no trips, the big button and its key idle
 -- except at the auction house and the like. Set by stopping a job or a trip by hand; ended by asking to level again
--- (the big button, a new target, /cw level) or by starting something from the money list. The owner, 5 Dec 2026:
+-- (the big button, a new target, /craft level) or by starting something from the money list. The owner, 5 Dec 2026:
 -- "when i say i want to clear a route i just want NOTHING on the route".
 function CW.Idle() return DB and DB.idle and DB.idle[CW.Char()] or false end
 function CW.SetIdle(on, say)
@@ -2579,7 +2579,7 @@ function CW.BuildAHList()
       local free = math.max(0, bags + bank + mail - (taken[id] or 0))
       local short = want - free
       taken[id] = (taken[id] or 0) + math.min(free, want)
-      if short > 0 and not CW.Vendor(id) then   -- a vendor's: bought there, not here (/cw for lists it)
+      if short > 0 and not CW.Vendor(id) then   -- a vendor's: bought there, not here (/craft for lists it)
         local cost, listed = CW.BuyCost(id, short)
         local row = { kind = "buy", id = id, n = short, want = short, cost = cost, head = head, steps = { head }, first = 0,
                       order = o.name }
@@ -2982,7 +2982,7 @@ function CW.Action()
     return { kind = "primary", label = "Open " .. p.skill, sub = "So Craftwright can read your recipes", icon = p.icon,
              run = function() CW.OpenProfession(p.skill) end }
   end
-  if S.err == "plan" then return Info("Couldn't work out a plan", "Type /cw log and send the text", BOOK) end
+  if S.err == "plan" then return Info("Couldn't work out a plan", "Type /craft log and send the text", BOOK) end
   local plan = S.plan
   if not plan then return Info("Working out a plan", "One moment", p.icon) end
   if plan.idle then
@@ -3059,7 +3059,7 @@ function CW.Action()
 
   local c = CW.Current()
   S.cur = c
-  if not c then return Info("Recipe data missing", "Type /cw log and send the text", BOOK) end
+  if not c then return Info("Recipe data missing", "Type /craft log and send the text", BOOK) end
   local name = CW.RecipeName(st.spell)
 
   -- At a trainer: learn everything the route needs from it, in one press.
@@ -3827,7 +3827,7 @@ function Craftwright_QuickBuy()
   if fn then return fn() end
 end
 
--- The keybind and /cw next.
+-- The keybind and /craft next.
 function Craftwright_Next()
   if not CW.ready then return end
   if not CW.On() then CW.Say(CW.OFF_SAY) return end   -- (CW.OFF_SAY: the local is declared further down)
@@ -3976,7 +3976,7 @@ local function On(event, fn)
   handlers[event] = fn
   ev:RegisterEvent(event)
 end
--- Turned off (/cw off), only loading runs: nothing Craftwright does on its own (CW.SetOn, below).
+-- Turned off (/craft off), only loading runs: nothing Craftwright does on its own (CW.SetOn, below).
 -- (And combat ending: nameplate settings a route changed go back then, CW.RestorePlates.)
 local WHILE_OFF = { ADDON_LOADED = true, PLAYER_LOGIN = true, GET_ITEM_INFO_RECEIVED = true, PLAYER_REGEN_ENABLED = true }
 ev:SetScript("OnEvent", function(_, event, ...)
@@ -3995,13 +3995,13 @@ end)
 -- window, on its key).
 function CW.On() return not (DB and DB.off) end
 
-local OFF_SAY = "Craftwright is off. /cw on to turn it on."
+local OFF_SAY = "Craftwright is off. /craft on to turn it on."
 CW.OFF_SAY = OFF_SAY
 
 function CW.SetOn(on)
   if not DB then return end
   if on == CW.On() then
-    CW.Say(on and "already on." or "already off. /cw on to turn it on.")
+    CW.Say(on and "already on." or "already off. /craft on to turn it on.")
     return
   end
   if not on then
@@ -4017,7 +4017,7 @@ function CW.SetOn(on)
     CW.HoldFlips(false, true)
     DB.off = true
     if CW.UI and CW.UI.HideAll then CW.UI.HideAll() end
-    CW.Say("off. Nothing runs on its own until /cw on. Your plans and saved data stay.")
+    CW.Say("off. Nothing runs on its own until /craft on. Your plans and saved data stay.")
   else
     DB.off = nil
     -- where you are now: the windows that opened while it was off
@@ -4050,7 +4050,7 @@ local function Init()
   end
   -- 0.2.2: crafts are vendored by default, so the plan counts what a vendor pays for them, not the AH
   if (DB.version or 0) < 3 then DB.resale = "vendor" DB.sell = nil DB.version = 3 end
-  -- 0.5.1: Craftwright opens only with /cw (or the profession menu); the profession window no longer opens it
+  -- 0.5.1: Craftwright opens only with /craft (or the profession menu); the profession window no longer opens it
   if DB.version < 4 then DB.autoOpen = false DB.version = 4 end
   -- 0.5.2: recipes to learn are only ones you can get (and their price counts), so planning with them is on
   if DB.version < 5 then DB.learn = true DB.version = 5 end
@@ -4220,14 +4220,14 @@ On("PLAYER_LOGIN", function()
       CW.UI.Show()
     end
     if CW.UI.Minimap then pcall(CW.UI.Minimap) end
-    CW.Say(CW.On() and "ready. Type |cffffd100/cw|r, or click the hammer tab beside your profession window."
-      or "loaded, and off. /cw on to turn it on.")
+    CW.Say(CW.On() and "ready. Type |cffffd100/craft|r, or click the hammer tab beside your profession window."
+      or "loaded, and off. /craft on to turn it on.")
     local dj = DB.droppedJob
     if dj then
       DB.droppedJob = nil
       local r = K.Known.Recipe(dj.spell)
       CW.Say("stopped making " .. (dj.n or 0) .. " " .. (r and CW.ItemName(r.item) or "of a craft") .. ": far more than sells. "
-        .. "Crafts that make money (/cw money) now make what your materials make first.")
+        .. "Crafts that make money (/craft money) now make what your materials make first.")
     end
 
     if MW() and MW().AH then
@@ -4715,7 +4715,9 @@ C_Timer.NewTicker(0.2, function()
   end
 end)
 
-SLASH_CRAFTWRIGHT1 = "/cw"
+-- Never "/cw": in WoW Forever that is the game's own whisper (GlobalStrings SLASH_WHISPER1, build 1.60.1). Clicking
+-- a name types "/cw Name", and with Craftwright holding "/cw" the whisper never started (11 Dec 2026).
+SLASH_CRAFTWRIGHT1 = "/craft"
 SLASH_CRAFTWRIGHT2 = "/craftwright"
 SlashCmdList.CRAFTWRIGHT = function(msg)
   msg = strtrim(string.lower(msg or ""))
@@ -4726,7 +4728,7 @@ SlashCmdList.CRAFTWRIGHT = function(msg)
   if msg == "minimap" and DB then
     DB.minimapHide = not DB.minimapHide or nil
     if CW.UI and CW.UI.Minimap then CW.UI.Minimap() end
-    CW.Say("minimap button: " .. (DB.minimapHide and "hidden (/cw minimap brings it back)" or "shown"))
+    CW.Say("minimap button: " .. (DB.minimapHide and "hidden (/craft minimap brings it back)" or "shown"))
     return
   end
   -- buying for guildmates (Profit.lua): what's on the list, or clear it
@@ -4744,7 +4746,7 @@ SlashCmdList.CRAFTWRIGHT = function(msg)
       for _, c in ipairs(o.crafts) do made[#made + 1] = c.crafts .. " " .. (CW.ItemName(c.item) or "?") end
       CW.Say("for " .. o.name:gsub("%-.*$", "") .. " (" .. table.concat(made, ", ") .. " crafts): " .. (next(o.buys) and CW.Profit.BuysText(o.buys) or "all bought") .. ".")
     end
-    CW.Say("at the auction house they're on the shopping list. /cw for clear empties it.")
+    CW.Say("at the auction house they're on the shopping list. /craft for clear empties it.")
     return
   end
   -- the recipe book checked against the game (Book.lua): the latest, or every finding for one profession
@@ -4756,7 +4758,7 @@ SlashCmdList.CRAFTWRIGHT = function(msg)
     if msg == "sets" then
       DB.setMarks = DB.setMarks == false
       CW.GearSets.Refresh()
-      CW.Say("gear-set items marked in your bags and bank: " .. (DB.setMarks ~= false and "on" or "off") .. ". /cw sets check says what it finds.")
+      CW.Say("gear-set items marked in your bags and bank: " .. (DB.setMarks ~= false and "on" or "off") .. ". /craft sets check says what it finds.")
     else
       local names, n, slotwise, buttons = CW.GearSets.Check()
       if #names == 0 then
@@ -4765,12 +4767,12 @@ SlashCmdList.CRAFTWRIGHT = function(msg)
         CW.Say(#names .. (#names == 1 and " set: " or " sets: ") .. table.concat(names, ", ") .. ". "
           .. (buttons == 0 and "Open your bags to see the marks." or (n .. (n == 1 and " item" or " items") .. " marked in the open bags."))
           .. (slotwise and "" or " (Matched by item, so a spare copy of a set item is marked too.)")
-          .. (DB.setMarks == false and " Marks are off: /cw sets." or ""))
+          .. (DB.setMarks == false and " Marks are off: /craft sets." or ""))
       end
     end
     return
   end
-  if not CW.ready then CW.Say("not ready yet. /cw log shows more.") return end
+  if not CW.ready then CW.Say("not ready yet. /craft log shows more.") return end
   if not CW.On() and msg ~= "debug" then CW.Say(OFF_SAY) return end
   if msg == "next" then Craftwright_Next()
   elseif msg == "log" then CW.UI.ShowLog()
@@ -4789,13 +4791,13 @@ SlashCmdList.CRAFTWRIGHT = function(msg)
   elseif msg:match("^chat") then
     local tab = strtrim(msg:sub(5))
     local mw = rawget(_G, "Marketwright")
-    if tab == "" then CW.Say("chat lines go to the " .. (DB.chatTab or "SI") .. " tab, if there is one. /cw chat <tab name> to change it.")
+    if tab == "" then CW.Say("chat lines go to the " .. (DB.chatTab or "SI") .. " tab, if there is one. /craft chat <tab name> to change it.")
     else
       DB.chatTab = tab
       CW.Say((mw and mw.ChatFrame and mw.ChatFrame(tab)) and ("chat lines go to the " .. tab .. " tab now.") or ("no chat tab called " .. tab .. ": the main one for now."))
     end
   elseif msg == "stop" then CW.StopJob()
-  elseif msg == "clear" then CW.SetIdle(true, "Nothing planned. /cw level to level again.")
+  elseif msg == "clear" then CW.SetIdle(true, "Nothing planned. /craft level to level again.")
   elseif msg == "level" then CW.SetIdle(false, "Leveling again.")
   elseif msg == "plan" or msg:find("^plan ") then
     local want = strtrim(msg:sub(5))
@@ -4806,7 +4808,7 @@ SlashCmdList.CRAFTWRIGHT = function(msg)
 end
 
 function Craftwright_Toggle()
-  if not CW.ready then CW.Say("not ready yet. /cw log shows why.") return end
+  if not CW.ready then CW.Say("not ready yet. /craft log shows why.") return end
   if not CW.On() then CW.Say(OFF_SAY) return end
   if CW.UI.Shown() then CW.UI.Hide() else CW.Replan() CW.UI.Show() end
 end
@@ -5189,7 +5191,7 @@ function CW.Build(skill, from, to, opts)
   end
 
   -- What the plan credits for the next craft's output (CW.SaleTerms): the AH price while the route has made fewer
-  -- than can sell there (a day's sales, no more than are listed), then the vendor price. Kept for /cw log and the tests.
+  -- than can sell there (a day's sales, no more than are listed), then the vendor price. Kept for /craft log and the tests.
   CW.buildValues = {}
   local madeNow, terms = {}, {}
   local function value(r)

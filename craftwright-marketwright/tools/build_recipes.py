@@ -312,7 +312,7 @@ def main(argv=None):
     rows = data.get("varying", [])
     if rows:
         print(f"{len(rows)} recipe{' makes' if len(rows) == 1 else 's make'} a varying number "
-              "(written as one count: check in game, /cw check):")
+              "(written as one count: check in game, /craft check):")
         for spell, count, die in rows:
             print(f"  {spell} (count {count}, die {die})")
     rows = data.get("learned_grey", [])

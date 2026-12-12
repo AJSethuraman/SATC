@@ -1,5 +1,5 @@
 -- Nothing planned: stopping a job or a trip by hand leaves no route at all, not the leveling route. Kept per character
--- (across /reload) until you ask to level again: a click on the big button, a new target, or /cw level. A job from
+-- (across /reload) until you ask to level again: a click on the big button, a new target, or /craft level. A job from
 -- the money list still runs while nothing's planned, and after it, nothing again. The owner, 5 Dec 2026: "when i say
 -- i want to clear a route i just want NOTHING on the route".
 dofile(TEST_ROOT .. "/stubs.lua")
@@ -49,11 +49,11 @@ check(S.plan and S.plan.idle, "made: nothing planned again, not leveling")
 CW.SetTarget(25) Advance(0.1)
 check(not CW.Idle() and S.plan and not S.plan.idle, "a new target: leveling")
 
--- /cw clear and /cw level
+-- /craft clear and /craft level
 SlashCmdList.CRAFTWRIGHT("clear") Advance(0.1)
-check(CW.Idle() and S.plan.idle, "/cw clear: nothing planned")
+check(CW.Idle() and S.plan.idle, "/craft clear: nothing planned")
 SlashCmdList.CRAFTWRIGHT("level") Advance(0.1)
-check(not CW.Idle() and not S.plan.idle, "/cw level: leveling")
+check(not CW.Idle() and not S.plan.idle, "/craft level: leveling")
 
 -- stopping a job's own trip by hand keeps the job (you asked for it): only its trips stop
 CW.StartJob({ spell = 2663, item = 2853, mats = { { id = 2840, n = 2, from = "ah" } } }, 5)

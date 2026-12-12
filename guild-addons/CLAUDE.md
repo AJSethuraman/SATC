@@ -14,7 +14,7 @@ Gauntlet (`fps-addon/`) and Dread (`dread-addon/`) are **not** part of this. The
 | Add-on | Repository folder | Tests run in | In game | Notes to read first |
 |---|---|---|---|---|
 | Marketwright | `craftwright-marketwright/Marketwright` | `craftwright-marketwright` | `/mw` | `craftwright-marketwright/README.md` |
-| Craftwright | `craftwright-marketwright/Craftwright` | `craftwright-marketwright` | `/cw` | same, and `docs/redesign-handoff.md` |
+| Craftwright | `craftwright-marketwright/Craftwright` | `craftwright-marketwright` | `/craft` | same, and `docs/redesign-handoff.md` |
 | DezzStreak | `dezzstreak/DezzStreak` | `dezzstreak` | `/dezz` | `dezzstreak/HANDOFF.md` |
 | Service Inviter | `service-inviter/ServiceInviter` | `service-inviter` | `/si` | `service-inviter/HANDOVER.md`, `docs/DESIGN.md` |
 | All At Once | `all-at-once/AllAtOnce` | `all-at-once` | `/allatonce` | `all-at-once/CLAUDE.md`, `all-at-once/README.md` |

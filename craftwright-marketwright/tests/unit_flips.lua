@@ -65,7 +65,7 @@ check(got.unknown == 1 and asked[1] == 105, "an item the client doesn't know yet
 check(got.rows[1].id == 102 and got.rows[2].id == 107 and got.rows[3].id == 101, "best first: 30s, 8s, 7s")
 check(got.count == 3 and got.total == 4500, "3 flips, +45s (got " .. tostring(got.count) .. ", " .. tostring(got.total) .. ")")
 
--- /cw flips
+-- /craft flips
 PRINTS = {}
 SlashCmdList.MARKETWRIGHT("flips")
 Advance(0.1)
@@ -73,7 +73,7 @@ local said = table.concat(PRINTS, "\n")
 print(said)
 check(said:find("3 items listed under what a vendor pays, %+45s in all") and said:find("Linen Cloth: 40 for 33s, a vendor pays 40s %(%+7s%)")
   and said:find("Newly Cheap: from 2s each, a vendor pays 10s %(%+8s each%)") and said:find("1 item.s vendor price isn.t loaded yet"),
-  "/cw flips lists them")
+  "/craft flips lists them")
 
 -- the vendor price comes in: worked out again by itself
 CW.UI.Show() Advance(0.1)

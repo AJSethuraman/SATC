@@ -1,4 +1,4 @@
--- Craftwright's timing (Craftwright/Time.lua): off at login then /cw on, purchases and trips are still timed; nothing
+-- Craftwright's timing (Craftwright/Time.lua): off at login then /craft on, purchases and trips are still timed; nothing
 -- is timed while it is off.
 dofile(TEST_ROOT .. "/stubs.lua")
 local CW = LoadAddon()
@@ -17,8 +17,8 @@ check(not CW.On(), "off at login")
 for _ = 1, 3 do pcall(CW.AHDone, "buy", 2589, 1) Advance(2) end
 check(timed() == 0, "off: no purchase timed (got " .. timed() .. ")")
 CW.SetOn(true)
-check(CW.On(), "/cw on")
-check(Tm.hooked, "the timing is hooked in after /cw on")
+check(CW.On(), "/craft on")
+check(Tm.hooked, "the timing is hooked in after /craft on")
 for _ = 1, 4 do pcall(CW.AHDone, "buy", 2589, 1) Advance(2) end
 check(timed() == 3, "four purchases 2 seconds apart: three timed (got " .. timed() .. ")")
 check(Tm.Click("buy") == 2, "a purchase takes 2 seconds (got " .. tostring(Tm.Click("buy")) .. ")")

@@ -176,7 +176,7 @@ function Tm.Trip_() return trip end
 -- What's open that ends a trip of each kind (S.ctx's flags, set as each window opens).
 local CTX = { ah = "ah", vendor = "merchant", trainer = "trainer", bank = "bank", mail = "mail" }
 
--- Hooked into Craftwright's own functions once they're all defined (from PLAYER_LOGIN, on or off: /cw on later must
+-- Hooked into Craftwright's own functions once they're all defined (from PLAYER_LOGIN, on or off: /craft on later must
 -- find them in place). Nothing is timed while Craftwright is off.
 function Tm.Hook()
   if Tm.hooked then return end

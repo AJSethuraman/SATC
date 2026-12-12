@@ -510,7 +510,7 @@ end
 -- gave no details for"). Then what the book has for that profession that the game doesn't list. A
 -- little a frame (B.CHECK_STEP), once a window open, and not again for the same profession within B.CHECK_AGAIN.
 -- Kept in CraftwrightDB.bookCheck[skill], logged in one line, and sent with the errors the add-ons catch to whoever
--- makes them (Marketwright's Errors.lua, Errors.Report). Nothing in chat: /cw check says it.
+-- makes them (Marketwright's Errors.lua, Errors.Report). Nothing in chat: /craft check says it.
 
 B.CHECK_STEP = 40      -- recipes a frame
 B.CHECK_KEEP = 25      -- findings kept a profession
@@ -625,7 +625,7 @@ local function CheckOne(c, api, id)
   end
 end
 
--- The summary line: what's logged, sent, and said by /cw check.
+-- The summary line: what's logged, sent, and said by /craft check.
 function B.CheckSummary(e)
   local unread = e.unread or 0   -- none in a check kept by an older copy
   local parts = { e.checked .. " checked" }
@@ -657,7 +657,7 @@ local function Finish(c)
   if d then
     d.bookCheck = type(d.bookCheck) == "table" and d.bookCheck or {}
     d.bookCheck[c.skill] = e
-    -- each recipe confirmed, kept account-wide until a later check finds it differs: /cw check's total
+    -- each recipe confirmed, kept account-wide until a later check finds it differs: /craft check's total
     d.bookSeen = type(d.bookSeen) == "table" and d.bookSeen or {}
     for _, id in ipairs(c.ok) do d.bookSeen[id] = e.at end
     for _, id in ipairs(c.bad) do d.bookSeen[id] = nil end
@@ -761,7 +761,7 @@ function B.CoverageLines()
   return out
 end
 
--- /cw check [profession]: the latest of each, or every finding kept for one.
+-- /craft check [profession]: the latest of each, or every finding kept for one.
 function CW.BookCheckLines(which)
   local d = DB()
   local all = d and type(d.bookCheck) == "table" and d.bookCheck or {}
@@ -788,7 +788,7 @@ function CW.BookCheckLines(which)
     local show = one and #(e.found or {}) or math.min(5, #(e.found or {}))
     for i = 1, show do out[#out + 1] = "   " .. tostring(e.found[i]):gsub("|", "||") end
     local more = (e.differ or 0) - show
-    if more > 0 then out[#out + 1] = ("   and %d more%s"):format(more, one and "" or (": /cw check " .. s:lower())) end
+    if more > 0 then out[#out + 1] = ("   and %d more%s"):format(more, one and "" or (": /craft check " .. s:lower())) end
   end
   return out
 end

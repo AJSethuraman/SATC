@@ -230,7 +230,7 @@ local function travelWorld()
 end
 
 -- 5. "The addon is only active while its window is open: no arrow or travel popping up otherwise." With the window
--- closed, the key binding / "/cw next" must not start a trip. Today it does: the arrow shows, a map waypoint is set,
+-- closed, the key binding / "/craft next" must not start a trip. Today it does: the arrow shows, a map waypoint is set,
 -- friendly nameplates are switched on, and nothing ever ends it (the once-a-second check only runs with the window
 -- open), so it's still there 20 seconds later.
 -- (Decided: with the window closed the key opens it, to show what's next, and doesn't act: no trip, no arrow.)
@@ -501,7 +501,7 @@ end)
 ---------------------------------------------------------------------------------------------------------------------
 -- 20. Gear sets: the game names an item's sets as one string, "A, B". A set whose own name has a comma ("Tank, AoE")
 -- is split into two names that match no set, so the item gets the glow but not its set's icon, though the set is
--- known (/cw sets check lists it). An item in one known set shows that set's icon.
+-- known (/craft sets check lists it). An item in one known set shows that set's icon.
 finding("gear-set-name-with-a-comma-loses-its-icon", function()
   fresh()
   ITEMS[19019] = { name = "Thunderfury", icon = 1, stack = 1, sell = 1 }

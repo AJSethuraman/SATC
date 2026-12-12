@@ -118,13 +118,13 @@ shop:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
 CW.UI.RenderShop()
 check(shop.points[1] and shop.points[1][2] == UIParent, "dragged: left where it is")
 
--- /cw flips: Marketwright's now
+-- /craft flips: Marketwright's now
 local said = {}
 local realPrint = print
 print = function(t) said[#said + 1] = tostring(t) end
 SlashCmdList.CRAFTWRIGHT("flips")
 print = realPrint
-check(table.concat(said, "\n"):find("vendor flips are in Marketwright now: /mw flips.", 1, true), "/cw flips points to /mw flips")
+check(table.concat(said, "\n"):find("vendor flips are in Marketwright now: /mw flips.", 1, true), "/craft flips points to /mw flips")
 
 -- Craftwright off: its hold's let go
 CW.S.quote = { id = 2840, n = 1, at = GetTime() }

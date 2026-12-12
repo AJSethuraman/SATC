@@ -54,7 +54,7 @@ check(_G.CraftwrightFrame.shown, "first run shows the window")
 local said = false for _, p in ipairs(PRINTS) do if p:find("ready") then said = true end end
 check(said, "ready line printed")
 SlashCmdList.CRAFTWRIGHT("") Advance(0.1)
-check(not _G.CraftwrightFrame.shown, "/cw hides")
+check(not _G.CraftwrightFrame.shown, "/craft hides")
 PROF.open = true FireEvent("TRADE_SKILL_SHOW") Advance(0.1)
 check(_G.CraftwrightFrame.shown, "opens with the profession window")
 PROF.open = false FireEvent("TRADE_SKILL_CLOSE")
@@ -878,9 +878,9 @@ do
   CW.UI.ShowPlanner("Blacksmithing") Advance(1)
   check(CW.preview.skill == "Blacksmithing" and CW.preview.from == PROF.rank, "your own profession starts at your skill (" .. tostring(CW.preview.from) .. ")")
   overflow("planner blacksmithing")
-  -- /cw plan tail
+  -- /craft plan tail
   SlashCmdList.CRAFTWRIGHT("plan tail") Advance(1)
-  check(CW.preview.skill == "Tailoring", "/cw plan tail opens Tailoring")
+  check(CW.preview.skill == "Tailoring", "/craft plan tail opens Tailoring")
   P:Hide()
   for id in pairs({ [2963] = 1, [12044] = 1, [2387] = 1 }) do RECIPES[id] = nil end
   CW.preview = nil

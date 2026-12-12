@@ -21,7 +21,7 @@ check(L[start]:find("^%d%d%-%d%d %d%d:%d%d:%d%d "), "each line has its date")
 for i = 1, 1000 do CW.Log("line %d", i) end
 check(#CraftwrightDB.log <= CW.LOG_KEEP + 300 and #CraftwrightDB.log >= CW.LOG_KEEP, "stays near its cap (" .. #CraftwrightDB.log .. ")")
 check(CraftwrightDB.log[#CraftwrightDB.log]:find("line 1000$"), "the newest last")
-check(#CW.LogLines() <= 450 and CW.LogLines()[#CW.LogLines()]:find("line 1000$"), "/cw log: this session's last lines")
+check(#CW.LogLines() <= 450 and CW.LogLines()[#CW.LogLines()]:find("line 1000$"), "/craft log: this session's last lines")
 -- Marketwright's
 local M = MarketwrightDB.log
 check(M[1] == "12-04 09:00:00 mw before", "Marketwright's earlier lines kept (got " .. tostring(M[1]) .. ")")

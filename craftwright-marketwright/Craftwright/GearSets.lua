@@ -2,7 +2,7 @@
 -- save sets there) gets a blue glow and its set's icon in the top-left corner, in your bags and the bank, so it stands
 -- apart from gear you could sell or bank. At a vendor its whole picture is covered in blue with the set's icon in the
 -- middle, so it can't pass for something to sell (a click on it still works as usual). Works whether Craftwright's
--- window is open or not. /cw sets turns it off and on; /cw sets check says what it found.
+-- window is open or not. /craft sets turns it off and on; /craft sets check says what it found.
 local _, CW = ...
 local G = {}
 CW.GearSets = G

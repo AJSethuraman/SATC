@@ -124,13 +124,13 @@ local said = {}
 local realSay = CW.Say
 CW.Say = function(t) said[#said + 1] = t end
 SlashCmdList.CRAFTWRIGHT("for")
-check(said[1] and said[1]:find("for Bobsmith (5 Breastplate crafts): 60 Copper Bar, 10 Weak Flux.", 1, true), "/cw for (got " .. tostring(said[1]) .. ")")
+check(said[1] and said[1]:find("for Bobsmith (5 Breastplate crafts): 60 Copper Bar, 10 Weak Flux.", 1, true), "/craft for (got " .. tostring(said[1]) .. ")")
 said = {}
 SlashCmdList.CRAFTWRIGHT("for clear bobsmith")
-check(#P.Orders() == 0 and said[1]:find("cleared", 1, true), "/cw for clear <name>")
+check(#P.Orders() == 0 and said[1]:find("cleared", 1, true), "/craft for clear <name>")
 said = {}
 SlashCmdList.CRAFTWRIGHT("for")
-check(said[1] and said[1]:find("nothing bought for guildmates", 1, true), "/cw for, nothing on it")
+check(said[1] and said[1]:find("nothing bought for guildmates", 1, true), "/craft for, nothing on it")
 CW.Say = realSay
 -- from the crafts list: the count box asks in crafts, for him, and Add puts it on his list
 CW.UI.AskCount(bpB, nil, true)

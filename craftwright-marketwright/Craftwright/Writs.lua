@@ -5,7 +5,7 @@
 -- guildmate knows a recipe for it. Beside it, what the writ itself sells for and how many a day (the Forge's).
 --
 --   Craftwright.Writs.Rows()   every writ's row, cheapest to fill first
---   Craftwright.Writs.Show()   the window (/cw writs, or Writs in the crafts window)
+--   Craftwright.Writs.Show()   the window (/craft writs, or Writs in the crafts window)
 local _, CW = ...
 local WR = {}
 CW.Writs = WR

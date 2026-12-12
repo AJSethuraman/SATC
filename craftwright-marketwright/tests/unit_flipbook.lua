@@ -84,11 +84,11 @@ for bag = 0, 4 do for sl = 1, BAGSIZE do local e = BAGS[bag][sl] if e and e.item
 Advance(2)   -- judged once the bags and gold are still (F.WATCH_SETTLE)
 check(life.sold == 42 and math.abs(FL.FlipMade(life) - 5700) < 0.01, "a sale by hand counted: +30s more (made " .. FL.FlipMade(life) .. ")")
 FireEvent("MERCHANT_CLOSED") Advance(0.1)
--- /cw flips says what they've made
+-- /craft flips says what they've made
 PRINTS = {}
 SlashCmdList.MARKETWRIGHT("flips") Advance(0.1)
 said = table.concat(PRINTS, "\n")
-check(said:find("vendor flips made this session %+57s %(42 sold%); in all %+57s %(42 sold for 1g 40s%)"), "/cw flips: what they made (got " .. said:sub(1, 200) .. ")")
+check(said:find("vendor flips made this session %+57s %(42 sold%); in all %+57s %(42 sold for 1g 40s%)"), "/craft flips: what they made (got " .. said:sub(1, 200) .. ")")
 -- a new session: the session starts again, all of it stays
 check(FL.FlipMade(FL.S.flipSession) == 5700, "this session")
 

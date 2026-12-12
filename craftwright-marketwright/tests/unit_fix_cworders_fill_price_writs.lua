@@ -222,7 +222,7 @@ local SAID
 local MSG = CW.Msg
 CW.Msg = function(t) SAID = t end
 O.Show()
-check(SAID == CW.OFF_SAY, "off: /cw orders says so (got '" .. tostring(SAID) .. "')")
+check(SAID == CW.OFF_SAY, "off: /craft orders says so (got '" .. tostring(SAID) .. "')")
 CW.Msg = MSG
 -- and no plan on a bag change while off, or with the panel hidden
 local PLANS = 0

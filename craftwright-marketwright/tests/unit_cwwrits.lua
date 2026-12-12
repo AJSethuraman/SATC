@@ -83,7 +83,7 @@ check(rows[#rows].cost == nil, "no way to fill it: at the end")
 -- the window
 SlashCmdList.CRAFTWRIGHT("writs")
 local wf = _G.CraftwrightWrits
-check(wf and wf:IsShown(), "/cw writs opens it")
+check(wf and wf:IsShown(), "/craft writs opens it")
 local row1 = wf.rows[1]
 check(row1.cells.want:GetText():find("Mechanical Repair Kit", 1, true) and row1.cells.craft:GetText() == CW.Money(60)
   and row1.cells.craft.color == Marketwright.Kit.T.good, "the first row: craft in green (got " .. tostring(row1.cells.craft:GetText()) .. ")")

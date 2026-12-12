@@ -1,6 +1,6 @@
 -- Craftwright's switch, its errors and the game's "blocked" notices:
 --   the Next key while off says it's off (it threw a Lua error)
---   /cw off then /cw on: the profession window that closed meanwhile counts as closed, and half-done auction house,
+--   /craft off then /craft on: the profession window that closed meanwhile counts as closed, and half-done auction house,
 --     bank and mail state is dropped
 --   a "blocked" notice only counts while one of Craftwright's own purchases is out
 --   only full bags stop a run as "bags full", not any error with "full" in it

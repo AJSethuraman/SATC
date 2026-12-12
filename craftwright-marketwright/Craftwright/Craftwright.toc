@@ -1,8 +1,8 @@
 ## Interface: 16001, 11507
 ## Title: Craftwright
-## Notes: Levels a profession the cheapest way. One button always does the next thing: learn, buy, craft or sell. /cw
+## Notes: Levels a profession the cheapest way. One button always does the next thing: learn, buy, craft or sell. /craft
 ## Author: AJ
-## Version: 1.0.3
+## Version: 1.0.4
 ## Dependencies: Marketwright
 ## SavedVariables: CraftwrightDB
 

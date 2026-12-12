@@ -1,4 +1,4 @@
--- Gear-set items marked in the bags: a glow and the set's icon, nothing on the rest; /cw sets turns it off and on
+-- Gear-set items marked in the bags: a glow and the set's icon, nothing on the rest; /craft sets turns it off and on
 dofile(TEST_ROOT .. "/stubs.lua")
 local fails = 0
 local function check(c, m) if not c then fails = fails + 1 print("FAIL: " .. m) end end
@@ -57,13 +57,13 @@ FireEvent("BAG_UPDATE_DELAYED") Advance(0.5)
 check(not glow(1) and glow(2), "the marks follow the items")
 -- turned off, and on again
 SlashCmdList.CRAFTWRIGHT("sets")
-check(not glow(2) and not glow(3), "/cw sets: off")
+check(not glow(2) and not glow(3), "/craft sets: off")
 SlashCmdList.CRAFTWRIGHT("sets")
-check(glow(2) and glow(3), "/cw sets again: on")
+check(glow(2) and glow(3), "/craft sets again: on")
 PRINTS = {}
 SlashCmdList.CRAFTWRIGHT("sets check")
 local said = table.concat(PRINTS, "\n")
-check(said:find("2 sets: PvP, Ret. 2 items marked in the open bags.", 1, true), "/cw sets check (got " .. said .. ")")
+check(said:find("2 sets: PvP, Ret. 2 items marked in the open bags.", 1, true), "/craft sets check (got " .. said .. ")")
 -- a set changed: the helm out of both
 SETS[1][3] = { 19019 } SETS[2][3] = {}
 FireEvent("EQUIPMENT_SETS_CHANGED") Advance(0.5)
