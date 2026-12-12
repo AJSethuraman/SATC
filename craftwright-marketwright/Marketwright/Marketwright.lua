@@ -2185,32 +2185,53 @@ end
 -- UnitPlayerControlled, SharedTooltipTemplates.lua:167 color, GetUnitAuraByAuraInstanceID; the owner's log, 12 Dec
 -- 2026). The Set calls are secure delegates in the game's TooltipDataHandler.lua (CreateSecureDelegate): the rebuild
 -- runs untainted, and the item post-call (TooltipLines) runs as on a hover. Anything but an item: nothing touched.
+-- baseOnly: only the base Set calls (TooltipDataHandlerMixin), never the tooltip's own. ItemRefTooltip's own
+-- SetHyperlink (ItemRefTooltipMixin, ItemRef.lua) closes it when handed the link it already shows, and is plain Lua,
+-- so it would rebuild tainted. GameTooltip uses its own, so another add-on's hook on it still runs.
 -- Returns "set", "link" or false (for the tests).
-function MW.ReshowItem(tt)
+function MW.ReshowItem(tt, baseOnly)
   local info = tt.GetPrimaryTooltipInfo and tt:GetPrimaryTooltipInfo()
   local data = type(info) == "table" and info.tooltipData
   local item = Enum and Enum.TooltipDataType and Enum.TooltipDataType.Item
   if type(data) ~= "table" or item == nil or data.type ~= item then return false end
+  local base = rawget(_G, "TooltipDataHandlerMixin")
+  local function Setter(name)
+    local f
+    if baseOnly then f = type(base) == "table" and base[name] else f = tt[name] end
+    return type(f) == "function" and f or nil
+  end
   local getter = info.getterName
-  local set = type(getter) == "string" and getter:sub(1, 3) == "Get" and tt[getter:gsub("^Get", "Set", 1)]
-  if type(set) == "function" then
+  local set = type(getter) == "string" and getter:sub(1, 3) == "Get" and Setter((getter:gsub("^Get", "Set", 1)))
+  if set then
     local a = type(info.getterArgs) == "table" and info.getterArgs or {}
     set(tt, (unpack or table.unpack)(a, 1, a.n or #a))
     return "set"
   end
   local link = type(data.hyperlink) == "string" and data.hyperlink
   if not link and tt.GetItem then local _, l = tt:GetItem() link = l end
-  if link and tt.SetHyperlink then tt:SetHyperlink(link) return "link" end
+  local sh = link and Setter("SetHyperlink")
+  if sh then sh(tt, link) return "link" end
   return false
+end
+
+local function Reshow(tt, baseOnly)
+  local ok, err = pcall(MW.ReshowItem, tt, baseOnly)
+  if not ok and MW.Caught then MW.Caught(err, "the tooltip on Alt or Shift") end
 end
 
 -- Shift or Alt pressed or let go over an item: its tooltip again, with or without what it's made from (MW.CraftOf)
 -- and what disenchanting it gives (MW.Disenchant). Held before the mouse gets there, the hover itself shows them.
+-- An item link opened from chat (ItemRefTooltip) too, while the mouse is over it: Alt-clicking a link is the game's
+-- modified click and never opens it (SetItemRef, ItemRef.lua), so Alt can only be pressed once it's open.
 MW.OnShift = function(key)
   if not (key == "LSHIFT" or key == "RSHIFT" or key == "LALT" or key == "RALT") or not (DB and DB.tooltip and MW.On()) then return end
+  local ref = rawget(_G, "ItemRefTooltip")
+  if ref and ref.IsShown and ref:IsShown() and ref.GetPrimaryTooltipInfo and (not ref.IsMouseOver or ref:IsMouseOver()) then
+    Reshow(ref, true)
+  end
   local tt = GameTooltip
   if not (tt and tt.IsShown and tt:IsShown()) then return end
-  if tt.GetPrimaryTooltipInfo then pcall(MW.ReshowItem, tt) return end
+  if tt.GetPrimaryTooltipInfo then Reshow(tt) return end
   -- an engine without tooltip data: an item tooltip only, shown again by what it's over
   local _, link
   if tt.GetItem then _, link = tt:GetItem() end

@@ -156,5 +156,90 @@ local logged
 for _, e in ipairs(MarketwrightDB.errors or {}) do if tostring(e.msg):find("boom in the disenchant lines", 1, true) then logged = e end end
 check(logged and logged.stack and logged.stack[1] == "caught in the item tooltip", "a tooltip error: kept in /mw errors")
 
+-- 7. an item link opened from chat (ItemRefTooltip). Alt-clicking a link is the game's modified click (SetItemRef in
+-- ItemRef.lua: IsModifiedClick() goes to HandleModifiedItemClick), so it never opens with Alt held: Alt can only be
+-- pressed once it's open. Its own SetHyperlink (ItemRefTooltipMixin) closes it when handed the link it already shows,
+-- and is plain Lua, so from an add-on it would rebuild tainted; the base one (TooltipDataHandlerMixin, a secure
+-- delegate) shows it again.
+tt.IsShown = function() return false end
+local refInfo, refLines, refSets, refOpen, over = nil, {}, {}, true, true
+local function RefProcess(link)
+  refLines = {}
+  local id = tonumber(link:match("item:(%d+)"))
+  local kind = id and 0 or 3
+  refInfo = { getterName = "GetHyperlink", getterArgs = { link, n = 1 }, tooltipData = { type = kind, id = id, hyperlink = link } }
+  if kind == 0 then for _, fn in ipairs(postCalls[0]) do fn(ItemRefTooltip, refInfo.tooltipData) end end
+end
+ItemRefTooltip = {
+  IsShown = function() return refOpen end,
+  IsMouseOver = function() return over end,
+  Hide = function() refOpen = false end,
+  AddLine = function(self, l) refLines[#refLines + 1] = tostring(l) end,
+  AddDoubleLine = function(self, l, r) refLines[#refLines + 1] = tostring(l) .. " | " .. tostring(r) end,
+  GetPrimaryTooltipInfo = function() return refInfo end,
+  GetItem = function() end,
+}
+function ItemRefTooltip:SetHyperlink(link)
+  refSets[#refSets + 1] = "own"
+  if refInfo and refInfo.getterArgs[1] == link then self:Hide() return false end
+  RefProcess(link)
+end
+TooltipDataHandlerMixin = { SetHyperlink = function(self, link)
+  if self ~= ItemRefTooltip then return self:SetHyperlink(link) end
+  refSets[#refSets + 1] = "base"
+  RefProcess(link)
+end }
+local function refShown() return plain(table.concat(refLines, "\n")) end
+local boots = "|cff1eff00|Hitem:6585::::|h[Green Boots]|h|r"
+ItemRefTooltip:SetHyperlink(boots)
+refSets = {}
+check(not refShown():find("Disenchant", 1, true), "chat link: no Alt, no disenchant lines")
+ALT = true
+FireEvent("MODIFIER_STATE_CHANGED", "LALT", 1)
+check(refOpen, "chat link, Alt down: still open (got closed)")
+check(refSets[1] == "base" and #refSets == 1, "chat link, Alt down: shown again by the base SetHyperlink (got "
+  .. table.concat(refSets, "; ") .. ")")
+check(refShown():find("  Disenchant | Est: ", 1, true), "chat link, Alt down: the disenchant lines (got " .. refShown() .. ")")
+ALT = false
+FireEvent("MODIFIER_STATE_CHANGED", "LALT", 0)
+check(refOpen and not refShown():find("Disenchant", 1, true), "chat link, Alt up: shown again without them")
+-- the mouse elsewhere (Shift to type a capital in chat): left alone
+over, refSets = false, {}
+SHIFT = true
+FireEvent("MODIFIER_STATE_CHANGED", "LSHIFT", 1)
+SHIFT = false
+check(#refSets == 0, "chat link, mouse elsewhere: nothing")
+over = true
+-- a client with no base SetHyperlink: its own is never called (it would close it)
+local base = TooltipDataHandlerMixin
+TooltipDataHandlerMixin = nil
+refSets = {}
+FireEvent("MODIFIER_STATE_CHANGED", "LALT", 1)
+check(refOpen and #refSets == 0, "no base SetHyperlink: left alone, still open")
+TooltipDataHandlerMixin = base
+-- a link that isn't an item (a quest, a spell): left alone
+RefProcess("|Hquest:1:1|h[A Quest]|h")
+refSets = {}
+FireEvent("MODIFIER_STATE_CHANGED", "LALT", 1)
+check(#refSets == 0, "chat link to a quest: nothing")
+-- both up: each shown again
+RefProcess(boots)
+tt.IsShown = function() return true end
+tt:SetBagItem(0, 3)
+sets, refSets = {}, {}
+FireEvent("MODIFIER_STATE_CHANGED", "RALT", 1)
+check(#sets == 1 and #refSets == 1 and refOpen, "item tooltip and chat link both up: each shown again")
+ItemRefTooltip, TooltipDataHandlerMixin = nil, nil
+
+-- 8. a failure while showing it again is kept in /mw errors too
+tt:SetBagItem(0, 3)
+local realSet = tt.SetBagItem
+tt.SetBagItem = function() error("boom showing it again") end
+FireEvent("MODIFIER_STATE_CHANGED", "LALT", 1)
+tt.SetBagItem = realSet
+logged = nil
+for _, e in ipairs(MarketwrightDB.errors or {}) do if tostring(e.msg):find("boom showing it again", 1, true) then logged = e end end
+check(logged, "a failure showing it again: kept in /mw errors")
+
 print(fails == 0 and "TIP MODIFIER OK" or ("TIP MODIFIER FAILS " .. fails))
 if fails > 0 then error(fails .. " check(s) failed") end
