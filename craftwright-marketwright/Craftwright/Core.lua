@@ -3143,7 +3143,7 @@ function CW.Action()
       local s = CW.Sellable()
       if s.count > 0 then
         return { kind = "primary", label = "Sell " .. s.count .. " crafted items", sub = "For " .. CW.Money(s.value)
-                 .. (s.kept > 0 and (". Keeping " .. s.kept .. " to list on the AH.") or ""), icon = COIN, run = CW.SellNow }
+                 .. (s.kept > 0 and (". Keeping " .. s.kept .. " for the auction house.") or ""), icon = COIN, run = CW.SellNow }
       end
     end
     local la = CW.ListTrip("bags are full")
@@ -3205,7 +3205,7 @@ function CW.Action()
     local s = CW.Sellable()
     if s.count > 0 then
       return { kind = "primary", label = "Sell " .. s.count .. " crafted items", sub = "For " .. CW.Money(s.value)
-               .. (s.kept > 0 and (". Keeping " .. s.kept .. " to list on the AH.") or ""), icon = COIN, run = CW.SellNow }
+               .. (s.kept > 0 and (". Keeping " .. s.kept .. " for the auction house.") or ""), icon = COIN, run = CW.SellNow }
     end
   end
 

@@ -261,13 +261,13 @@ function UI.Breakdown(st)
     elseif how == "nomarket" then
       text = b.backMade .. " at vendor " .. CW.Money(b.backVendor) .. " (no listing seen lately)"
     elseif how == "vendorbetter" then
-      text = b.backMade .. " at vendor " .. CW.Money(b.backVendor) .. " (pays more than the AH)"
+      text = b.backMade .. " at vendor " .. CW.Money(b.backVendor) .. " (pays more than the auction house)"
     else
       text = b.backMade .. " at vendor " .. CW.Money(b.backVendor)
     end
     if b.backTrust and (b.backOnAH or 0) > 0 then
       local t = b.backTrust
-      text = text .. ", AH sales counted at " .. (t == 0.75 and "3/4" or t == 0.5 and "1/2" or t == 0.25 and "1/4"
+      text = text .. ", auction house sales counted at " .. (t == 0.75 and "3/4" or t == 0.5 and "1/2" or t == 0.25 and "1/4"
         or (math.floor(t * 100 + 0.5) .. "%"))
     end
     Double("Crafts back: " .. text, CW.Money(b.back), T.text, T.good)
@@ -678,7 +678,7 @@ local function BuildOpts()
   label(1, "Crafts go to", 100)
   local MODES = {
     vendor = { "You vendor your crafts", "The plan counts what a vendor pays for them." },
-    ah = { "You list your crafts on the AH", "The plan counts the lowest listing, less the cut: for a day's sales "
+    ah = { "You list your crafts on the auction house", "The plan counts the lowest listing, less the cut: for a day's sales "
            .. "(and no more than are listed now) with the rest at the vendor price, or for all of them when you list "
            .. "them all. No listing seen lately, fewer than your minimum, or none selling: the vendor price." },
     keep = { "You keep your crafts", "The plan counts nothing back: the route is just what the materials cost." },
@@ -724,7 +724,7 @@ local function BuildOpts()
   local tipMin = function(self)
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     GameTooltip:SetText("Too few listed: no market", 1, 1, 1)
-    Line("In AH mode, a craft with fewer listed than this counts at the vendor price. 0 turns it off.", T.dim)
+    Line("With crafts going to the auction house, one with fewer listed than this counts at the vendor price. 0 turns it off.", T.dim)
     GameTooltip:Show()
   end
   for _, w in ipairs({ mMinus, mPlus }) do
@@ -742,7 +742,7 @@ local function BuildOpts()
       .. "The plan counts them the same way." },
     { true, "All of them", 72, "All of them, however long it takes",
       "Craftwright lists every one, and says how many days they'll take to sell at the pace they sell now. The plan "
-      .. "counts them all at the AH price." },
+      .. "counts them all at the auction house price." },
   }, "all", function(v)
     CW.DB().listAll = v
     UI.SyncOpts()
@@ -753,9 +753,9 @@ local function BuildOpts()
   -- AH mode: how much of what AH sales would bring the plan counts on
   local tl2 = label(1, "Count AH sales at", 110)
   opts.trust = buttons(1, {
-    { 0.5, "Half", 44, "Count AH sales at half", "Careful: a route only buys a lot up front to sell on the AH when it pays even if half the sales don't come." },
-    { 0.75, "3/4", 40, "Count AH sales at three quarters", "The default. Sales may not all happen, and the money comes after you've spent it, so an AH route has to be clearly better than vendoring." },
-    { 1, "All", 40, "Count AH sales in full", "Every sale the plan expects counts. Cheapest on paper, and the most bought up front." },
+    { 0.5, "Half", 44, "Count auction house sales at half", "Careful: a route only buys a lot up front to sell on the auction house when it pays even if half the sales don't come." },
+    { 0.75, "3/4", 40, "Count auction house sales at three quarters", "The default. Sales may not all happen, and the money comes after you've spent it, so an auction house route has to be clearly better than vendoring." },
+    { 1, "All", 40, "Count auction house sales in full", "Every sale the plan expects counts. Cheapest on paper, and the most bought up front." },
   }, "trust", function(v)
     CW.DB().ahTrust = v
     UI.SyncOpts()
@@ -786,7 +786,7 @@ local function BuildOpts()
   local refreshT = toggle(2, "Search prices when the AH opens", "autoRefresh", nil,
     "Search prices when the auction house opens: the route's materials, then the money list's.")
   local aheadT = toggle(2, "Buy for the next steps too", "buyAhead", function() if S.ahList then CW.RebuildAHList() end end,
-    "At the AH, buy for the next steps too, not only the one you're on.")
+    "At the auction house, buy for the next steps too, not only the one you're on.")
   -- (vendor flips: Marketwright's since 6 Dec 2026, in its settings, /mw)
   Y[2] = Y[2] - 6
 
@@ -2423,7 +2423,7 @@ end
 local function MatFrom(m)
   if m.from == "vendor" then return "vendor" elseif m.from == "make" then return "you make it"
   elseif m.from == "old" then return "an old price" end
-  return "AH"
+  return "auction house"
 end
 
 -- Money for a narrow cell: whole gold to a tenth, whole silver, or copper ("12.5g", "13s", "90c").

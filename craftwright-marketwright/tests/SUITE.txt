@@ -163,3 +163,4 @@ mw_pageusual_test.lua
 unit_cw_list_usual.lua
 unit_cw_old_under_vendor.lua
 unit_cw_order_bought.lua
+unit_cw_ah_wording.lua
