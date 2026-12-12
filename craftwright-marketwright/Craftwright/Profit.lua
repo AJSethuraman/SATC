@@ -337,7 +337,11 @@ function P.BuyPrice(id)
     local ok, low, listed, typical, at = pcall(mw.Item, id)
     local ah = ok and low and (listed or 0) > 0 and (typical or low) or nil
     if ah and not (v and v <= ah) then
-      if at and select(2, CW.LiveUnit(id)) == "old" then return ah, "old" end
+      -- old and under a vendor's: the vendor's (the owner, 11 Dec 2026), which can always be paid
+      if at and select(2, CW.LiveUnit(id)) == "old" then
+        if v then return v, "vendor" end
+        return ah, "old"
+      end
       return ah, "ah"
     end
   end
