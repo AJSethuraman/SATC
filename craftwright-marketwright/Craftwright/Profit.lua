@@ -161,6 +161,8 @@ end
 -- buy and give it to my friend". Everything is bought (what you hold isn't counted here; the list takes off what you
 -- already have), and a material cheaper to make than buy is bought as what it's made from, for them to make.
 -- Saved: CraftwrightDB.orders[name][spell] = { crafts, item, buys = { [id] = n } }.
+-- What was bought for each, so mailing it away doesn't put it back on the list (the owner, 11 Dec 2026):
+-- CraftwrightDB.ordersBought[name][id] = n, kept apart from orders so an older copy reads those as it always did.
 function P.DayCrafts(row)
   return math.max(1, math.ceil((row.slice or row.perDay or 1) / math.max(1, row.makes or 1)))
 end
@@ -256,14 +258,22 @@ function P.Order(row, crafts)
   return o[row.spell]
 end
 
--- What's still to buy for each guildmate: { { name, crafts = { { item, crafts } }, buys = { [id] = n } } }, by name.
+-- What's still to buy for each guildmate: { { name, crafts = { { item, crafts } }, buys = { [id] = n },
+-- bought = { [id] = n } } }, by name. buys is what's left after what was bought for it (bought).
 function P.Orders()
   local out = {}
-  for name, o in pairs(CW.DB().orders or {}) do
-    local e = { name = name, crafts = {}, buys = {} }
+  local DB = CW.DB()
+  for name, o in pairs(DB.orders or {}) do
+    local e = { name = name, crafts = {}, buys = {}, bought = {} }
     for spell, x in pairs(o) do
       e.crafts[#e.crafts + 1] = { item = x.item, crafts = x.crafts, spell = spell }
       for id, n in pairs(x.buys or {}) do e.buys[id] = (e.buys[id] or 0) + n end
+    end
+    local got = type(DB.ordersBought) == "table" and DB.ordersBought[name] or {}
+    for id, n in pairs(e.buys) do
+      local b = math.min(n, tonumber(got[id]) or 0)
+      if b > 0 then e.bought[id] = b end
+      e.buys[id] = n - b > 0 and n - b or nil
     end
     table.sort(e.crafts, function(a, c) return a.spell < c.spell end)
     if #e.crafts > 0 then out[#out + 1] = e end
@@ -272,12 +282,26 @@ function P.Orders()
   return out
 end
 
+-- Bought for a guildmate's order (a "For <name>" row): n of a material.
+function P.OrderBought(name, id, n)
+  if not (name and id and n and n > 0) then return end
+  local DB = CW.DB()
+  DB.ordersBought = DB.ordersBought or {}
+  local b = DB.ordersBought[name] or {}
+  DB.ordersBought[name] = b
+  b[id] = (b[id] or 0) + n
+end
+
 function P.OrderClear(name)
   local DB = CW.DB()
   if not DB.orders then return 0 end
   local n = 0
+  local function match(who) return not name or who:lower() == name:lower() or Short(who):lower() == name:lower() end
   for who in pairs(DB.orders) do
-    if not name or who:lower() == name:lower() or Short(who):lower() == name:lower() then DB.orders[who] = nil n = n + 1 end
+    if match(who) then DB.orders[who] = nil n = n + 1 end
+  end
+  for who in pairs(DB.ordersBought or {}) do
+    if match(who) then DB.ordersBought[who] = nil end
   end
   if CW.RebuildAHList and S.ctx and S.ctx.ah then CW.RebuildAHList() end
   return n

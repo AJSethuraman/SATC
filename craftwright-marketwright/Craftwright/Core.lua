@@ -2029,7 +2029,7 @@ function CW.BuyNext(b, count)
   S.shop = S.shop or { done = 0 }
   if count then S.shop.total = S.shop.done + count end
   CW.StartPurchase(b.id, b.n, b.cost)
-  if S.quote then S.quote.shop = true end
+  if S.quote then S.quote.shop, S.quote.row = true, b.row end
 end
 
 local function ShopLabel()
@@ -2563,17 +2563,22 @@ function CW.BuildAHList()
   local okO, orders = pcall(function() return CW.Profit and CW.Profit.Orders() or {} end)
   for _, o in ipairs(okO and orders or {}) do
     local head = "For " .. o.name:gsub("%-.*$", "")
-    local ids = {}
+    local ids, bought = {}, o.bought or {}
     for id in pairs(o.buys) do ids[#ids + 1] = id end
+    for id in pairs(bought) do if not o.buys[id] then ids[#ids + 1] = id end end
     table.sort(ids)
     for _, id in ipairs(ids) do
       local bags, bank, mail = CW.Held(id)
+      local want = o.buys[id] or 0
+      -- what was bought for it and is still with you is its own, not free for the rest (P.Orders: buys is the rest)
+      taken[id] = (taken[id] or 0) + math.min(bought[id] or 0, math.max(0, bags + bank + mail - (taken[id] or 0)))
       local free = math.max(0, bags + bank + mail - (taken[id] or 0))
-      local short = o.buys[id] - free
-      taken[id] = (taken[id] or 0) + math.min(free, o.buys[id])
+      local short = want - free
+      taken[id] = (taken[id] or 0) + math.min(free, want)
       if short > 0 and not CW.Vendor(id) then   -- a vendor's: bought there, not here (/cw for lists it)
         local cost, listed = CW.BuyCost(id, short)
-        local row = { kind = "buy", id = id, n = short, want = short, cost = cost, head = head, steps = { head }, first = 0 }
+        local row = { kind = "buy", id = id, n = short, want = short, cost = cost, head = head, steps = { head }, first = 0,
+                      order = o.name }
         if listed and listed < short then
           row.n, row.few = listed, true
           if listed <= 0 then row.none = true end
@@ -2698,16 +2703,27 @@ function CW.RebuildAHList()
   return L
 end
 
--- A row gone through (bought, listed, a recipe bought): ticked off.
-function CW.AHDone(kind, id, n)
+-- A row gone through (bought, listed, a recipe bought): ticked off. `row`: the row it was for, when known (else the
+-- first of its kind and item). Bought for a guildmate's order: counted to it (Profit.lua, P.OrderBought).
+function CW.AHDone(kind, id, n, row)
   local L = S.ahList
-  if not L then return end
-  for _, row in ipairs(L.rows) do
-    if row.kind == kind and row.id == id and not row.done then
-      row.got = (row.got or 0) + (n or row.n)
-      if row.got >= row.n then row.done = true end
-      break
+  if row and not (row.kind == kind and row.id == id) then row = nil end
+  local tick
+  for _, r in ipairs(L and L.rows or {}) do
+    if r == row and not r.done then tick = r break end
+  end
+  if not tick and not row then
+    for _, r in ipairs(L and L.rows or {}) do
+      if r.kind == kind and r.id == id and not r.done then tick = r break end
     end
+  end
+  if tick then
+    tick.got = (tick.got or 0) + (n or tick.n)
+    if tick.got >= tick.n then tick.done = true end
+  end
+  local paid = row or tick
+  if paid and paid.order and kind == "buy" and CW.Profit and CW.Profit.OrderBought then
+    CW.Profit.OrderBought(paid.order, id, n or paid.n)
   end
 end
 
@@ -2745,7 +2761,7 @@ function CW.AHRowAction(row)
                  .. (row.few and (". Only " .. row.n .. " listed") or ((row.first or 1) > 1 and ". For later steps" or ""))
                  .. (left > 1 and CW.NotCommodity(row.id) and ". One a click" or ""),
            run = function()
-             CW.BuyNext({ id = row.id, n = left, cost = row.cost and row.cost * left / row.n }, 1)
+             CW.BuyNext({ id = row.id, n = left, cost = row.cost and row.cost * left / row.n, row = row }, 1)
            end }
 end
 
@@ -4336,7 +4352,7 @@ On("COMMODITY_PURCHASE_SUCCEEDED", function()
     SetBook(q.id, b.list, nil, b.t)   -- as old as the look that made it: a purchase is not a new look
   end
   CW.NoteBought(q.id, q.n)
-  CW.AHDone("buy", q.id, q.n)
+  CW.AHDone("buy", q.id, q.n, q.row)
   if q.shop and S.shop then S.shop.done = S.shop.done + 1 end
   CW.Msg("Bought " .. q.n .. " " .. CW.ItemName(q.id) .. " for " .. CW.Money(q.total) .. ". It comes by mail.", "good")
 end)
@@ -4722,7 +4738,7 @@ SlashCmdList.CRAFTWRIGHT = function(msg)
     for _, o in ipairs(orders) do
       local made = {}
       for _, c in ipairs(o.crafts) do made[#made + 1] = c.crafts .. " " .. (CW.ItemName(c.item) or "?") end
-      CW.Say("for " .. o.name:gsub("%-.*$", "") .. " (" .. table.concat(made, ", ") .. " crafts): " .. CW.Profit.BuysText(o.buys) .. ".")
+      CW.Say("for " .. o.name:gsub("%-.*$", "") .. " (" .. table.concat(made, ", ") .. " crafts): " .. (next(o.buys) and CW.Profit.BuysText(o.buys) or "all bought") .. ".")
     end
     CW.Say("at the auction house they're on the shopping list. /cw for clear empties it.")
     return
