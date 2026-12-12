@@ -2416,7 +2416,10 @@ function CW.ListRowAction(t)
   local pace = t.perDay and t.perDay > 0 and ("est. " .. math.max(1, math.floor(t.perDay + 0.5)) .. " of yours sell a day") or "sales not known yet"
   if DB.listAll and days and days >= 1.5 then pace = pace .. ", " .. math.floor(days + 0.5) .. " days for these" end
   local unit, _, _, why = CW.ListPrice(t)
-  if why == "usual" then pace = "None listed: usual price. " .. pace end
+  -- at the usual price, why takes the pace's place on the line (both don't fit under the button); the pace goes to
+  -- the tooltip
+  local tip
+  if why == "usual" then tip, pace = { { "Sales", pace } }, "none listed, usual price" end
   if unit == nil then
     return { kind = "primary", label = "Check the price of " .. name, sub = "To list " .. t.n .. ": " .. pace, icon = icon,
              run = function() CW.CheckListPrice(t.id) end }
@@ -2424,7 +2427,7 @@ function CW.ListRowAction(t)
     local dep = MW().AH.Deposit(t.id, t.n, unit)
     return { kind = "primary", label = "List " .. t.n .. " " .. name, icon = icon,
              sub = CW.Money(unit) .. " each" .. (dep and dep > 0 and (", deposit " .. CW.Money(dep)) or "") .. ". " .. pace,
-             run = function() CW.ListNow(t, unit) end }
+             tip = tip, run = function() CW.ListNow(t, unit) end }
   end
   return nil, why
 end

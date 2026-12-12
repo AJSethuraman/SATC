@@ -49,8 +49,19 @@ local first = CW.AHNext(L)
 check(first and first.kind == "list" and first.id == 2853, "set-up: the list row is first")
 local a = CW.AHRowAction(first)
 check(a and a.label:match("^List %d+ Copper Bracers$"), "the row lists them (got " .. tostring(a and a.label) .. ")")
-check(a and a.sub:find("None listed: usual price", 1, true), "and says why that price (got " .. tostring(a and a.sub) .. ")")
+check(a and a.sub:find("none listed, usual price", 1, true), "and says why that price (got " .. tostring(a and a.sub) .. ")")
 check(not first.skip, "not passed over")
+-- the line under the button fits it (360 wide, less the margins and the icon), with a deposit too: the pace goes to
+-- the tooltip, so the price and why aren't the part cut off
+local fr = CreateFrame("Frame")
+local fs = fr:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+local deposit = MW.AH.Deposit
+MW.AH.Deposit = function() return 12550 end
+a = CW.AHRowAction(first)
+MW.AH.Deposit = deposit
+fs:SetText(a and a.sub or "")
+check(fs:GetUnboundedStringWidth() <= 360 - 24 - 58, "the line fits under the button (" .. fs:GetUnboundedStringWidth() .. ": " .. tostring(a and a.sub) .. ")")
+check(a and a.tip and a.tip[1] and a.tip[1][2]:find("sell a day", 1, true), "how fast they sell is in the tooltip")
 
 -- the usual is under what a vendor pays: not listed under the vendor
 t.vendor = 7000
