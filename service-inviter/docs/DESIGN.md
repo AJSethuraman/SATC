@@ -735,3 +735,10 @@ to be configured to say something like Welcome [back] to Thunder Bluff! [This is
   reminder and no Scam button, and the sentence naming the payee comes out of the welcome and the summon alert
   (`Jobs.NoPay`). `{price}` starting a sentence reads "Free". `{free}` in the welcome or the regulars line says the
   "Next one free" text on the trip before the free one, and nothing otherwise. `tests/test_free_trip.py`.
+- **!miles.** A buyer who types `!miles` (nothing else) in a whisper, party or raid is answered the same way: their
+  trips (summons) and the places they went, most visited first, from the team's books (`Jobs.MilesText`). Both texts
+  are boxes on the Warlock tab: Reply, `{count}: {places}. {freeat} is free.` ("7 trips: Thunder Bluff 4, Orgrimmar 2,
+  Undercity 1. 10th is free."; the `{freeat}` sentence comes out while free trips are off), and No trips yet. An empty
+  box says nothing. Only the point of contact answers, once a minute per person, through `Jobs.Send`, so test mode
+  shows it to you instead. The places are cut (", +3 more") to keep the line within the game's 255.
+  `tests/test_miles.py`.

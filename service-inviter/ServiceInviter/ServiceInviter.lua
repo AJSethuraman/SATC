@@ -1344,6 +1344,68 @@ function Jobs.NoPay(m)
     m = m:gsub("[^%.!?]*{payee}[^%.!?]*[%.!?]*", "")
     return (m:gsub("  +", " "):gsub("^%s+", ""):gsub("%s+$", ""))
 end
+-- !miles (the owner, 12 Dec 2026: "we want a command where they can type !miles and see how many
+-- trips they have taken", "including where they took the trip to"). Both texts are boxes on the
+-- Warlock tab; an empty one says nothing. n and to are for Preview's pretend buyer.
+MSG.MILES = "{count}: {places}. {freeat} is free."
+MSG.MILES_NONE = "No trips yet."
+Jobs.MILES_WAIT = 60   -- seconds before the same person gets another answer
+function Jobs.MilesText(name, n, to)
+    if not n then n, to = Jobs.Trips(name) end
+    local db = ServiceInviterDB
+    -- filled in and tidied; whole unless cut, which keeps it to one chat line
+    local function done(m, whole)
+        m = m:gsub("{name}", function() return name end):gsub("  +", " "):gsub("^%s+", ""):gsub("%s+$", "")
+        if m == "" then return nil end
+        return whole and m or m:sub(1, 255)
+    end
+    if n <= 0 then
+        local m = db.milesnone
+        if m == nil then m = MSG.MILES_NONE end
+        return m ~= "" and done(m) or nil
+    end
+    local m = db.milesmsg
+    if m == nil then m = MSG.MILES end
+    if m == "" then return nil end
+    local every = Jobs.FreeEvery()
+    if every then
+        local at = Jobs.Ordinal((math.floor(n / every) + 1) * every)   -- the next free one after the trips so far
+        m = m:gsub("{freeat}", function() return at end)
+    else
+        m = m:gsub("[^%.!?]*{freeat}[^%.!?]*[%.!?]*", "")   -- free trips off: that sentence goes
+    end
+    m = m:gsub("{count}", function() return n .. (n == 1 and " trip" or " trips") end)
+    -- the places, most visited first, as many as fit in one chat line
+    local list = {}
+    for p, v in pairs(to or {}) do if v > 0 then list[#list + 1] = { p, v } end end
+    table.sort(list, function(a, b) if a[2] ~= b[2] then return a[2] > b[2] end return a[1] < b[1] end)
+    if #list == 0 then m = m:gsub("%s*:?%s*{places}", "") return done(m) end
+    for k = #list, 1, -1 do
+        local parts = {}
+        for i = 1, k do parts[i] = list[i][1] .. " " .. list[i][2] end
+        local places = table.concat(parts, ", ") .. (k < #list and (", +" .. (#list - k) .. " more") or "")
+        local out = done((m:gsub("{places}", function() return places end)), true)
+        if not out or #Jobs.ChatSafe(out) <= 255 then return out end
+    end
+    return done((m:gsub("{places}", function() return list[1][1] .. " " .. list[1][2] end)))
+end
+-- Someone typed !miles in a whisper, party or raid: the answer goes back the way they asked. On a
+-- team only the point of contact answers; once a minute per person, so it can't be used to spam.
+function Jobs.Miles(sender, event)
+    if type(sender) ~= "string" or IsSecret(sender) or sender == "" then return end
+    local poc = Jobs.POC()
+    if poc and poc ~= Jobs.Me() then return end
+    local short = Ambiguate and Ambiguate(sender, "none") or sender
+    Jobs.milesAt = Jobs.milesAt or {}
+    local key = short:lower()
+    if Jobs.milesAt[key] and GetTime() - Jobs.milesAt[key] < Jobs.MILES_WAIT then return end
+    local text = Jobs.MilesText(short)
+    if not text then return end
+    Jobs.milesAt[key] = GetTime()
+    if event == "CHAT_MSG_WHISPER" then Jobs.Send(text, "WHISPER", sender)
+    elseif event == "CHAT_MSG_RAID" or event == "CHAT_MSG_RAID_LEADER" then Jobs.Send(text, "RAID")
+    else Jobs.Send(text, "PARTY") end
+end
 function Jobs.When(t)
     local fmt = date or (os and os.date)
     return (fmt and t) and fmt("%b %d %H:%M", t) or "?"
@@ -2148,6 +2210,12 @@ f.Handle = function(_, event, text, sender, arg3, channelName, _, _, _, chanInde
     if event == "CHAT_MSG_ADDON" then
         -- prefix, message, how it came, who sent it
         Report("team", pcall(Jobs.TeamReceive, text, sender, arg3, channelName))
+        return
+    end
+    if (event == "CHAT_MSG_WHISPER" or event == "CHAT_MSG_PARTY" or event == "CHAT_MSG_PARTY_LEADER" or
+        event == "CHAT_MSG_RAID" or event == "CHAT_MSG_RAID_LEADER") and type(text) == "string" and not IsSecret(text)
+        and text:lower():match("^%s*!miles%s*$") then
+        Report("miles", pcall(Jobs.Miles, sender, event))
         return
     end
     if event == "GUILD_ROSTER_UPDATE" then Report("guild", pcall(Jobs.ReadGuild)) return end
@@ -3999,7 +4067,7 @@ end
 -- what's about one person (warlock or not, test mode, selling, running, keys, debug, the helper
 -- you whisper).
 Jobs.SETUP_TEXTS = { "welcomemsg", "askmsg", "loyaltymsg", "scammsg", "alertmsg", "paymsg", "offermsg", "thanksmsg",
-    "admsg", "adextra", "adwait", "chanextra", "cooldown", "kwwords", "chanauto", "freemsg", "freeevery" }
+    "admsg", "adextra", "adwait", "chanextra", "cooldown", "kwwords", "chanauto", "freemsg", "freeevery", "milesmsg", "milesnone" }
 Jobs.SETUP_OPTS = { "trade", "general", "say", "yell", "kwon", "welcome", "marks", "guildteam", "buffarrivals", "buffpop", "countshards", "skipafk", "freetrip" }
 Jobs.SETUP_SVC = { summons = { "on", "invite", "price", "floor", "mode", "undercut", "payee" }, blessing = { "on", "invite", "words", "spell" } }
 function Jobs.SetupEntries()
@@ -5017,6 +5085,13 @@ local function Preview(tab)
             end
         else
             for _, key in ipairs(PV.KEYS[tab] or {}) do ServicePreview(key) end
+            if tab == "Warlock" then
+                -- a pretend regular with seven trips, and someone with none
+                Head("!miles")
+                local m = Jobs.MilesText(PV.BUYER, 7, { ["Thunder Bluff"] = 4, Orgrimmar = 2, Undercity = 1 })
+                Say("Asked with 7 trips, back the way they asked", m or "nothing (the Reply box is empty)")
+                Say("Asked with none", Jobs.MilesText(PV.BUYER, 0, {}) or "nothing (the No trips yet box is empty)")
+            end
         end
     end)
     previewGroup = nil
@@ -6459,6 +6534,15 @@ local function BuildSetupUI()
     y = y - 26
     wm = Box("whispermsg", C2, y, CW, 255) y = y - 34
     Chips(wm, C2 + CW, y, { "{name}", "{next}" })
+    -- !miles: what a buyer who types it is told, whispered back or in party / raid (the owner, 12
+    -- Dec 2026: "a command where they can type !miles and see how many trips they have taken")
+    y = y - 34
+    Header(C2, y, "!miles") y = y - 28
+    Label(C2, y - 4, "Reply")
+    Chips(Box("milesmsg", C2, y - 26, CW, 255, "Empty: !miles says nothing"), C2 + CW, y, { "{name}", "{count}", "{places}", "{freeat}" })
+    y = y - 62
+    Label(C2, y - 4, "No trips yet")
+    Box("milesnone", C2, y - 26, CW, 255, "Empty: say nothing")
 
     -- Paladin --------------------------------------------------------------
     page = pages[4]
@@ -6634,7 +6718,7 @@ local function BuildSetupUI()
 
     local DEFAULTS_BY_KEY = {
         welcomemsg = MSG.WELCOME_T, offermsg = MSG.OFFER_T, paymsg = MSG.PAY, askmsg = MSG.ASK, thanksmsg = MSG.THANKS, loyaltymsg = MSG.LOYALTY, scammsg = MSG.SCAM, alertmsg = MSG.ALERTMSG, whispermsg = MSG.WHISPERMSG, admsg = MSG.AD,
-        freemsg = MSG.FREE_NEXT,
+        freemsg = MSG.FREE_NEXT, milesmsg = MSG.MILES, milesnone = MSG.MILES_NONE,
     }
 
     local function Refresh()
@@ -6785,7 +6869,7 @@ local function BuildSetupUI()
         local db = ServiceInviterDB
         for key, def in pairs(DEFAULTS_BY_KEY) do
             local v = boxes[key]:GetText()
-            if (key == "loyaltymsg" or key == "scammsg" or key == "paymsg" or key == "offermsg" or key == "freemsg") and v == "" then db[key] = ""   -- empty = off
+            if (key == "loyaltymsg" or key == "scammsg" or key == "paymsg" or key == "offermsg" or key == "freemsg" or key == "milesmsg" or key == "milesnone") and v == "" then db[key] = ""   -- empty = off
             elseif v == "" or v == def then db[key] = nil else db[key] = v end
         end
         -- trim the ends only: names have spaces in them (the owner, 21 Nov 2026: "it keeps removing
