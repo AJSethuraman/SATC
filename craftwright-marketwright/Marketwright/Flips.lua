@@ -1592,7 +1592,7 @@ function F.FlipHeldCap()
       local bags, bank, mail = MW.Inventory.Has(id)
       local have = (bags or 0) + (bank or 0) + (mail or 0)
       if h.n > have then
-        Log("flip book: %d of %d held at login, the rest gone", have, id)
+        Log("flip book: %s, %d held at login, the rest gone", F.ItemName(id), have)
         if have <= 0 then held[id] = nil
         else h.paid, h.n = h.paid * have / h.n, have end
         cut = true

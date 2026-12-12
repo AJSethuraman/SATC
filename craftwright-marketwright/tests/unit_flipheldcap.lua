@@ -43,6 +43,10 @@ check(held[104] and held[104].n == 10 and held[104].paid == 1000, "wool: more in
 check(held[105] and held[105].n == 35 and math.abs(held[105].paid - 7000) < 0.01, "mageweave: bank and mail count (got "
   .. tostring(held[105] and held[105].n) .. ")")
 check(held[102] and held[102].n == 1 and held[102].paid == 3000, "the sword: gear is left alone")
+-- /mw log names the item, never its number
+local logged
+for _, l in ipairs(MW.LogLines()) do if tostring(l):find("held at login", 1, true) and tostring(l):find("Linen Cloth", 1, true) then logged = tostring(l) end end
+check(logged and not logged:find("101", 1, true), "the log line names Linen Cloth, not 101 (got " .. tostring(logged) .. ")")
 -- once a login: a later fall in hand is the held check's to judge, not this
 AddItem(101, 0)
 local n = held[101].n
