@@ -719,3 +719,19 @@ compares version numbers: the team's HI message only shows it.
   `/si prices` names each city's price when they differ. `Core.AdPrices`, `tests/test_rival_two_prices.py`.
 - **`/si help` and the macro instructions print one fact a line.** As one line each they wrapped across the chat
   window. The other long lines are left as they are, as the owner picked. `tests/test_short_help.py`.
+
+## 1.1.0 (12 Dec 2026): frequent flyers
+
+The owner, 12 Dec 2026: *"also frequent flyers - other people have caught on and are doing it. build in options to
+remember when someone is on xth visit and they get a free one. also we want a command where they can type !miles and
+see how many trips they have taken"*, *"including where they took the trip to"*, and *"i want that to somehow be able
+to be configured to say something like Welcome [back] to Thunder Bluff! [This is your nth trip here)."*
+
+- **Every Nth summon free** (Warlock tab, Frequent flyers). Off unless turned on; then every 10th, or the number typed
+  (2 or more). A trip is a summon: `by.summons` in your book plus every teammate's, which every copy already shares,
+  so no new field goes over the guild channel and older copies are untouched. The free trip counts as a trip, so the
+  next free one is N trips later. It is decided once per customer row (`Jobs.IsFree`, cached as `j.free`), so the quote
+  holds. On it `JobPrice` is nil, exactly like a free service: the row says Done, no trade opens, there is no pay
+  reminder and no Scam button, and the sentence naming the payee comes out of the welcome and the summon alert
+  (`Jobs.NoPay`). `{price}` starting a sentence reads "Free". `{free}` in the welcome or the regulars line says the
+  "Next one free" text on the trip before the free one, and nothing otherwise. `tests/test_free_trip.py`.

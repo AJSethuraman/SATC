@@ -1,4 +1,4 @@
--- Service Inviter v1.0.2
+-- Service Inviter v1.1.0
 -- Watches chat for people asking to BUY what your group sells right now (summons to
 -- where the warlock is, the mage's portals, lockpicking, water, stones, buffs) and sends
 -- them a group invite. The rules live in Services.lua; docs/DESIGN.md says why. It also talks in your group and may
@@ -94,6 +94,7 @@ local DEFAULTS = {
     countshards = false, -- count soul shards and stop inviting summon buyers when they'd run out
     guildteam = true,    -- everyone in your guild running Service Inviter is on the team
     payremind = true,    -- on landing, tell them who to pay and how much
+    freetrip = false,    -- every Nth summon free (Warlock tab); N is ServiceInviterDB.freeevery, 10 if unset
     -- Destination grid: do you SUMMON to it, and/or PORT to it?
     sum_tb  = true,  port_tb  = false,
     sum_org = false, port_org = false,
@@ -952,6 +953,9 @@ function Jobs.WatchRival(text, sender, market)
     Jobs.priceMarket = was
 end
 local function JobPrice(j)
+    -- their free trip (every Nth summon, Warlock tab): nothing to pay, like any free service, so
+    -- the row says Done, no trade opens, nobody is reminded to pay and it is never a didn't-pay
+    if Jobs.IsFree(j) then return nil end
     -- the price they were told stays theirs at every step (the owner, 15 Nov 2026: "the intention
     -- was for someone to be told their quoted price at all points"): set when invited, or by the
     -- teammate who invited them (GOT), or else fixed the first time it's worked out for them
@@ -1070,6 +1074,9 @@ end
 -- { n = times, by = { summons = 3, ... }, worth = silver at your price then, first, last }
 function Jobs.Record(j)
     if not j or j.recorded or Jobs.IsWorker(j.name) then return end
+    -- which trip this is (overall and to this place), and whether it's their free one, fixed now,
+    -- before this trip is in anyone's book
+    Jobs.TripNo(j) Jobs.IsFree(j)
     j.recorded = true
     -- on a team, one copy records each visit, so the shared books don't count it twice: the point
     -- of contact's when one is online; otherwise the copy that invited them
@@ -1258,6 +1265,84 @@ function Jobs.Ordinal(n)
     local tail = n % 100
     local suf = (tail >= 11 and tail <= 13) and "th" or ({ "st", "nd", "rd" })[n % 10] or "th"
     return n .. suf
+end
+-- Frequent flyers (the owner, 12 Dec 2026: "build in options to remember when someone is on xth
+-- visit and they get a free one"). A trip is a summon. Counted from your book and every
+-- teammate's (by.summons and to, which every copy already shares), so the team agrees on it.
+-- Returns their summons and { place label = times }; "?" (no place on record) is left out.
+function Jobs.Trips(name)
+    local db, key, n, to = ServiceInviterDB, tostring(name or ""):lower(), 0, {}
+    local function count(t)
+        for k, c in pairs(type(t) == "table" and t or {}) do
+            if type(k) == "string" and k:lower() == key and type(c) == "table" then
+                n = n + (tonumber(type(c.by) == "table" and c.by.summons) or 0)
+                for place, v in pairs(type(c.to) == "table" and c.to or {}) do
+                    if place ~= "?" then to[place] = (to[place] or 0) + (tonumber(v) or 0) end
+                end
+            end
+        end
+    end
+    count(db.customers)
+    for _, b in pairs(type(db.teambooks) == "table" and db.teambooks or {}) do
+        if type(b) == "table" then count(b.customers) end
+    end
+    return n, to
+end
+-- This summon's trip number overall, and to its place (nil when the place isn't known). Fixed
+-- the first time it's worked out before the trip is recorded, so it doesn't move once it is.
+function Jobs.TripNo(j)
+    if not j then return 1, nil end
+    if j.previewBefore then local n = j.previewBefore + 1 return n, j.dest and (j.previewHere or n) end
+    if j.tripNo and (j.hereNo or not j.dest) then return j.tripNo, j.hereNo end
+    local n, to = Jobs.Trips(j.name)
+    local here
+    if j.dest then
+        here = 1
+        for p, v in pairs(to) do if p:lower() == tostring(j.dest):lower() then here = here + v end end
+    end
+    n = n + 1
+    if not j.recorded and j.service == "summons" then j.tripNo, j.hereNo = n, here end
+    return n, here
+end
+-- Every Nth summon free: N, or nil when it's off (Warlock tab; off unless turned on, N = 10 unset)
+function Jobs.FreeEvery()
+    if not Opt("freetrip") then return nil end
+    local n = math.floor(tonumber(ServiceInviterDB.freeevery) or 10)
+    return n >= 2 and n or nil
+end
+-- Is this summon their free one? Decided once per customer row, so the quote holds.
+function Jobs.IsFree(j)
+    if type(j) ~= "table" or j.service ~= "summons" or not j.name then return false end
+    if j.free ~= nil and not j.previewBefore then return j.free end
+    local every = Jobs.FreeEvery()
+    if not every then return false end
+    local free = Jobs.TripNo(j) % every == 0
+    if not j.previewBefore then j.free = free end
+    return free
+end
+-- Is the summon after this one free? For {free}: "Your next summon is free!"
+MSG.FREE_NEXT = "Your next summon is free!"
+function Jobs.NextFree(j)
+    if type(j) ~= "table" or (j.service and j.service ~= "summons") or not j.name then return false end
+    local every = Jobs.FreeEvery()
+    return every and (Jobs.TripNo(j) + 1) % every == 0 or false
+end
+-- {free} in a message: the "Next one free" text on the trip before their free one, else nothing
+function Jobs.FillFree(text, j)
+    if not text or not text:find("{free}", 1, true) then return text end
+    local line = ""
+    if Jobs.NextFree(j) then
+        line = ServiceInviterDB.freemsg
+        if line == nil then line = MSG.FREE_NEXT end
+    end
+    text = text:gsub("{free}", function() return line end)
+    return (text:gsub("  +", " "):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+-- A free trip has nobody to pay: the sentence naming the payee comes out ("Pay {payee} when you
+-- land." from the welcome, "PAY {payee} {price} IN THE TRADE WINDOW ON ARRIVAL!" from the alert)
+function Jobs.NoPay(m)
+    m = m:gsub("[^%.!?]*{payee}[^%.!?]*[%.!?]*", "")
+    return (m:gsub("  +", " "):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 function Jobs.When(t)
     local fmt = date or (os and os.date)
@@ -1791,6 +1876,7 @@ function Jobs.LoyaltyLine(job)
     local caps = line:gsub("{%a+}", "") == line:gsub("{%a+}", ""):upper() and line:find("%a")
     local nth = Jobs.Ordinal(before + 1)
     line = line:gsub("{visits}", function() return caps and nth:upper() or nth end)
+    line = Jobs.FillFree(line, job)
     -- {name} too (the owner, 13 Nov 2026: "can i use {name} in regular hear")
     return (line:gsub("{name}", function() return Jobs.Label(job, job.name) end))
 end
@@ -1825,6 +1911,10 @@ local function WelcomeText(name, job, noLoyal)
         local p = Core.Provider(g, key, job.dest)
         if not p then return nil end   -- nobody in the group can do it any more
         local who = p.me and "I" or Core.Label(g, p.name)
+        -- their free trip: nobody to pay, and "free" starting a sentence is "Free"
+        if Jobs.IsFree(job) then custom = Jobs.NoPay(custom) end
+        if price == "free" then custom = custom:gsub("^{price}", "Free"):gsub("([%.!?]%s+){price}", "%1Free") end
+        custom = Jobs.FillFree(custom, job)
         custom = custom:gsub("{name}", function() return Jobs.Label(job, name) end):gsub("{price}", function() return price end)
             :gsub("{who}", function() return who end)
         custom = custom:gsub("{payee}", function() return mine and "me" or Core.Label(g, payee) end):gsub("{service}", function() return label end)
@@ -3468,6 +3558,7 @@ local function AlertMsg(name, job, here)
     job = job or Jobs.Get(name)
     local payee, mine = PayeeFor(job or { service = "summons" })
     local price = JobPrice(job or { service = "summons" })
+    if Jobs.IsFree(job) then m = Jobs.NoPay(m) end   -- their free trip: nobody to pay
     -- where they're being summoned to (the owner, 13 Nov 2026: "can the 'summoning name' part
     -- say where we are summoning to? so they know"). A text of your own without {dest} gets
     -- it after the name, in capitals when the rest is.
@@ -3908,8 +3999,8 @@ end
 -- what's about one person (warlock or not, test mode, selling, running, keys, debug, the helper
 -- you whisper).
 Jobs.SETUP_TEXTS = { "welcomemsg", "askmsg", "loyaltymsg", "scammsg", "alertmsg", "paymsg", "offermsg", "thanksmsg",
-    "admsg", "adextra", "adwait", "chanextra", "cooldown", "kwwords", "chanauto" }
-Jobs.SETUP_OPTS = { "trade", "general", "say", "yell", "kwon", "welcome", "marks", "guildteam", "buffarrivals", "buffpop", "countshards", "skipafk" }
+    "admsg", "adextra", "adwait", "chanextra", "cooldown", "kwwords", "chanauto", "freemsg", "freeevery" }
+Jobs.SETUP_OPTS = { "trade", "general", "say", "yell", "kwon", "welcome", "marks", "guildteam", "buffarrivals", "buffpop", "countshards", "skipafk", "freetrip" }
 Jobs.SETUP_SVC = { summons = { "on", "invite", "price", "floor", "mode", "undercut", "payee" }, blessing = { "on", "invite", "words", "spell" } }
 function Jobs.SetupEntries()
     local db, out = ServiceInviterDB, {}
@@ -4764,6 +4855,14 @@ local function Preview(tab)
             regular.previewBefore = 3
             if Jobs.LoyaltyLine(regular) then
                 Say("When a regular joins (4th visit), " .. chat, WelcomeText(PV.BUYER, regular) or "(nothing to say)")
+            end
+            -- their free trip, when every Nth summon is free (Warlock tab)
+            local every = def.kind == "summon" and Jobs.FreeEvery()
+            if every then
+                local fr = {}
+                for k, v in pairs(job) do fr[k] = v end
+                fr.previewBefore = every - 1
+                Say("Their free trip (" .. Jobs.Ordinal(every) .. "), " .. chat, WelcomeText(PV.BUYER, fr) or "(nothing to say)")
             end
         elseif full then Note("No welcome (Welcome them when they join is off, General tab).") end
         if not full then return end
@@ -6288,10 +6387,10 @@ local function BuildSetupUI()
     end
     local function Section(text) if y < TOP then y = y - 8 end Header(C1, y, text, FW) y = y - 26 end
     Section("Send on invite")
-    Msg("welcomemsg", "Welcome", { "{name}", "{service}", "{who}", "{dest}", "{price}", "{payee}", "{visits}" }, "welcome")
+    Msg("welcomemsg", "Welcome", { "{name}", "{service}", "{who}", "{dest}", "{price}", "{payee}", "{visits}", "{free}" }, "welcome")
     Msg("askmsg", "Not sure what they want", { "{name}", "{services}" }, nil)
     Section("Send on entry")
-    Msg("loyaltymsg", "A regular", { "{name}", "{visits}" }, "loyal", "Empty: say nothing")
+    Msg("loyaltymsg", "A regular", { "{name}", "{visits}", "{free}" }, "loyal", "Empty: say nothing")
     Msg("scammsg", "Didn't pay last time", { "{name}", "{skull}" }, "scam", "Empty: say nothing")
     Section("Send when summoning")
     Msg("alertmsg", "Summon starting", { "{name}", "{dest}", "{payee}", "{price}" }, "alert")
@@ -6322,6 +6421,15 @@ local function BuildSetupUI()
     Label(C1, y - 6, "Undercut by") Box("undercut", C1 + CW - 78, y, 52, 4, "5") Label(C1 + CW - 20, y - 7, "|cff" .. INK.silver .. "s|r") y = y - ROW
     Label(C1, y - 6, "Never below") Box("floor", C1 + CW - 152, y, 126, 4, "Never moves") Label(C1 + CW - 20, y - 7, "|cff" .. INK.silver .. "s|r")
     w.priceFrom = Label(C1, y - 46, "", "GameFontHighlightSmall", CW)
+    -- frequent flyers (the owner, 12 Dec 2026: "build in options to remember when someone is on
+    -- xth visit and they get a free one"): off unless turned on; then every 10th, or what's typed
+    y = y - 96
+    Header(C1, y, "Frequent flyers") y = y - 28
+    Toggle("freetrip", C1, y, "Free summons", true) y = y - ROW
+    Label(C1, y - 6, "Free one every") Box("freeevery", C1 + CW - 92, y, 52, 3, "10") Label(C1 + CW - 34, y - 7, "trips", "GameFontHighlightSmall") y = y - ROW
+    Label(C1, y - 4, "Next one free ({free})")
+    y = y - 26
+    Box("freemsg", C1, y, CW, 255, "Empty: say nothing")
 
     y = TOP
     Header(C2, y, "Warlocks") y = y - 28
@@ -6526,6 +6634,7 @@ local function BuildSetupUI()
 
     local DEFAULTS_BY_KEY = {
         welcomemsg = MSG.WELCOME_T, offermsg = MSG.OFFER_T, paymsg = MSG.PAY, askmsg = MSG.ASK, thanksmsg = MSG.THANKS, loyaltymsg = MSG.LOYALTY, scammsg = MSG.SCAM, alertmsg = MSG.ALERTMSG, whispermsg = MSG.WHISPERMSG, admsg = MSG.AD,
+        freemsg = MSG.FREE_NEXT,
     }
 
     local function Refresh()
@@ -6587,6 +6696,7 @@ local function BuildSetupUI()
         boxes.whisperto:SetText(WhisperTo() or "")
         boxes.kwwords:SetText(db.kwwords or MSG.KEYWORDS) boxes.kwwords:SetCursorPosition(0)
         boxes.cooldown:SetText(tostring(tonumber(db.cooldown) or 180))
+        boxes.freeevery:SetText(tostring(tonumber(db.freeevery) or 10))
         boxes.chanextra:SetText(type(db.chanextra) == "string" and db.chanextra or MSG.CHANNELS) boxes.chanextra:SetCursorPosition(0)
         -- the ad's channels: those you listen in and are in now
         local chans = Jobs.WatchedChannels()
@@ -6675,7 +6785,7 @@ local function BuildSetupUI()
         local db = ServiceInviterDB
         for key, def in pairs(DEFAULTS_BY_KEY) do
             local v = boxes[key]:GetText()
-            if (key == "loyaltymsg" or key == "scammsg" or key == "paymsg" or key == "offermsg") and v == "" then db[key] = ""   -- empty = off
+            if (key == "loyaltymsg" or key == "scammsg" or key == "paymsg" or key == "offermsg" or key == "freemsg") and v == "" then db[key] = ""   -- empty = off
             elseif v == "" or v == def then db[key] = nil else db[key] = v end
         end
         -- trim the ends only: names have spaces in them (the owner, 21 Nov 2026: "it keeps removing
@@ -6685,6 +6795,9 @@ local function BuildSetupUI()
         db.autotrade = checks.autotrade:GetChecked() and true or false
         for _, k in ipairs(optKeys) do SetOpt(k, checks[k]:GetChecked() and true or false) end
         do local n = tonumber(boxes.cooldown:GetText()) if n and n >= 0 then db.cooldown = math.floor(n + 0.5) end end
+        -- every Nth free: 2 or more (1 would make every summon free); 10 is the default, kept unset
+        do local n = tonumber(boxes.freeevery:GetText())
+            if n and n >= 2 then n = math.floor(n) db.freeevery = (n ~= 10) and n or nil end end
         do local kws = boxes.kwwords:GetText() db.kwwords = (kws:gsub("[%s,]", "") == "" or kws == MSG.KEYWORDS) and nil or kws end
         db.chanextra = boxes.chanextra:GetText()
         db.adwait = tonumber(boxes.adwait:GetText()) or 5
