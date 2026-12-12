@@ -923,15 +923,21 @@ function Jobs.WatchRival(text, sender, market)
         end
     end
     if buyer then note("not counted: a buyer's line") return end
-    local price = Core.OfferedPrice(text)
+    local price, per = Core.AdPrices(text, SELLER, DESTS)   -- the price after the seller word; each city its own
     if not price or price <= 0 then note("not counted: no price in it") return end
     local named = false
     for _, d in ipairs(DESTS) do if HasAny(norm, d.words) then named = true end end
-    note("counted: " .. (Core.Money(price) or "?") .. (named and "" or ", no city named so every city"))
+    local each, differ = {}, false   -- cities at different prices are each named in /si prices
+    for _, d in ipairs(DESTS) do
+        local p = per[d.label]
+        if p then each[#each + 1] = Core.Short(d.label) .. " " .. (Core.Money(p) or "?") if p ~= price then differ = true end end
+    end
+    note("counted: " .. (differ and table.concat(each, ", ") or (Core.Money(price) or "?")) .. (named and "" or ", no city named so every city"))
     local was = Jobs.priceMarket
     Jobs.priceMarket = market
     for _, d in ipairs(DESTS) do
         if not named or HasAny(norm, d.words) then
+            local price = (per[d.label] and per[d.label] > 0) and per[d.label] or price
             local before = Core.Setting(ServiceInviterDB, "summons", d.label).price
             Jobs.rivals[market] = Jobs.rivals[market] or {}
             Jobs.rivals[market][d.label] = Jobs.rivals[market][d.label] or {}

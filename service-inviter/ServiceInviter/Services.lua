@@ -141,21 +141,73 @@ local function TokenPrice(t)            -- "1g50s25c" -> 150.25, "0.25g" -> 25; 
 end
 -- A point between two digits stays ("0.25g" is 25 silver, as /si price reads it); until 6 Dec 2026
 -- it was dropped like any other mark, so "0.25g" read as 25 gold and passed as far above the price.
-function C.OfferedPrice(text)
+local function Tokens(text)
     local toks = {}
     local s = tostring(text or ""):lower():gsub("(%d)%.(%d)", "%1\001%2"):gsub("[^%w\001]", " "):gsub("\001", ".")
     for t in s:gmatch("%S+") do toks[#toks + 1] = t end
-    local i, total, found = 1, 0, false
+    return toks
+end
+-- Every price in the line, in order: { at = the word it starts at, price = silver }. "1g 50s" is one.
+local function PriceRuns(toks)
+    local runs, i, run = {}, 1, nil
     while i <= #toks do
         local t, used = toks[i], 1
         local amount = TokenPrice(t)
         if not amount and t:match("^%d*%.?%d+$") and UNIT[toks[i + 1] or ""] then amount, used = tonumber(t) * UNIT[toks[i + 1]], 2 end
-        if amount then total, found = total + amount, true
-        elseif found then break end            -- "1g 50s" adds up; stop at the next word
+        if amount then
+            if not run then run = { at = i, price = 0 } runs[#runs + 1] = run end
+            run.price = run.price + amount     -- "1g 50s" adds up; the next word ends it
+        else run = nil end
         i = i + used
     end
     -- to the copper, so 0.1 gold is 10 silver and not 10.000000000000002
-    return found and math.floor(total * 100 + 0.5) / 100 or nil
+    for _, r in ipairs(runs) do r.price = math.floor(r.price * 100 + 0.5) / 100 end
+    return runs
+end
+function C.OfferedPrice(text)
+    local first = PriceRuns(Tokens(text))[1]
+    return first and first.price or nil
+end
+-- Where a word or phrase ("tb", "thunder bluff") first stands in the line, as a word number.
+local function WordAt(toks, phrase)
+    local want = {}
+    for w in tostring(phrase):lower():gsub("[^%w]", " "):gmatch("%S+") do want[#want + 1] = w end
+    if #want == 0 then return nil end
+    for i = 1, #toks - #want + 1 do
+        local hit = true
+        for j = 1, #want do if toks[i + j - 1] ~= want[j] then hit = false break end end
+        if hit then return i end
+    end
+end
+local function FirstAt(toks, words)
+    local at
+    for _, w in ipairs(words or {}) do
+        local i = WordAt(toks, w)
+        if i and (not at or i < at) then at = i end
+    end
+    return at
+end
+local function PriceAfter(runs, at)
+    if not at then return nil end
+    for _, r in ipairs(runs) do if r.at > at then return r.price end end
+end
+-- A rival's ad with more than one price (the owner, 11 Dec 2026, item 31): the price after the
+-- seller word, falling back to the first price ("Stop paying 50s! selling summons to TB 20s" is
+-- 20s); and each city named takes the nearest price after it, falling back to that same price
+-- ("WTS summons TB 20s, UC 1g": TB 20s, UC 1g). Until then every city took the first price.
+-- dests: { { label, words } }. Returns the ad's price (nil: none) and { [label] = price } for the
+-- cities found in the line.
+function C.AdPrices(text, sellers, dests)
+    local toks = Tokens(text)
+    local runs = PriceRuns(toks)
+    if not runs[1] then return nil, {} end
+    local price = PriceAfter(runs, FirstAt(toks, sellers)) or runs[1].price
+    local per = {}
+    for _, d in ipairs(dests or {}) do
+        local at = FirstAt(toks, d.words)
+        if at then per[d.label] = PriceAfter(runs, at) or price end
+    end
+    return price, per
 end
 
 -- How many people a request is for ("for 2", "x2", "2x", "2 ppl", "3 of us"), or nil for
