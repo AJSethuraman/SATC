@@ -1418,6 +1418,19 @@ function Jobs.Miles(sender, event)
     if type(sender) ~= "string" or IsSecret(sender) or sender == "" then return end
     local poc = Jobs.POC()
     if poc and poc ~= Jobs.Me() then return end
+    local me = (Jobs.Me() or ""):lower()
+    if event ~= "CHAT_MSG_WHISPER" then
+        -- your own !miles in the group is not answered there (test mode still shows it to you)
+        local who = (Ambiguate and Ambiguate(sender, "none") or sender):lower()
+        if (who == me or sender:lower() == me) and not ServiceInviterDB.dryrun then return end
+        -- a team with no point of contact: every copy in the group hears it, so the first by name answers
+        if not poc and Jobs.TeamOn() then
+            for _, nm in ipairs(Jobs.TeamPeople()) do
+                local l = nm:lower()
+                if l < me and Jobs.Online(nm) and Jobs.InGroup(nm) then return end
+            end
+        end
+    end
     local short = Ambiguate and Ambiguate(sender, "none") or sender
     Jobs.milesAt = Jobs.milesAt or {}
     local key = short:lower()

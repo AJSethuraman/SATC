@@ -741,7 +741,8 @@ to be configured to say something like Welcome [back] to Thunder Bluff! [This is
   Undercity 1. 10th is free."; the `{freeat}` sentence comes out while free trips are off), and No trips yet. An empty
   box says nothing. Only the point of contact answers, once a minute per person, through `Jobs.Send`, so test mode
   shows it to you instead. The places are cut (", +3 more") to keep the line within the game's 255.
-  `tests/test_miles.py`.
+  Your own `!miles` in party or raid is not answered there (test mode still shows it), and a team with no point of
+  contact answers it once in the group: the first copy there by name. `tests/test_miles.py`.
 - **Welcome to the city.** A box on the Messages tab (Send on arrival), said when a summoned customer lands, with
   Whisper / Party / Off like the others: `Welcome {back} to {place}! This is your {here} trip here.` `{back}` is "back"
   from their second trip to that place on and drops out (with its space) before that; `{place}` the place's name;

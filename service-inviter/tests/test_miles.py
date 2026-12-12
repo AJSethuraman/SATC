@@ -145,3 +145,25 @@ def test_the_team_setup_carries_both_texts():
     g.run('ServiceInviterDB.milesmsg = "M {count}" ServiceInviterDB.milesnone = ""')
     paths = g.eval('(function() local t = {} for _, e in ipairs(ServiceInviter_Test.Jobs.SetupEntries()) do t[#t+1] = e[1] .. "=" .. e[2] end return table.concat(t, ";") end)()')
     assert "s:milesmsg=sM {count}" in paths and "s:milesnone=s;" in paths + ";"
+
+
+def test_your_own_miles_in_party_is_not_answered_in_the_group():
+    g = solo()
+    g.event("CHAT_MSG_PARTY", "!miles", "Me")
+    g.event("CHAT_MSG_RAID", "!miles", "Me")
+    assert g.sent() == []
+    g.run("ServiceInviterDB.dryrun = true")                        # test mode: shown to you, to try it
+    g.event("CHAT_MSG_PARTY", "!miles", "Me")
+    assert any("TEST" in l and "No trips yet." in l for l in g.plain())
+
+
+def test_a_team_with_no_point_of_contact_answers_once_in_the_group():
+    me, bone = pair()
+    for g in (me, bone):
+        g.run(BOOK + ' SlashCmdList.SERVICEINVITER("team poc none")')
+    assert me.eval("ServiceInviter_Test.Jobs.POC()") is None
+    me.event("CHAT_MSG_RAID", "!miles", "Kaldrok")
+    bone.event("CHAT_MSG_RAID", "!miles", "Kaldrok")
+    assert len(me.sent()) + len(bone.sent()) == 1
+    whisper(me, "Kaldrok", "!miles")                               # a whisper is only heard by one: answered
+    assert me.sent()[-1] == ("WHISPER", "Kaldrok", REPLY)
