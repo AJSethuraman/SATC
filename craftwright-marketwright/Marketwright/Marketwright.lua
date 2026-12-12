@@ -2086,9 +2086,26 @@ local function TooltipLines(tt, id)
     row("Materials", craft.total and (MW.CoinMoney(craft.total) .. (craft.makes > 1 and ("  " .. MW.Grey("(" .. MW.Money(craft.total / craft.makes) .. " each)")) or ""))
       or "not all priced", craft.total and VALUE or MUTED)
   end
-  local function Extra() for _, r in ipairs(extra) do row(r[1], r[2], TONE[r[3]] or VALUE) end Craft() end
+  -- Alt: what disenchanting it gives and what that sells for (MW.Disenchant), under everything else
+  local de
+  if IsAltKeyDown and IsAltKeyDown() and MW.Disenchant then de = MW.Disenchant.Of(id) end
+  local function Disenchant()
+    if de == false then row("Disenchant", "not known", MUTED) return end
+    if not de then return end
+    row("Disenchant", de.total and ("Est: " .. MW.CoinMoney(de.total)) or "not all priced", de.total and VALUE or MUTED)
+    for _, r in ipairs(de.rows) do
+      local name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(r[1])) or (GetItemInfo and GetItemInfo(r[1]))
+        or (MW.Flips and MW.Flips.ItemName and MW.Flips.ItemName(r[1])) or ("Item " .. r[1])
+      row("  " .. (r[2] == r[3] and r[2] or (r[2] .. "-" .. r[3])) .. " " .. name,
+        r[4] .. "%  " .. (r[5] and MW.Grey(MW.Money(r[5]) .. " each") or "no price"), r[5] and VALUE or MUTED)
+    end
+    if de.vendor then row("Vendor", MW.CoinMoney(de.vendor)) end
+    local best, by = MW.Disenchant.Best(de)
+    if best then row("Best", best .. (by > 0 and (", +" .. MW.Money(by)) or ""), TONE.good) end
+  end
+  local function Extra() for _, r in ipairs(extra) do row(r[1], r[2], TONE[r[3]] or VALUE) end Craft() Disenchant() end
   local function OnlyExtra()
-    if #extra == 0 and not craft then return end
+    if #extra == 0 and not craft and de == nil then return end
     tt:AddLine(" ")
     tt:AddLine("Marketwright", LABEL[1], LABEL[2], LABEL[3])
     Extra()
@@ -2164,7 +2181,7 @@ end
 
 -- Shift pressed or let go over an item: its tooltip again, with or without what it's made from (MW.CraftOf)
 MW.OnShift = function(key)
-  if not (key == "LSHIFT" or key == "RSHIFT") or not (DB and DB.tooltip and MW.On()) then return end
+  if not (key == "LSHIFT" or key == "RSHIFT" or key == "LALT" or key == "RALT") or not (DB and DB.tooltip and MW.On()) then return end
   local tt = GameTooltip
   if not (tt and tt.IsShown and tt:IsShown()) then return end
   if tt.RefreshData then pcall(tt.RefreshData, tt) return end

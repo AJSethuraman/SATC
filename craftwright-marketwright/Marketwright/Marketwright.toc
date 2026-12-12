@@ -23,6 +23,7 @@ Crafters.lua
 History.lua
 Supply.lua
 Vendor.lua
+Disenchant.lua
 Flags.lua
 Faire.lua
 Writs.lua
