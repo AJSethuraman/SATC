@@ -45,3 +45,10 @@ def test_a_rivals_bare_number_does_not_move_your_price():
     g = lock("summons = { price = 35, match = true, floor = 10, undercut = 1 }")
     say_trade(g, "Other", "WTS summons to TB for 20")
     assert g.eval('ServiceInviterCore.Setting(ServiceInviterDB, "summons", "Thunder Bluff").price') == 35
+
+def test_a_raid_size_or_a_time_is_not_an_offer():
+    g = lock()
+    bare = lambda t: g.eval('ServiceInviterCore.BareOffer("%s")' % t)
+    assert bare("LF summons to ZG for 20 man raid") is None
+    assert bare("wtb summon to TB for 10 min") is None
+    assert bare("wtb summon to TB for 25 each") == 25

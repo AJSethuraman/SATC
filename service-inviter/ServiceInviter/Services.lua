@@ -231,11 +231,13 @@ end
 -- A buyer's bare "for 25": a number over 5 with no unit and no head-count word is an offer of that
 -- many silver (the owner, 11 Dec 2026, item 30, as with "wtb tb sum 25s"). Read for buyers only,
 -- never for a rival's ad, so a number with no unit cannot move your price. nil when there is none.
+-- A raid size or a time is not money: "for 20 man", "for 10 min" (checked 11 Dec 2026).
+local NOT_MONEY = { man = true, men = true, raid = true, min = true, mins = true, minute = true, minutes = true }
 function C.BareOffer(text)
     local t = " " .. tostring(text or ""):lower():gsub("[^%w]", " ") .. " "
     local n
     for num, after in t:gmatch(" for (%d+) (%a*)") do
-        if not UNIT[after] and not HEADS[after] and tonumber(num) > 5 then n = tonumber(num) end
+        if not UNIT[after] and not HEADS[after] and not NOT_MONEY[after] and tonumber(num) > 5 then n = tonumber(num) end
     end
     return n
 end

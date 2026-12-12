@@ -712,6 +712,7 @@ compares version numbers: the team's HI message only shows it.
 - **A buyer's bare "for 25" is 25 silver.** "wtb summon to TB for 25" (a number over 5, no unit, no "ppl") is read as
   an offer; under your price it is a near miss, as the owner's 13 Nov rule on "wtb tb sum 25s" has it. Buyers only:
   a rival's "WTS summons for 20" does not move your price. `Core.BareOffer`, `tests/test_bare_offer.py`.
+  A raid size or a time is not an offer: "for 20 man" and "for 10 min" are left alone.
 - **A rival's ad with more than one price.** The price after the seller word counts, falling back to the first price
   ("Stop paying 50s! selling summons to TB 20s" is 20s, not 50s), and each city named takes the nearest price after
   it, falling back to that same price ("WTS summons TB 20s, UC 1g": TB 20s, UC 1g; until now UC was read at 20s).
