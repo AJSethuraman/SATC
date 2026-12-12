@@ -742,3 +742,13 @@ to be configured to say something like Welcome [back] to Thunder Bluff! [This is
   box says nothing. Only the point of contact answers, once a minute per person, through `Jobs.Send`, so test mode
   shows it to you instead. The places are cut (", +3 more") to keep the line within the game's 255.
   `tests/test_miles.py`.
+- **Welcome to the city.** A box on the Messages tab (Send on arrival), said when a summoned customer lands, with
+  Whisper / Party / Off like the others: `Welcome {back} to {place}! This is your {here} trip here.` `{back}` is "back"
+  from their second trip to that place on and drops out (with its space) before that; `{place}` the place's name;
+  `{here}` which trip to that place, `{trips}` which trip overall (1st, 2nd, 3rd, 11th, 12th, 13th, 21st...); `{name}`
+  and `{free}` as elsewhere. **Off until you pick**: the pay reminder already opens "Welcome to {here}", so turning it
+  on for everyone would say welcome twice. Note `{here}` here is a trip number, while in the pay reminder and "What
+  else is here" it is the city: the owner's own example asked for it by that name. The trip number is fixed when the
+  summon is recorded (`Jobs.TripNo`, before the trip is in the book), so it is not counted twice. It goes through
+  `Jobs.Route`, so the point of contact rule and test mode hold, and test mode's walk-through lists it. The Messages
+  tab's rows are 2px tighter to fit it above the footer. `tests/test_arrival_welcome.py`.

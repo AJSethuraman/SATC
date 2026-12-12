@@ -177,14 +177,16 @@ end
 -- 14 Nov 2026: "i'd want to be able to adjust whether a chat goes to whisper or to raid/party like
 -- it does now"). With a team, customer messages default to whispers and only the regulars line and
 -- the didn't-pay call-out are public; solo keeps today's choices.
-Jobs.ROUTE_KINDS = { "welcome", "alert", "arrival", "thanks", "loyal", "scam" }
+Jobs.ROUTE_KINDS = { "welcome", "alert", "arrival", "thanks", "loyal", "scam", "place" }
 Jobs.ROUTE_LABEL = { welcome = "Welcome + price", alert = "Summon starting", arrival = "When they land",
-    thanks = "Thanks", loyal = "Regulars line", scam = "Didn't-pay call-out" }
+    thanks = "Thanks", loyal = "Regulars line", scam = "Didn't-pay call-out", place = "Welcome to the city" }
 function Jobs.RouteOf(kind)
     local r = type(ServiceInviterDB.route) == "table" and ServiceInviterDB.route[kind]
     if r then return r end
     if kind == "thanks" then return "whisper" end
     if kind == "loyal" or kind == "scam" then return "group" end
+    -- the arrival welcome (1.1.0) starts Off: the pay reminder already opens "Welcome to {here}"
+    if kind == "place" then return "off" end
     return (Jobs.TeamOn and Jobs.TeamOn()) and "whisper" or "group"
 end
 -- groupCh: the party/raid (or raid warning) channel to use when it goes to the group
@@ -1343,6 +1345,27 @@ end
 function Jobs.NoPay(m)
     m = m:gsub("[^%.!?]*{payee}[^%.!?]*[%.!?]*", "")
     return (m:gsub("  +", " "):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+-- The arrival welcome (the owner, 12 Dec 2026: "i want that to somehow be able to be configured to
+-- say something like Welcome [back] to Thunder Bluff! [This is your nth trip here)"). {back} is
+-- "back" from their second trip to that place on, {place} the place, {here} which trip there,
+-- {trips} which trip overall. Nil with no place on record (never a made-up one) or an empty box.
+MSG.PLACE = "Welcome {back} to {place}! This is your {here} trip here."
+function Jobs.PlaceText(j)
+    if type(j) ~= "table" or not j.dest then return nil end
+    local m = ServiceInviterDB.placemsg
+    if m == nil then m = MSG.PLACE end
+    local n, here = Jobs.TripNo(j)
+    here = here or 1
+    -- a message in capitals gets its words in capitals too
+    local caps = m:gsub("{%a+}", "") == m:gsub("{%a+}", ""):upper() and m:gsub("{%a+}", ""):find("%a")
+    local function C(s) return caps and s:upper() or s end
+    if here > 1 then m = m:gsub("{back}", function() return C("back") end) else m = m:gsub("%s*{back}", "") end
+    m = m:gsub("{place}", function() return C(j.dest) end):gsub("{here}", function() return C(Jobs.Ordinal(here)) end)
+        :gsub("{trips}", function() return C(Jobs.Ordinal(n)) end):gsub("{name}", function() return Jobs.Label(j, j.name) end)
+    m = Jobs.FillFree(m, j)
+    m = m:gsub("  +", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    return m ~= "" and m or nil
 end
 -- !miles (the owner, 12 Dec 2026: "we want a command where they can type !miles and see how many
 -- trips they have taken", "including where they took the trip to"). Both texts are boxes on the
@@ -3686,6 +3709,7 @@ function Jobs.RehearseNow(name, said, why, svc, dest, channel, quote, target, ma
         if loyal then out("1b joins (a regular)", where("loyal"), loyal) end
     elseif Opt("welcome") then out("1 welcome", where("welcome"), WelcomeText(name, job)) end
     if job.service == "summons" and db.raidalert ~= false then out("2 summon starts", where("alert"), AlertMsg(name, job, dest)) end
+    if job.service == "summons" then out("3 lands", where("place"), Jobs.PlaceText(job)) end
     out("3 lands", where("arrival"), ArrivalText(job))
     out("4 thanks", where("thanks"), ThanksText(name))
 end
@@ -4067,7 +4091,7 @@ end
 -- what's about one person (warlock or not, test mode, selling, running, keys, debug, the helper
 -- you whisper).
 Jobs.SETUP_TEXTS = { "welcomemsg", "askmsg", "loyaltymsg", "scammsg", "alertmsg", "paymsg", "offermsg", "thanksmsg",
-    "admsg", "adextra", "adwait", "chanextra", "cooldown", "kwwords", "chanauto", "freemsg", "freeevery", "milesmsg", "milesnone" }
+    "admsg", "adextra", "adwait", "chanextra", "cooldown", "kwwords", "chanauto", "freemsg", "freeevery", "milesmsg", "milesnone", "placemsg" }
 Jobs.SETUP_OPTS = { "trade", "general", "say", "yell", "kwon", "welcome", "marks", "guildteam", "buffarrivals", "buffpop", "countshards", "skipafk", "freetrip" }
 Jobs.SETUP_SVC = { summons = { "on", "invite", "price", "floor", "mode", "undercut", "payee" }, blessing = { "on", "invite", "words", "spell" } }
 function Jobs.SetupEntries()
@@ -4939,6 +4963,12 @@ local function Preview(tab)
             local to = WhisperTo()
             if to then Say("When the summon starts, whisper to " .. to, WhisperText(PV.BUYER, nil)) end
         end
+        if def.kind == "summon" then
+            -- the arrival welcome (Messages tab): Off unless you pick where it goes
+            local r, pl = Jobs.RouteOf("place"), Jobs.PlaceText(job)
+            if r == "off" then Note("Welcome to the city: Off (Messages tab).")
+            elseif pl then Say("When they land, " .. (r == "whisper" and "whisper" or chat), pl) end
+        end
         local a = ArrivalText(job)
         local p = Core.Provider(GroupSnapshot(), job.service, job.dest)
         local here = (def.kind == "summon" and job.dest) or (p and p.zone)
@@ -5141,6 +5171,18 @@ local function PrintPreview(tab)
             P(offer and ("|cff999999" .. Jobs.RouteOf("arrival") .. ":|r " .. offer) or "|cffbbbbbbnothing else on offer there|r")
             P("|cffbbbbbbOnly when a paladin is standing in the city they land in.|r")
         end
+        -- the arrival welcome, for a first trip there and a fourth
+        P("|cffffd100Welcome to the city (when they land)|r")
+        local place = (Core.Providers(GroupSnapshot(), "summons")[1] or {}).zone or "Thunder Bluff"
+        local first = Jobs.PlaceText({ name = PV.BUYER, service = "summons", dest = place, previewBefore = 0 })
+        local fourth = Jobs.PlaceText({ name = PV.BUYER, service = "summons", dest = place, previewBefore = 3 })
+        local pr = Jobs.RouteOf("place")
+        if not first then P("|cffbbbbbbnothing (the box is empty)|r")
+        else
+            if pr == "off" then P("|cffbbbbbbOff: pick Whisper or Party beside it to send it. It would say:|r") end
+            P("|cff999999" .. pr .. ", 1st trip:|r " .. first)
+            P("|cff999999" .. pr .. ", 4th trip:|r " .. fourth)
+        end
         local loyal = Jobs.LoyaltyLine({ name = PV.BUYER, previewBefore = 3 })
         P("|cffffd100A regular joins|r")
         P(loyal and ("|cff999999" .. Jobs.RouteOf("loyal") .. ":|r " .. loyal) or "|cffbbbbbbnothing (the box is empty)|r")
@@ -5327,6 +5369,14 @@ local function CheckArrivals()
             if j.dest and z then there = z == j.dest else there = visible end
             if there then
                 Jobs.Set(j.name, "arrived")
+                -- the arrival welcome (Messages tab: "Welcome back to Thunder Bluff! This is your 4th
+                -- trip here."), before the pay reminder
+                if not j.placed then
+                    j.placed = true
+                    local pt = Jobs.PlaceText(j)
+                    local pch = (IsInRaid and IsInRaid()) and "RAID" or ((IsInGroup and IsInGroup()) and "PARTY" or nil)
+                    if pt then pcall(Jobs.Route, "place", pt, j.name, pch) end
+                end
                 -- unasked, only if you want that (the owner, 14 Nov 2026: "can i set it to not auto
                 -- queue a blessing if they dont ask for one?")
                 if visible and Opt("buffarrivals") then QueueAllMyBuffs(j.name) end
@@ -6454,15 +6504,16 @@ local function BuildSetupUI()
         Label(C1, y - 4, text)
         if kind then Where(kind) end
         local y0 = y
-        y = y - 26
+        y = y - 24
         local b = Box(key, C1, y, FW, 255, placeholder)
         if tokens then Chips(b, kind and (SEGX - 12) or (C1 + FW), y0, tokens) end
-        y = y - 36
+        y = y - 34
         return b
     end
-    local function Section(text) if y < TOP then y = y - 8 end Header(C1, y, text, FW) y = y - 26 end
+    -- (rows 2px tighter since 1.1.0, so the arrival welcome fits above the footer)
+    local function Section(text) if y < TOP then y = y - 4 end Header(C1, y, text, FW) y = y - 26 end
     Section("Send on invite")
-    Msg("welcomemsg", "Welcome", { "{name}", "{service}", "{who}", "{dest}", "{price}", "{payee}", "{visits}", "{free}" }, "welcome")
+    Msg("welcomemsg", "Welcome", { "{name}", "{service}", "{who}", "{dest}", "{price}", "{payee}", "{visits}" }, "welcome")   -- {free} works here too; no room for its chip
     Msg("askmsg", "Not sure what they want", { "{name}", "{services}" }, nil)
     Section("Send on entry")
     Msg("loyaltymsg", "A regular", { "{name}", "{visits}", "{free}" }, "loyal", "Empty: say nothing")
@@ -6470,6 +6521,7 @@ local function BuildSetupUI()
     Section("Send when summoning")
     Msg("alertmsg", "Summon starting", { "{name}", "{dest}", "{payee}", "{price}" }, "alert")
     Section("Send on arrival")
+    Msg("placemsg", "Welcome to the city", { "{name}", "{back}", "{place}", "{here}", "{trips}", "{free}" }, "place", "Empty: say nothing")
     Msg("paymsg", "Pay reminder", { "{name}", "{here}", "{payee}", "{price}" }, "arrival", "Empty: no reminder")
     Msg("offermsg", "What else is here", { "{name}", "{here}", "{offers}" }, nil, "Empty: say nothing")
     Section("Send when done")
@@ -6718,7 +6770,7 @@ local function BuildSetupUI()
 
     local DEFAULTS_BY_KEY = {
         welcomemsg = MSG.WELCOME_T, offermsg = MSG.OFFER_T, paymsg = MSG.PAY, askmsg = MSG.ASK, thanksmsg = MSG.THANKS, loyaltymsg = MSG.LOYALTY, scammsg = MSG.SCAM, alertmsg = MSG.ALERTMSG, whispermsg = MSG.WHISPERMSG, admsg = MSG.AD,
-        freemsg = MSG.FREE_NEXT, milesmsg = MSG.MILES, milesnone = MSG.MILES_NONE,
+        freemsg = MSG.FREE_NEXT, milesmsg = MSG.MILES, milesnone = MSG.MILES_NONE, placemsg = MSG.PLACE,
     }
 
     local function Refresh()
@@ -6869,7 +6921,7 @@ local function BuildSetupUI()
         local db = ServiceInviterDB
         for key, def in pairs(DEFAULTS_BY_KEY) do
             local v = boxes[key]:GetText()
-            if (key == "loyaltymsg" or key == "scammsg" or key == "paymsg" or key == "offermsg" or key == "freemsg" or key == "milesmsg" or key == "milesnone") and v == "" then db[key] = ""   -- empty = off
+            if (key == "loyaltymsg" or key == "scammsg" or key == "paymsg" or key == "offermsg" or key == "freemsg" or key == "milesmsg" or key == "milesnone" or key == "placemsg") and v == "" then db[key] = ""   -- empty = off
             elseif v == "" or v == def then db[key] = nil else db[key] = v end
         end
         -- trim the ends only: names have spaces in them (the owner, 21 Nov 2026: "it keeps removing

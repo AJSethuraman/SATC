@@ -8,8 +8,10 @@ MARKERS = '''ServiceInviterDB.welcomemsg = "WEL {name} {price}" ServiceInviterDB
 ServiceInviterDB.offermsg = "OFF {offers}" ServiceInviterDB.paymsg = "PAY {payee} {price}"
 ServiceInviterDB.thanksmsg = "THX {name}" ServiceInviterDB.loyaltymsg = "REG {name}"
 ServiceInviterDB.scammsg = "SCM {name}" ServiceInviterDB.alertmsg = "ALR {name} {dest}"
+ServiceInviterDB.placemsg = "PLC {place}" ServiceInviterDB.route = { place = "group" }
+ServiceInviterDB.milesmsg = "MIL {count}" ServiceInviterDB.milesnone = "MIL none"
 ServiceInviterDB.opts = { marks = false }'''
-OK = ("WEL ", "ASK ", "OFF ", "PAY ", "THX ", "REG ", "SCM ", "ALR ")
+OK = ("WEL ", "ASK ", "OFF ", "PAY ", "THX ", "REG ", "SCM ", "ALR ", "PLC ", "MIL ")
 
 
 def test_nothing_sent_is_fixed_text():
@@ -30,8 +32,11 @@ def test_nothing_sent_is_fixed_text():
     # a non-payer coming back
     g.run('ServiceInviterDB.scammers = { Sneaky = { n = 1, last = 5 } } UNITS.party4 = { "Sneaky", "ROGUE", 40, "Thunder Bluff" } GROUP["Sneaky"] = true')
     g.event("CHAT_MSG_SYSTEM", "Sneaky joins the party.")
+    # !miles, from a regular and from someone new (1.1.0)
+    g.event("CHAT_MSG_WHISPER", "!miles", "Kaldrok", "", "", "", "", "", "", "")
+    g.event("CHAT_MSG_PARTY", "!miles", "Friendo")
     sent = [m for _, _, m in g.sent()]
     kinds = {m[:4] for m in sent}
-    assert {"WEL ", "OFF ", "PAY ", "ASK ", "SCM ", "ALR "} <= kinds | {k for m in sent for k in OK if k.strip() in m}, sent
+    assert {"WEL ", "OFF ", "PAY ", "ASK ", "SCM ", "ALR ", "PLC ", "MIL "} <= kinds | {k for m in sent for k in OK if k.strip() in m}, sent
     fixed = [m for m in sent if not any(k.strip() in m for k in OK)]
     assert fixed == [], fixed
