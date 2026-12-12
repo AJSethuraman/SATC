@@ -1157,6 +1157,7 @@ function CW.Replan()
   end
   local to = math.min(target, max)
   if rank >= to then
+    CW.Log("plan %s: nothing to do, skill %d, target %d, cap %d", skill, rank, target, max)
     S.plan = { steps = {}, cost = 0, crafts = 0, reached = rank, done = true }
     if CW.PreviewFollow then CW.PreviewFollow() end
     CW.Changed()
@@ -1390,11 +1391,18 @@ function CW.SetTarget(n)
   if not (S.prof and n) then return end
   n = math.floor(n)
   if n < 1 then n = 1 end
+  -- a target at or below your skill plans nothing: say so and keep the old one (12 Dec 2026: 75 typed at 150 left
+  -- an empty route with no reason). A lower range is the planner's job.
+  if S.rank and n <= S.rank then
+    CW.Msg("Your " .. S.prof.skill .. " is already " .. S.rank .. ". To plan a lower range: /craft plan", "warn")
+    if CW.UI and CW.UI.SyncOpts then CW.UI.SyncOpts() end
+    return
+  end
   CW.CharTargets()[S.prof.skill] = n
   DB.target[S.prof.skill] = n   -- where an older copy of Craftwright looks
   if type(DB.targetWrote) ~= "table" then DB.targetWrote = {} end
   DB.targetWrote[S.prof.skill] = n   -- this copy's own write there: not a target for another character
-  if CW.Idle() then CW.SetIdle(false) else CW.Replan() end
+  if CW.Idle() then CW.SetIdle(false, "Leveling " .. S.prof.skill .. " again.") else CW.Replan() end
 end
 
 function CW.Skip(spell)

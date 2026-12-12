@@ -46,7 +46,7 @@ CW.Replan()
 check(S.plan and S.plan.idle, "made: nothing planned again, not leveling")
 
 -- a new target: leveling again
-CW.SetTarget(25) Advance(0.1)
+CW.SetTarget(60) Advance(0.1)   -- above the skill (55): a lower target is refused
 check(not CW.Idle() and S.plan and not S.plan.idle, "a new target: leveling")
 
 -- /craft clear and /craft level

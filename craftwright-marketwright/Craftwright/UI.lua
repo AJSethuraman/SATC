@@ -627,8 +627,8 @@ local function BuildOpts()
   local minus, eb, plus, cap = stepper(1, "")
   local function apply()
     local n = tonumber(eb:GetText())
+    eb:ClearFocus()   -- first: a refused target puts the old one back in the box
     if n and S.prof then CW.SetTarget(n) end
-    eb:ClearFocus()
   end
   eb:SetScript("OnEnterPressed", apply)
   eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() UI.SyncOpts() end)
@@ -1504,8 +1504,14 @@ local function RenderRoute(top)
     routeF.thumb:Hide()
   end
   routeF.empty:SetShown(#steps == 0)
+  local done = "Nothing left to craft for this target."
+  if plan and plan.done and S.rank and S.max and S.target and S.rank >= S.max and S.target > S.max then
+    done = "At your skill cap (" .. S.max .. "). Train " .. (CW.RANKS[S.max] or "the next rank") .. " to go on."
+  elseif plan and plan.done and S.rank then
+    done = "Target reached: " .. S.rank .. "."
+  end
   UI.Fit(routeF.empty, plan and plan.idle and "Nothing planned. Click the button above to level."
-    or (plan and plan.done and "Nothing left to craft for this target." or "No route yet."))
+    or (plan and plan.done and done or "No route yet."))
 end
 
 local function RenderFoot(c)
