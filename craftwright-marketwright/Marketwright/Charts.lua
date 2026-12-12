@@ -924,7 +924,9 @@ function C.Ladder(lots)
 end
 
 -- Everything an item's page says, as figures:
---   low, listed, typical, at, near (MW.Item); usual (its usual lowest: the middle of the days' lowest, 2 days or more),
+--   low, listed, typical, at, near (MW.Item); usual (its usual lowest: the middle of the days' lowest before today,
+--   2 days or more: today left out so today's price doesn't bend its own yardstick, the owner's pick of 11 Dec 2026),
+--   usualDays (the days before today with a lowest),
 --   verdict ("cheap", "about usual", "high"; nil without a usual), rangeLo, rangeHi, rangeDays;
 --   per, hours (MW.SoldPerDay), through (hours for what's up to sell through);
 --   mine (how many of yours are up), mineAt, ours (C.Ours, when you have some up);
@@ -940,14 +942,16 @@ function C.Panel(id, opts)
   p.low, p.listed, p.typical, p.at, p.near = low, listed or 0, typ, at, near
   local week = C.Week(id, opts)
   p.week = week
-  local lows, lo, hi = {}, nil, nil
+  local lows, lo, hi, days = {}, nil, nil, 0
+  local today = MW.Today()
   for _, d in ipairs(week.days) do
     if d.low then
-      lows[#lows + 1] = d.low
+      days = days + 1
+      if d.day ~= today then lows[#lows + 1] = d.low end
       lo, hi = math.min(lo or d.low, d.low), math.max(hi or d.low, d.low)
     end
   end
-  p.rangeDays = #lows
+  p.rangeDays, p.usualDays = days, #lows
   if low then lo, hi = math.min(lo or low, low), math.max(hi or low, low) end
   p.rangeLo, p.rangeHi = lo, hi
   if #lows >= 2 then p.usual = Median(lows) end
@@ -1017,9 +1021,9 @@ function C.PageLines(p, opts)
   -- price now: the lowest and what it means, then typical and its range, each its own line
   if p.low then
     local v = "Lowest " .. M(p.low)
-    if p.verdict == "cheap" then v = v .. ": cheap, " .. math.floor(-p.off * 100 + 0.5) .. "% under its usual " .. M(p.usual)
-    elseif p.verdict == "high" then v = v .. ": high, " .. math.floor(p.off * 100 + 0.5) .. "% over its usual " .. M(p.usual)
-    elseif p.verdict then v = v .. ": at its usual " .. M(p.usual) end
+    if p.verdict == "cheap" then v = v .. ": cheap, " .. math.floor(-p.off * 100 + 0.5) .. "% under its usual lowest " .. M(p.usual)
+    elseif p.verdict == "high" then v = v .. ": high, " .. math.floor(p.off * 100 + 0.5) .. "% over its usual lowest " .. M(p.usual)
+    elseif p.verdict then v = v .. ": at its usual lowest " .. M(p.usual) end
     add("PRICE NOW", v .. ".")
     if not p.verdict then add(nil, "Too few days scanned to call it cheap or not.", T.dim) end
     if p.typical and p.typical ~= p.low then add(nil, "Typical " .. M(p.typical) .. ", the middle of the cheapest 15%.", T.dim) end
@@ -1080,7 +1084,7 @@ function C.PageLines(p, opts)
   for k, b in ipairs(p.buy) do
     local v
     if b.basis == "vendor" then v = "Flip under " .. M(b.under) .. " (vendor price)"
-    elseif b.basis == "resell" then v = "Resell under " .. M(b.under) .. " (usual " .. M(p.usual) .. " less the 5% cut)"
+    elseif b.basis == "resell" then v = "Resell under " .. M(b.under) .. " (usual lowest " .. M(p.usual) .. " less the 5% cut)"
     else v = "Buy instead of crafting under " .. M(b.under) .. " (materials)" end
     v = v .. (p.low and ((b.now and ": buy now, lowest " or ": not now, lowest ") .. M(p.low) .. ".") or ".")
     add(k == 1 and "TO BUY" or nil, v, b.now and T.good or T.dim)
@@ -1357,6 +1361,9 @@ function C.Decide(p, opts)
   else
     out[1] = { "SELL", "No price yet", p.at and "Nothing listed to price against." or "Not scanned yet.", T.line, T.faint }
   end
+  -- bought out a moment ago (MW.History.Reset): card 3 says so, and card 2 doesn't say buy
+  local bought = MW.History and MW.History.Reset and MW.History.Reset(p.id)
+  p.bought = bought
   -- CRAFT OR BUY, when Craftwright says what the materials cost; else whether to buy to resell
   local craft
   for _, b in ipairs(p.buy) do if b.basis == "craft" then craft = b.under end end
@@ -1374,30 +1381,31 @@ function C.Decide(p, opts)
   else
     local under = p.usual and math.floor(p.usual * (1 - C.CUT)) or nil
     if not under then
-      out[2] = { "BUY TO RESELL", "Can't tell yet", "Needs 2 days of prices. " .. (p.rangeDays == 1 and "You have 1." or ("You have " .. p.rangeDays .. ".")), T.line, T.faint }
+      out[2] = { "BUY TO RESELL", "Can't tell yet", "Needs 2 days before today. You have " .. (p.usualDays or p.rangeDays) .. ".", T.line, T.faint }
+    elseif p.low and p.low < under and bought then
+      -- card 3 says bought out: not "Buy now" beside it (the owner's pick, 11 Dec 2026)
+      out[2] = { "BUY TO RESELL", "Not now", "Bought out " .. MW.Ago(bought.t) .. ". The price may not hold.", T.line, T.faint }
     elseif p.low and p.low < under then
-      out[2] = { "BUY TO RESELL", "Buy now", "Lowest " .. M(p.low) .. ", under its usual " .. M(p.usual) .. " less the cut.", T.good, T.good }
+      out[2] = { "BUY TO RESELL", "Buy now", "Lowest " .. M(p.low) .. ", under its usual lowest " .. M(p.usual) .. " less the cut.", T.good, T.good }
     else
-      out[2] = { "BUY TO RESELL", "Not now", "Resells under " .. M(under) .. ": its usual " .. M(p.usual) .. " less the cut.", T.line, T.faint }
+      out[2] = { "BUY TO RESELL", "Not now", "Resells under " .. M(under) .. ": its usual lowest " .. M(p.usual) .. " less the cut.", T.line, T.faint }
     end
   end
   -- FLIP when a vendor pays more than the lowest; else whether it's cheap now (bought out, said first)
-  local bought = MW.History and MW.History.Reset and MW.History.Reset(p.id)
-  p.bought = bought
   if (p.vendor or 0) > 0 and p.low and p.low < p.vendor then
     out[3] = { "FLIP", "Flip it", "A vendor pays " .. M(p.vendor) .. ". The lowest is " .. M(p.low) .. ".", T.good, T.good }
   elseif bought then
     out[3] = { "CHEAP NOW?", "Bought out", MW.Commas(bought.gone) .. " at " .. M(bought.from) .. " gone " .. MW.Ago(bought.t) .. ". It may fall back.", T.warn, T.warn }
   elseif p.verdict == "cheap" then
-    out[3] = { "CHEAP NOW?", "Cheap", math.floor(-p.off * 100 + 0.5) .. "% under its usual " .. M(p.usual) .. ".", T.good, T.good }
+    out[3] = { "CHEAP NOW?", "Cheap", math.floor(-p.off * 100 + 0.5) .. "% under its usual lowest " .. M(p.usual) .. ".", T.good, T.good }
   elseif p.verdict == "high" then
-    out[3] = { "CHEAP NOW?", "High", math.floor(p.off * 100 + 0.5) .. "% over its usual " .. M(p.usual) .. ".", T.warn, T.warn }
+    out[3] = { "CHEAP NOW?", "High", math.floor(p.off * 100 + 0.5) .. "% over its usual lowest " .. M(p.usual) .. ".", T.warn, T.warn }
   elseif p.verdict then
     out[3] = { "CHEAP NOW?", "Usual", "Its usual lowest is " .. M(p.usual) .. ".", T.line }
   elseif (p.vendor or 0) > 0 and p.low then
     out[3] = { "FLIP", "Not now", "A vendor pays " .. M(p.vendor) .. ". The lowest is " .. M(p.low) .. ".", T.line, T.faint }
   else
-    out[3] = { "CHEAP NOW?", "Can't tell yet", "Needs 2 days of prices. " .. (p.rangeDays == 1 and "You have 1." or ("You have " .. p.rangeDays .. ".")), T.line, T.faint }
+    out[3] = { "CHEAP NOW?", "Can't tell yet", "Needs 2 days before today. You have " .. (p.usualDays or p.rangeDays) .. ".", T.line, T.faint }
   end
   return out
 end
