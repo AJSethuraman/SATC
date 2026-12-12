@@ -1593,7 +1593,7 @@ function CW.ToList(id)
   if n <= 0 then return nil end
   local mw = MW()
   local up = mw and mw.AH and mw.AH.Listed and mw.AH.Listed(id) or 0
-  return { id = id, n = n, have = have, up = up, perDay = CW.MyDemand(id), vendor = CW.SellPrice(id) or 0 }
+  return { id = id, n = n, have = have, up = up, perDay = CW.MyDemand(id), vendor = CW.SellPrice(id) or 0, craft = true }
 end
 
 -- Crafts waiting to be listed: how many in all, and the first.
@@ -1617,11 +1617,27 @@ end
 -- The price to list at: nil without a search in the last few minutes; false when undercutting would go under what
 -- a vendor pays. Also the lowest listing, and whether it's yours. False with "none" as the fourth when that search
 -- found none listed: there is no price to go by, and checking again would only find the same.
+-- A craft of yours with none listed goes up at the Forge's usual price when it has one (the owner, 11 Dec 2026: an
+-- empty market is the best time to list), with "usual" as the fourth; false with "vendor" when a vendor pays more.
+-- Only the Forge's usual: this PC's own history alone isn't enough to list at. A leftover material isn't.
+function CW.ForgeUsual(id)
+  local mw = MW()
+  if not (mw and mw.History and mw.History.Get) then return nil end
+  local ok, usual, _, _, _, src = pcall(mw.History.Get, id)
+  return ok and src == "forge" and usual and usual > 0 and usual or nil
+end
+
 function CW.ListPrice(t)
   local b = S.books[t.id]
   if not (b and CW.Now() - b.t < LIST_FRESH) then return nil end
   local first = b.list[1]
-  if not first then return false, nil, nil, "none" end
+  if not first then
+    local usual = t.craft and CW.ForgeUsual(t.id)
+    if not usual then return false, nil, nil, "none" end
+    local unit = MW().AH.PostPrice(t.id, usual, b.commodity)
+    if unit * 0.95 < t.vendor then return false, nil, nil, "vendor" end
+    return unit, nil, nil, "usual"
+  end
   local mw = MW()
   local unit = first.own and first.price or (first.price - mw.AH.Step(t.id, b.commodity))
   unit = mw.AH.PostPrice(t.id, unit, b.commodity)
@@ -2399,6 +2415,7 @@ function CW.ListRowAction(t)
   local pace = t.perDay and t.perDay > 0 and ("est. " .. math.max(1, math.floor(t.perDay + 0.5)) .. " of yours sell a day") or "sales not known yet"
   if DB.listAll and days and days >= 1.5 then pace = pace .. ", " .. math.floor(days + 0.5) .. " days for these" end
   local unit, _, _, why = CW.ListPrice(t)
+  if why == "usual" then pace = "None listed: usual price. " .. pace end
   if unit == nil then
     return { kind = "primary", label = "Check the price of " .. name, sub = "To list " .. t.n .. ": " .. pace, icon = icon,
              run = function() CW.CheckListPrice(t.id) end }
@@ -2696,6 +2713,11 @@ end
 
 -- What a row's press does.
 local NONE_LISTED = "none listed, no price to go by"
+local function SkipWhy(why)
+  if why == "none" then return NONE_LISTED end
+  if why == "vendor" then return "none listed, a vendor pays more than its usual" end
+  return "a vendor pays more than undercutting would"
+end
 function CW.AHRowAction(row)
   local name, icon = CW.ItemName(row.id), CW.ItemIcon(row.id)
   if row.kind == "sell" then
@@ -2703,14 +2725,14 @@ function CW.AHRowAction(row)
     for _, x in ipairs(CW.Leftovers()) do if x.id == row.id then t = x end end
     if not (t and t.n > 0) then row.done = true return nil end
     local a, why = CW.ListRowAction(t)
-    if not a then row.skip = why == "none" and NONE_LISTED or "a vendor pays more than undercutting would" end
+    if not a then row.skip = SkipWhy(why) end
     if a then a.sub = "Sell back: " .. a.sub end
     return a
   elseif row.kind == "list" then
     local t = CW.ToList(row.id)
     if not t then row.done = true return nil end
     local a, why = CW.ListRowAction(t)
-    if not a then row.skip = why == "none" and NONE_LISTED or "a vendor pays more than undercutting would" end
+    if not a then row.skip = SkipWhy(why) end
     return a
   elseif row.kind == "recipe" then
     return { kind = "primary", label = "Find " .. name, icon = icon, row = row,

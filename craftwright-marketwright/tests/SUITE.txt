@@ -160,3 +160,4 @@ unit_scan_unanswered.lua
 mw_forgeage_test.lua
 unit_flipheldcap.lua
 mw_pageusual_test.lua
+unit_cw_list_usual.lua
