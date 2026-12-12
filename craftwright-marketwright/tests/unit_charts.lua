@@ -536,10 +536,10 @@ local oldItem = MW.Item
 MW.Item = function(id) if id == 3355 then return 1200, 40, 1300, now - 60 end return oldItem(id) end
 m.items, m.scanAt = "3355,1200,40,1300\n2853,5000,30,5200", now - 60
 MW.I.ResetItems()
+-- the chart's own title line (the kit may set its font by size when it fits text, so it is found by name)
 local function title()
-  for _, fs in ipairs(FONTSTRINGS) do
-    if fs:IsVisible() and fs.text and fs:GetParent() and fs:GetParent():GetParent() == _G.MarketwrightCharts and fs.font == GameFontHighlight then return fs.text end
-  end
+  local t = _G.MarketwrightCharts and MarketwrightCharts.title
+  if t and t:IsVisible() then return t.text end
 end
 local function close() if _G.MarketwrightCharts then MarketwrightCharts:Hide() end end
 local function rightClick(owner)

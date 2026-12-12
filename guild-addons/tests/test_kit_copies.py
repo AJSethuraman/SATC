@@ -3,8 +3,8 @@
 A copy that drifts is an add-on that looks or behaves differently from the others without anyone deciding so. Change
 the master, then copy it into every add-on listed in COPIES (a kit change is the one commit that may touch several).
 
-Marketwright and Craftwright share Marketwright/Kit.lua, which the master was made from. It is wired to Marketwright
-by name, so it is not a copy yet; until it is, its theme list must still match the master's word for word.
+Marketwright and Craftwright share Marketwright/Kit.lua, a copy like the others since 11 Dec 2026 (the owner's
+question 35): Marketwright binds its theme, window sizes and log through Kit.Bind, and Craftwright uses Marketwright's.
 
 Run with: cd guild-addons && python -m pytest -q
 """
@@ -18,10 +18,9 @@ from addons import ADDONS, HERE, REPO  # noqa: E402
 MASTER = HERE / "kit" / "Kit.lua"
 
 # the add-ons carrying a copy of the master, by name in addons.json
-COPIES = {"DezzStreak", "ServiceInviter"}
-# not on the master yet, and why
+COPIES = {"DezzStreak", "ServiceInviter", "Marketwright"}
+# not on the master, and why
 NOT_YET = {
-    "Marketwright": "its own Kit.lua, the master's source; still wired to Marketwright by name",
     "Craftwright": "uses Marketwright's kit (it needs Marketwright loaded)",
     "AllAtOnce": "no window of its own",
 }
@@ -72,7 +71,7 @@ def _block(src, start):
 
 
 def test_the_master_offers_exactly_marketwrights_themes():
-    """The owner's picks of 5 Dec 2026 live in two places until Marketwright moves onto the master."""
+    """The owner's picks of 5 Dec 2026, in Marketwright's copy too (it is a copy now; this stays as a second net)."""
     master = MASTER.read_text(encoding="utf-8")
     mw = (REPO / "craftwright-marketwright" / "Marketwright" / "Kit.lua").read_text(encoding="utf-8")
     for start in ("Kit.THEMES = {", "Kit.RENAMED = {", "Kit.CHIPS_MAIN = {", "Kit.CHIPS_ACCENT = {"):

@@ -6,11 +6,11 @@
 ## OptionalDeps: MarketwrightBrain
 ## SavedVariables: MarketwrightDB
 
+Kit.lua
 Bindings.xml
 Marketwright.lua
 Restore.lua
 Errors.lua
-Kit.lua
 AH.lua
 Inventory.lua
 Sync.lua

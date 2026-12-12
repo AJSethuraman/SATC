@@ -165,3 +165,4 @@ unit_cw_old_under_vendor.lua
 unit_cw_order_bought.lua
 unit_cw_ah_wording.lua
 unit_cw_order_bought_one_each.lua
+unit_kit_master.lua

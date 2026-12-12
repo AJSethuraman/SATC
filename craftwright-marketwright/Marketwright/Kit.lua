@@ -1,20 +1,37 @@
--- Marketwright's look, shared with Craftwright: one theme (two colours, the rest worked out from them), the colour
--- table every window paints from, and the pieces windows are built of. A theme change repaints everything at once:
--- every colour set through Kit.Paint (textures) or Kit.Ink (text) is remembered, with the colour table it came from,
--- and those tables change in place.
+-- The guild add-ons' shared look: one theme (two colours, the rest fixed or worked out from them), the colour table
+-- every window paints from, and the pieces windows are built of. A theme change repaints everything at once: every
+-- colour set through Kit.Paint (textures) or Kit.Ink (text) is remembered, with the colour table it came from, and
+-- those tables change in place.
 --
---   Marketwright.Kit.T                  the colours (bg, head, panel, panel2, line, ink, text, dim, faint, accent, ...)
---   Marketwright.Kit.Paint(tex, c, a)   colour a texture (remembered); Kit.Ink(fontString, c, a) for text
---   Marketwright.Kit.Tex / Fill / Border / SetBorder / Text / Fit / FitShrink / Width / Button / Link / Glyph / Check
---   Marketwright.Kit.Accent(frame)      the 3px accent bar down a header's left edge
---   Marketwright.Kit.Section(parent, label, w)   a muted caps label with a hairline after it
---   Marketwright.Kit.SetTheme(name [, main, accent])   "Forge" ... or "Custom" with two hex colours; saved
---   Marketwright.Kit.OnTheme(fn)        fn() after each theme change
---   Marketwright.Kit.ShowThemes(owner)  the theme picker, beside owner
---   Marketwright.Kit.MinimapButton(o)   a round button on the minimap's edge
-local MW = Marketwright
+-- THE MASTER COPY is guild-addons/kit/Kit.lua. Each add-on carries a copy, byte for byte, so it works on its own;
+-- guild-addons/tests/test_kit_copies.py fails if a copy drifts. Change the master, then copy it into every add-on.
+-- Nothing in here names an add-on: the game passes the add-on's name in, and the add-on binds its own saved theme.
+--
+--   <AddOn>Kit (a global, e.g. DezzStreakKit), and ns.Kit in the add-on's own namespace
+--   Kit.Bind{ get, set, log, scales }   where the add-on keeps its theme: get() -> name, main, accent;
+--                                       set(name, main, accent) saves it; log(text) for repaint errors (optional);
+--                                       scales() -> the saved table window sizes go in (optional, for ScaleGrip)
+--   Kit.T                               the colours (bg, head, panel, panel2, line, ink, text, dim, faint, accent, ...)
+--   Kit.Paint(tex, c, a)                colour a texture (remembered); Kit.Ink(fontString, c, a) for text
+--   Kit.Tex / Fill / Border / SetBorder / Text / Fit / FitShrink / Width / Button / Tab / Link / Glyph / Check
+--   Kit.Accent(frame)                   the 3px accent bar down a header's left edge
+--   Kit.Section(parent, label, w)       a muted caps label with a hairline after it
+--   Kit.Window(name, w, h, title)       a flat window with a header, dragged by it, closed with Esc
+--   Kit.Confirm(o)                      asks before something that can't be undone (every reset)
+--   Kit.ScaleGrip(frame, key)           a corner that makes the whole window bigger or smaller, kept for next time
+--   Kit.SetTheme(name [, main, accent]) "Forge" ... or "Custom" with two hex colours; saved
+--   Kit.Load()                          at login: the saved theme (a dropped one by its nearest pick)
+--   Kit.OnTheme(fn)                     fn() after each theme change
+--   Kit.ShowThemes(owner)               the theme picker, beside owner
+--   Kit.MinimapButton(o)                a round button on the minimap's edge
+local ADDON, ns = ...
 local Kit = {}
-MW.Kit = Kit
+if type(ns) == "table" then ns.Kit = Kit end
+if type(ADDON) == "string" then _G[ADDON .. "Kit"] = Kit end
+Kit.ADDON = ADDON
+
+local host = {}
+function Kit.Bind(o) host = o or {} end
 
 ---------------------------------------------------------------------------------------------------------------------
 -- Colours
@@ -44,6 +61,7 @@ local function ToHSL(r, g, b)
   else h = (r - g) / d + 4 end
   return h / 6, s, l
 end
+Kit.ToHSL = ToHSL
 
 local function FromHSL(h, s, l)
   if s == 0 then return l, l, l end
@@ -59,6 +77,7 @@ local function FromHSL(h, s, l)
   local p = 2 * l - q
   return hue(p, q, h + 1 / 3), hue(p, q, h), hue(p, q, h - 1 / 3)
 end
+Kit.FromHSL = FromHSL
 
 -- The ten themes every guild add-on offers, as the owner picked them on 5 Dec 2026 from the twenty the add-ons had
 -- (guild-addons/docs/theme-picker.html). Each keeps exactly the colours it was picked by: the window, side rail,
@@ -169,13 +188,12 @@ function Kit.Repaint()
   end
   for _, fn in ipairs(themeFns) do
     local ok, err = pcall(fn)
-    if not ok and MW.I and MW.I.Log then MW.I.Log("theme repaint error: %s", tostring(err)) end
+    if not ok and host.log then pcall(host.log, "theme repaint error: " .. tostring(err)) end
   end
 end
 
 function Kit.OnTheme(fn) themeFns[#themeFns + 1] = fn end
 
--- Puts a theme's colours into T, in place: everything painted from T takes them at the next repaint.
 -- A listed theme's own fixed colours, in the shape Kit.Derive gives.
 local function Fixed(t)
   if not (t and t.win) then return nil end
@@ -183,6 +201,7 @@ local function Fixed(t)
            ink = { Hex(t.ink) }, accent = { Hex(t.accent) } }
 end
 
+-- Puts a theme's colours into T, in place: everything painted from T takes them at the next repaint.
 -- theme: the listed theme being used, or nil for Custom (worked out from main and accent)
 local function Use(main, accent, theme)
   local d = Fixed(theme) or Kit.Derive(main, accent)
@@ -195,17 +214,17 @@ end
 Use(Theme(Kit.DEFAULT).main, Theme(Kit.DEFAULT).accent, Theme(Kit.DEFAULT))
 
 local function Saved()
-  local db = MW.I and MW.I.DB and MW.I.DB()
-  if not db then return nil end
-  db.theme = db.theme or {}
-  return db.theme
+  if not host.get then return nil end
+  local ok, name, main, accent = pcall(host.get)
+  if not ok then return nil end
+  return name, main, accent
 end
 
 -- The theme in use: its name, and its two colours.
 function Kit.Current()
-  local s = Saved() or {}
-  if s.name == "Custom" and Hex(s.main) and Hex(s.accent) then return "Custom", s.main, s.accent end
-  local t = Theme(s.name) or Theme(Kit.DEFAULT)
+  local name, main, accent = Saved()
+  if name == "Custom" and Hex(main) and Hex(accent) then return "Custom", ToHex(Hex(main)), ToHex(Hex(accent)) end
+  local t = Theme(name) or Theme(Kit.DEFAULT)
   return t.name, t.main, t.accent
 end
 
@@ -213,33 +232,33 @@ end
 function Kit.SetTheme(name, main, accent)
   if name == "Custom" then
     if not (Hex(main) and Hex(accent)) then return false end
+    main, accent = ToHex(Hex(main)), ToHex(Hex(accent))
   else
     local t = Theme(name)
     if not t then return false end
     name, main, accent = t.name, t.main, t.accent
   end
   if not Use(main, accent, name ~= "Custom" and Theme(name) or nil) then return false end
-  local s = Saved()
-  if s then
-    s.name = name
-    if name == "Custom" then s.main, s.accent = ToHex(Hex(main)), ToHex(Hex(accent)) end
-  end
+  if host.set then pcall(host.set, name, main, accent) end
   Kit.Repaint()
   return true
 end
 
--- At login: the saved theme (a renamed one by its new name), or Forge.
+-- At login: the saved theme (a dropped or renamed one by the nearest pick), or Forge.
 function Kit.Load()
-  local s = Saved()
-  if s and s.name and s.name ~= "Custom" then s.name = (Theme(s.name) or Theme(Kit.DEFAULT)).name end
+  local saved, smain, saccent = Saved()
   local name, main, accent = Kit.Current()
+  -- a dropped name is saved as its pick, so the picker shows it selected
+  if saved and saved ~= name and host.set then
+    if name == "Custom" then pcall(host.set, name, smain, saccent) else pcall(host.set, name, main, accent) end
+  end
   Use(main, accent, name ~= "Custom" and Theme(name) or nil)
   Kit.Repaint()
   return name
 end
 
 ---------------------------------------------------------------------------------------------------------------------
--- Building blocks (the same ones Craftwright's windows always used, now shared)
+-- Building blocks
 
 local function Font(name) return _G[name] or _G.GameFontHighlightSmall end
 Kit.Font = Font
@@ -273,7 +292,7 @@ function Kit.SetBorder(frame, c, a)
   for _, t in ipairs(frame.edges or {}) do Kit.Paint(t, c, a) end
 end
 
--- A line of text in a box of width w: never wraps, cut with "..." only when shortening the words wasn't enough.
+-- A line of text in a box of width w: never wraps; shrinks to fit, and is cut with "..." only below 8 point.
 function Kit.Text(parent, font, w, justify, c)
   local fs = parent:CreateFontString(nil, "OVERLAY")
   fs:SetFontObject(Font(font))
@@ -288,6 +307,8 @@ function Kit.Text(parent, font, w, justify, c)
   return fs
 end
 
+-- The whole line's width. GetStringWidth on a box with a set width measures the text already cut, so it is measured
+-- on a font string of its own, unbounded.
 local measure
 function Kit.Width(fs, text)
   if not measure then
@@ -297,10 +318,12 @@ function Kit.Width(fs, text)
     measure:SetWordWrap(false)
   end
   local font, size, flags = fs:GetFont()
-  if font then measure:SetFont(font, size, flags or "") else measure:SetFontObject(fs:GetFontObject()) end
+  if type(font) == "string" and type(size) == "number" then measure:SetFont(font, size, flags or "")
+  else measure:SetFontObject(fs:GetFontObject()) end
   measure:SetText(text)
-  if measure.GetUnboundedStringWidth then return measure:GetUnboundedStringWidth() end
-  return measure:GetStringWidth()
+  local w = measure.GetUnboundedStringWidth and measure:GetUnboundedStringWidth()
+  if type(w) ~= "number" then w = measure:GetStringWidth() end
+  return type(w) == "number" and w or 0
 end
 
 local function Chars(s)
@@ -309,11 +332,31 @@ local function Chars(s)
   return t
 end
 
--- Sets text cut to the box; returns what was shown.
+Kit.MIN_SIZE = 8   -- text shrinks to this point size before it is ever cut
+
+-- Sets text in the box: at its own size when it fits, else shrunk a point at a time down to 8 point, and only then
+-- cut with "...". Returns what was shown. The size a font string started at is remembered, so shorter text later
+-- grows back to it.
 function Kit.Fit(fs, text, w)
   text = tostring(text or "")
   w = w or fs.boxW
+  local base = fs.fitBase
+  if not base then
+    local f, s, fl = fs:GetFont()
+    if type(f) == "string" and type(s) == "number" then base = { f, s, fl or "" } fs.fitBase = base end
+  end
+  if base then fs:SetFont(base[1], base[2], base[3]) end
   if not w or Kit.Width(fs, text) <= w then fs:SetText(text) return text end
+  if base then
+    local s = base[2]
+    while s > Kit.MIN_SIZE do
+      local tw = Kit.Width(fs, text)
+      if tw <= 0 then break end
+      s = math.max(Kit.MIN_SIZE, math.min(s - 1, math.floor(s * w / tw)))
+      fs:SetFont(base[1], s, base[3])
+      if Kit.Width(fs, text) <= w then fs:SetText(text) return text end
+    end
+  end
   local cs = Chars(text)
   local lo, hi = 0, #cs
   while lo < hi do
@@ -325,7 +368,7 @@ function Kit.Fit(fs, text, w)
   return out
 end
 
--- Tries each font, largest first, and cuts with the smallest if none fits.
+-- Tries each font, largest first; the smallest then shrinks, and is cut only below 8 point.
 function Kit.FitShrink(fs, text, fonts, w)
   w = w or fs.boxW
   local have = {}
@@ -333,6 +376,7 @@ function Kit.FitShrink(fs, text, fonts, w)
   fonts = #have > 0 and have or { "GameFontHighlightSmall" }
   for i, name in ipairs(fonts) do
     fs:SetFontObject(Font(name))
+    fs.fitBase = nil
     Kit.Ink(fs, fs.color or T.text)
     if i == #fonts or Kit.Width(fs, tostring(text or "")) <= w then return Kit.Fit(fs, text, w) end
   end
@@ -348,9 +392,12 @@ function Kit.Accent(frame)
 end
 
 -- A small flat button: a raised fill with dim text; on (selected), the accent with dark ink text.
-function Kit.Button(parent, w, h, label)
+-- kind "ghost": no fill, a hairline and light text (secondary actions). kind "danger": an accent edge and accent
+-- text (resets and anything that erases).
+function Kit.Button(parent, w, h, label, kind)
   local b = CreateFrame("Button", nil, parent)
   b:SetSize(w, h)
+  b.kind = kind
   b.bg = Kit.Fill(b, "BACKGROUND", T.panel2)
   b.hi = Kit.Fill(b, "HIGHLIGHT", T.white, 0.07)
   Kit.Border(b, T.line)
@@ -360,15 +407,52 @@ function Kit.Button(parent, w, h, label)
   function b:SetLabel(s) Kit.Fit(self.text, s) end
   function b:SetOn(on)
     self.on = on and true or false
-    Kit.Paint(self.bg, on and T.accent or T.panel2)
-    Kit.SetBorder(self, on and T.accent or T.line)
-    self.text.color = on and T.ink or T.dim
+    if on then
+      Kit.Paint(self.bg, T.accent)
+      Kit.SetBorder(self, T.accent)
+      self.text.color = T.ink
+    elseif self.kind == "ghost" then
+      Kit.Paint(self.bg, T.panel2, 0)
+      Kit.SetBorder(self, T.line)
+      self.text.color = T.text
+    elseif self.kind == "danger" then
+      Kit.Paint(self.bg, T.panel2, 0)
+      Kit.SetBorder(self, T.accent, 0.55)
+      self.text.color = T.accent
+    else
+      Kit.Paint(self.bg, T.panel2)
+      Kit.SetBorder(self, T.line)
+      self.text.color = T.dim
+    end
     Kit.Ink(self.text, self.text.color)
   end
   function b:SetLive(live)
     self:EnableMouse(live)
     self:SetAlpha(live and 1 or 0.45)
   end
+  b:SetOn(false)
+  return b
+end
+
+-- A side-rail tab: no fill and dim text; selected, a raised fill, light text and the 3px accent bar on its left.
+function Kit.Tab(parent, w, h, label)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(w, h)
+  b.bg = Kit.Fill(b, "BACKGROUND", T.panel2, 0)
+  b.hi = Kit.Fill(b, "HIGHLIGHT", T.white, 0.05)
+  b.bar = Kit.Accent(b)
+  b.text = Kit.Text(b, "GameFontHighlight", w - 24, "LEFT", T.dim)
+  b.text:SetPoint("LEFT", 16, 0)
+  Kit.Fit(b.text, label)
+  function b:SetLabel(s) Kit.Fit(self.text, s) end
+  function b:SetOn(on)
+    self.on = on and true or false
+    self.bar:SetShown(self.on)
+    Kit.Paint(self.bg, T.panel2, self.on and 1 or 0)
+    self.text.color = self.on and T.text or T.dim
+    Kit.Ink(self.text, self.text.color)
+  end
+  b:SetOn(false)
   return b
 end
 
@@ -526,15 +610,54 @@ function Kit.Window(name, w, h, title)
   return f
 end
 
--- A corner to drag: the whole window bigger or smaller, its top left staying put, and kept for next time in
--- MarketwrightDB.scales[key]. The owner, 7 Dec 2026: "i want to be able to increase MW Market window size". A window's
--- pieces are laid out at one width, so it grows as a whole, text and all, the way the game's UI scale does.
--- Double-click: back to its usual size.
+---------------------------------------------------------------------------------------------------------------------
+-- Asking first: o = { title, lines = { what it erases, ..., what it keeps }, yes = "Reset session", onYes }.
+-- One box per add-on, reused; Esc or Cancel changes nothing.
+
+local confirm
+function Kit.Confirm(o)
+  if not confirm then
+    confirm = Kit.Window((ADDON or "GuildKit") .. "Confirm", 380, 150, "")
+    confirm:SetFrameStrata("FULLSCREEN_DIALOG")
+    confirm:SetPoint("CENTER", UIParent, "CENTER", 0, 120)
+    confirm.lines = {}
+    for i = 1, 4 do
+      local l = Kit.Text(confirm, "GameFontHighlightSmall", 356, "LEFT", i == 1 and T.text or T.dim)
+      l:SetPoint("TOPLEFT", 12, -44 - (i - 1) * 18)
+      confirm.lines[i] = l
+    end
+    confirm.yes = Kit.Button(confirm, 150, 24, "", "danger")
+    confirm.yes:SetPoint("BOTTOMRIGHT", -12, 12)
+    confirm.no = Kit.Button(confirm, 80, 24, "Cancel")
+    confirm.no:SetPoint("RIGHT", confirm.yes, "LEFT", -8, 0)
+    confirm.no:SetScript("OnClick", function() confirm:Hide() end)
+  end
+  Kit.Fit(confirm.title, tostring(o.title or "Are you sure?"):upper())
+  for i, l in ipairs(confirm.lines) do Kit.Fit(l, o.lines and o.lines[i] or "") end
+  confirm.yes:SetLabel(o.yes or "Yes")
+  confirm.yes:SetScript("OnClick", function()
+    confirm:Hide()
+    if o.onYes then o.onYes() end
+  end)
+  confirm:Show()
+  return confirm
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- A corner to drag: the whole window bigger or smaller, its top left staying put, and kept for next time in the
+-- host's scales() table under key (without one, it lasts until /reload). The owner, 7 Dec 2026: "i want to be able
+-- to increase MW Market window size". A window's pieces are laid out at one width, so it grows as a whole, text and
+-- all, the way the game's UI scale does. Double-click: back to its usual size.
 Kit.SCALE_MIN, Kit.SCALE_MAX = 0.75, 2
+local function Scales()
+  if not host.scales then return nil end
+  local ok, t = pcall(host.scales)
+  return ok and type(t) == "table" and t or nil
+end
 function Kit.ScaleGrip(f, key)
   local function Clamp(s) return math.max(Kit.SCALE_MIN, math.min(Kit.SCALE_MAX, s)) end
-  local d = MarketwrightDB
-  local saved = type(d) == "table" and type(d.scales) == "table" and tonumber(d.scales[key])
+  local d = Scales()
+  local saved = d and tonumber(d[key])
   function f:SetSizeScale(s)
     s = Clamp(s)
     local was = self:GetScale() or 1
@@ -545,11 +668,8 @@ function Kit.ScaleGrip(f, key)
       self:ClearAllPoints()
       self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l * was / s, t * was / s)
     end
-    local db = MarketwrightDB
-    if type(db) == "table" then
-      db.scales = type(db.scales) == "table" and db.scales or {}
-      db.scales[key] = (math.abs(s - 1) > 0.001) and s or nil
-    end
+    local kept = Scales()
+    if kept then kept[key] = (math.abs(s - 1) > 0.001) and s or nil end
   end
   if saved then f:SetScale(Clamp(saved)) end
   local g = CreateFrame("Button", nil, f)
@@ -628,7 +748,7 @@ function Kit.SyncThemes()
 end
 
 local function BuildThemes()
-  picker = Kit.Window("MarketwrightThemes", 372, 330, "Theme")
+  picker = Kit.Window((ADDON or "GuildKit") .. "Themes", 372, 330, "Theme")
   picker:SetFrameStrata("DIALOG")
   picker.rows = {}
   for i, t in ipairs(Kit.THEMES) do
@@ -724,7 +844,9 @@ function Kit.ThemesShown() return picker and picker:IsShown() or false end
 
 ---------------------------------------------------------------------------------------------------------------------
 -- A minimap button: round, on the minimap's edge, dragged around it. o = { name, letter, store() (a saved table: its
--- angle and whether it's hidden go there), onLeft, onRight, tip(GameTooltip) }
+-- angle and whether it's hidden go there, as minimapAngle and minimapHide), onLeft, onRight, tip(GameTooltip) }.
+-- The house way: left click opens the main window, right click turns the add-on on or off, shift-click previews
+-- (the add-on checks IsShiftKeyDown in onLeft), drag moves it.
 -- o.icon (and o.iconSize, 20 if not given) puts a picture on the disc in place of the letter: the game's own round
 -- minimap art (Interface\Minimap\Tracking\...), already a circle on a clear ground, so it needs no mask. A square
 -- spell icon would show its corners past the ring. If the game won't take the texture, the letter shows instead,

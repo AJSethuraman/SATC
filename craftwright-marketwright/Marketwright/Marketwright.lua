@@ -17,6 +17,43 @@
 local MW = {}
 Marketwright = MW
 
+-- The look (Kit.lua) is the guild add-ons' shared kit, a copy of guild-addons/kit/Kit.lua that names no add-on. It
+-- publishes itself as MarketwrightKit; the other files and Craftwright reach it as Marketwright.Kit, which binds it
+-- here on first use: the theme in MarketwrightDB.theme, window sizes in MarketwrightDB.scales, errors in /mw log.
+setmetatable(MW, { __index = function(t, k)
+  if k ~= "Kit" then return nil end
+  local kit = rawget(_G, "MarketwrightKit")
+  if type(kit) ~= "table" then return nil end
+  rawset(t, "Kit", kit)
+  local function Theme()
+    local db = MW.I and MW.I.DB and MW.I.DB()
+    if type(db) ~= "table" then return nil end
+    if type(db.theme) ~= "table" then db.theme = {} end
+    return db.theme
+  end
+  kit.Bind({
+    get = function()
+      local s = Theme()
+      if s then return s.name, s.main, s.accent end
+    end,
+    -- a listed theme keeps the custom colours saved before it, for the next time Custom is picked
+    set = function(name, main, accent)
+      local s = Theme()
+      if not s then return end
+      s.name = name
+      if name == "Custom" then s.main, s.accent = main, accent end
+    end,
+    log = function(text) if MW.Log then MW.Log("%s", text) end end,
+    scales = function()
+      local db = MarketwrightDB
+      if type(db) ~= "table" then return nil end
+      if type(db.scales) ~= "table" then db.scales = {} end
+      return db.scales
+    end,
+  })
+  return kit
+end })
+
 local DAY = 86400
 local KEEP_DAYS = 30
 local COOLDOWN = 15 * 60
