@@ -80,20 +80,28 @@ _G.Craftwright = nil
 check(MW.CraftOf(11590) == nil, "without Craftwright: nil")
 _G.Craftwright = cw
 
--- pressing Shift over an item shows the tooltip again
-local refreshed = 0
+-- pressing Shift over an item shows the tooltip again, through the item's own Set call, never RefreshData (that
+-- tainted the tooltip over players and NPCs; unit_tipmodifier.lua has the rest)
+local refreshed, set = 0, 0
+Enum = Enum or {}
+Enum.TooltipDataType = Enum.TooltipDataType or { Item = 0, Unit = 2 }
 GameTooltip.RefreshData = function() refreshed = refreshed + 1 end
+GameTooltip.GetPrimaryTooltipInfo = function()
+  return { getterName = "GetBagItem", getterArgs = { 0, 1, n = 2 }, tooltipData = { type = Enum.TooltipDataType.Item, id = 11590 } }
+end
+GameTooltip.SetBagItem = function() set = set + 1 end
 local shown = GameTooltip.IsShown
 GameTooltip.IsShown = function() return true end
 FireEvent("MODIFIER_STATE_CHANGED", "LSHIFT", 1)
-check(refreshed == 1, "Shift down: the tooltip again")
+check(set == 1, "Shift down: the tooltip again")
 FireEvent("MODIFIER_STATE_CHANGED", "LCTRL", 1)
-check(refreshed == 1, "Ctrl: nothing")
+check(set == 1, "Ctrl: nothing")
 GameTooltip.IsShown = function() return false end
 FireEvent("MODIFIER_STATE_CHANGED", "RSHIFT", 0)
-check(refreshed == 1, "no tooltip up: nothing")
+check(set == 1, "no tooltip up: nothing")
+check(refreshed == 0, "never RefreshData")
 GameTooltip.IsShown = shown
-GameTooltip.RefreshData = nil
+GameTooltip.RefreshData, GameTooltip.GetPrimaryTooltipInfo, GameTooltip.SetBagItem = nil, nil, nil
 SHIFT = false
 
 if fails > 0 then error(fails .. " check(s) failed") end

@@ -2179,12 +2179,42 @@ local function TooltipLines(tt, id)
   Extra()
 end
 
--- Shift pressed or let go over an item: its tooltip again, with or without what it's made from (MW.CraftOf)
+-- The item tooltip shown again, the way the game showed it: its own Set call (SetBagItem, SetHyperlink, ...) with the
+-- same arguments, else its link. Never tt:RefreshData(): called from an add-on, the game's whole rebuild runs tainted
+-- by Marketwright, and over a player or an NPC that meets secret values and errors (GameTooltip.lua:122
+-- UnitPlayerControlled, SharedTooltipTemplates.lua:167 color, GetUnitAuraByAuraInstanceID; the owner's log, 12 Dec
+-- 2026). The Set calls are secure delegates in the game's TooltipDataHandler.lua (CreateSecureDelegate): the rebuild
+-- runs untainted, and the item post-call (TooltipLines) runs as on a hover. Anything but an item: nothing touched.
+-- Returns "set", "link" or false (for the tests).
+function MW.ReshowItem(tt)
+  local info = tt.GetPrimaryTooltipInfo and tt:GetPrimaryTooltipInfo()
+  local data = type(info) == "table" and info.tooltipData
+  local item = Enum and Enum.TooltipDataType and Enum.TooltipDataType.Item
+  if type(data) ~= "table" or item == nil or data.type ~= item then return false end
+  local getter = info.getterName
+  local set = type(getter) == "string" and getter:sub(1, 3) == "Get" and tt[getter:gsub("^Get", "Set", 1)]
+  if type(set) == "function" then
+    local a = type(info.getterArgs) == "table" and info.getterArgs or {}
+    set(tt, (unpack or table.unpack)(a, 1, a.n or #a))
+    return "set"
+  end
+  local link = type(data.hyperlink) == "string" and data.hyperlink
+  if not link and tt.GetItem then local _, l = tt:GetItem() link = l end
+  if link and tt.SetHyperlink then tt:SetHyperlink(link) return "link" end
+  return false
+end
+
+-- Shift or Alt pressed or let go over an item: its tooltip again, with or without what it's made from (MW.CraftOf)
+-- and what disenchanting it gives (MW.Disenchant). Held before the mouse gets there, the hover itself shows them.
 MW.OnShift = function(key)
   if not (key == "LSHIFT" or key == "RSHIFT" or key == "LALT" or key == "RALT") or not (DB and DB.tooltip and MW.On()) then return end
   local tt = GameTooltip
   if not (tt and tt.IsShown and tt:IsShown()) then return end
-  if tt.RefreshData then pcall(tt.RefreshData, tt) return end
+  if tt.GetPrimaryTooltipInfo then pcall(MW.ReshowItem, tt) return end
+  -- an engine without tooltip data: an item tooltip only, shown again by what it's over
+  local _, link
+  if tt.GetItem then _, link = tt:GetItem() end
+  if not link then return end
   local owner = tt.GetOwner and tt:GetOwner()
   local enter = owner and owner.GetScript and owner:GetScript("OnEnter")
   if enter then pcall(enter, owner) end
@@ -2216,13 +2246,15 @@ local function HookTooltips()
         local _, link = tt:GetItem()
         id = link and tonumber(link:match("item:(%d+)"))
       end
-      pcall(TooltipLines, tt, id)
+      local ok, err = pcall(TooltipLines, tt, id)
+      if not ok and MW.Caught then MW.Caught(err, "the item tooltip") end
     end)
   elseif GameTooltip and GameTooltip.HookScript then
     GameTooltip:HookScript("OnTooltipSetItem", function(tt)
       local _, link = tt:GetItem()
       local id = link and tonumber(link:match("item:(%d+)"))
-      pcall(TooltipLines, tt, id)
+      local ok, err = pcall(TooltipLines, tt, id)
+      if not ok and MW.Caught then MW.Caught(err, "the item tooltip") end
     end)
   end
 end

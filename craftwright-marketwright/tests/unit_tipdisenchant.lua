@@ -106,13 +106,14 @@ t = Tip(2589, "Linen Cloth")
 check(not t:find("Disenchant", 1, true), "cloth: nothing")
 ALT = false
 
--- pressing Alt over an item shows the tooltip again
+-- pressing Alt never calls RefreshData (it tainted the tooltip over players and NPCs; unit_tipmodifier.lua has the
+-- item path)
 local refreshed = 0
 GameTooltip.RefreshData = function() refreshed = refreshed + 1 end
 GameTooltip.IsShown = function() return true end
 FireEvent("MODIFIER_STATE_CHANGED", "LALT", 1)
 FireEvent("MODIFIER_STATE_CHANGED", "RALT", 0)
-check(refreshed == 2, "Alt down and up: the tooltip again (got " .. refreshed .. ")")
+check(refreshed == 0, "Alt down and up: never RefreshData (got " .. refreshed .. ")")
 
 print(fails == 0 and "TIP DISENCHANT OK" or ("TIP DISENCHANT FAILS " .. fails))
 if fails > 0 then error(fails .. " check(s) failed") end
