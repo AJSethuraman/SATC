@@ -158,3 +158,4 @@ unit_fix_cwbook_check.lua
 unit_fix_cwbook_trainers.lua
 unit_scan_unanswered.lua
 mw_forgeage_test.lua
+unit_flipheldcap.lua

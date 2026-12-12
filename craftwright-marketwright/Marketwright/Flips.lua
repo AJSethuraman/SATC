@@ -1575,6 +1575,33 @@ function F.FlipHeldCheck()
   S.heldSeen = seen
 end
 
+-- Once a login, a little after it (bags loaded): each stackable's held count cut to what this character has in bags,
+-- bank and mail (MW.Inventory.Has, as MW.Fold counts). Clears flips stuck on the book from before 11 Dec 2026, when
+-- mailing them away didn't take them off. Gear is left alone: it can wait in the mail since your last visit, and the
+-- mail is only known as last read. The owner's pick, 11 Dec 2026. Wrong only ever loses a booking, never sells yours.
+F.HELD_CAP_AFTER = 10
+function F.FlipHeldCap()
+  if not (DB() and MW.Inventory and MW.Inventory.Has) then return end
+  -- at a vendor: a sale may be on its way to being judged (F.FlipWatch), so after it
+  if S.merchant then C_Timer.After(F.HELD_CAP_AFTER, function() pcall(F.FlipHeldCap) end) return end
+  local _, held = F.FlipBook()
+  local cut = false
+  for id, h in pairs(held) do
+    local stack = F.StackSize(id)
+    if stack and stack > 1 and (h.n or 0) > 0 then
+      local bags, bank, mail = MW.Inventory.Has(id)
+      local have = (bags or 0) + (bank or 0) + (mail or 0)
+      if h.n > have then
+        Log("flip book: %d of %d held at login, the rest gone", have, id)
+        if have <= 0 then held[id] = nil
+        else h.paid, h.n = h.paid * have / h.n, have end
+        cut = true
+      end
+    end
+  end
+  if cut then F.Changed() end
+end
+
 -- What a tally has made: vendors' money for what was sold, less what those cost.
 function F.FlipMade(t) return (t.got or 0) - (t.cost or 0) end
 
@@ -2001,6 +2028,7 @@ local function Bought(auctionID) if F.FlipBought(auctionID) then F.Changed() end
 
 On("PLAYER_LOGIN", function()
   F.Init()
+  C_Timer.After(F.HELD_CAP_AFTER, function() pcall(F.FlipHeldCap) end)
   local A = MW.AH
   if A and A.OnResults then A.OnResults(function(...) if F.ready then Answer(...) end end) end
   if A and A.OnBought then A.OnBought(function(id) if F.ready then Bought(id) end end) end
