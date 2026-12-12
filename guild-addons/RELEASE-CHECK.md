@@ -5,7 +5,7 @@ The tests can't see the game: this is the part only you can do. Each step says w
 fails, stop and say which one and what you saw.
 
 1. **`/reload`.**
-   Pass: no error window and no red text in chat. The minimap buttons (M and C) are there.
+   Pass: no error window and no red text in chat. The minimap buttons are there.
 
 2. **Clear old errors so you only see new ones: `/mw errors clear`.**
    Pass: it says how many it cleared.
@@ -35,5 +35,18 @@ fails, stop and say which one and what you saw.
 9. **`/mw log`, and scroll the last few lines.**
    Pass: no "error" lines from the last few minutes.
 
-All nine pass: release it. On your own copy, `/mw errors` also shows what guildmates' copies have caught since the
+For DezzStreak, Service Inviter or All At Once, do steps 10 to 12 for the one you're releasing.
+
+10. **`/reload`.**
+    Pass: no error window and no red text in chat.
+
+11. **Type its command on its own: `/dezz`, `/si` or `/allatonce`.**
+    Pass: `/dezz` opens its settings window, `/si` opens its jobs window. All At Once has no window: `/allatonce`
+    prints its help lines in chat. Every word fits its box.
+
+12. **Check the version. Paste this, with the add-on's folder name (`DezzStreak`, `ServiceInviter` or `AllAtOnce`):**
+    `/run print(((C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata)("DezzStreak", "Version"))`
+    Pass: it prints the version you're releasing.
+
+All steps pass: release it. On your own copy, `/mw errors` also shows what guildmates' copies have caught since the
 last release, the same error from several people as one line.
