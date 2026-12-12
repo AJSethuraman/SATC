@@ -83,7 +83,7 @@ local noticed = {}    -- [key]: said in chat this session
 local pending = {}    -- caught before the saved file was read
 
 -- Keep one: a new one, or one more of one kept. kind "error" or "check"; key: what makes it the same one. ok: a
--- check's recipes confirmed against the game, "spell,spell,..." (counted toward /cw check's total).
+-- check's recipes confirmed against the game, "spell,spell,..." (counted toward /craft check's total).
 local function Keep(kind, key, msg, stack, t, ok)
   local d = DB()
   if not d then
