@@ -103,3 +103,40 @@ def test_no_room_is_said_once():
     assert control.out == ["|cff66ccffAll At Once:|r Withdrew 40 Linen Cloth from 2 stacks. 1 could not be moved."], control.out
     g = stuck_stack_then_full_bags(free_slots=1)
     assert g.out == ["|cff66ccffAll At Once:|r No room. Withdrew 20 Linen Cloth from 1 stack. 1 could not be moved."], g.out
+
+
+DROPPED_MOVE = r'''
+local pick = C_Container.PickupContainerItem
+C_Container.PickupContainerItem = function(bag, slot)
+  if CURSOR and CURSOR.bag == -1 and CURSOR.slot == 1 then ClearCursor() return end   -- the server drops this move
+  return pick(bag, slot)
+end
+'''
+
+
+def bank_withdraw_dropped_move_then_loot(loot):
+    g = make(0.3)
+    for bag in range(5):
+        fill(g, bag, BOAR, 5, range(1, 17))
+    for i in range(4):
+        g.lua_do(f"BAGS[4][{16 - i}] = nil")              # four free bag slots
+    for slot in (1, 2, 3):
+        g.put(-1, slot, LINEN, 20)
+    g.lua_do("BAGS[-1][3].locked = true")                 # held by the server: waited for, then sent again
+    g.lua_do(DROPPED_MOVE)                                 # bank slot 1 never comes out: it fails after its retries
+    g.at("bank")
+    g.hold("alt")
+    g.right_click_bag(-1, 1)
+    g.run(8)
+    if loot:                                               # you loot while it runs: the bags fill
+        g.lua_do("for b = 0, 4 do for s = 1, BAGS[b].size do if not BAGS[b][s] then BAGS[b][s] = { id = 769, n = 5 } end end end")
+    g.run(600)
+    return g
+
+
+def test_no_room_is_said_once_at_the_bank_too():
+    """The bank's own "No room." finish: a failed stack, then full bags, used to end "Your bags are full." as well."""
+    control = bank_withdraw_dropped_move_then_loot(loot=False)
+    assert control.out == ["|cff66ccffAll At Once:|r Withdrew 20 Linen Cloth from 1 stack. 2 could not be moved."], control.out
+    g = bank_withdraw_dropped_move_then_loot(loot=True)
+    assert g.out == ["|cff66ccffAll At Once:|r No room. Withdrew 20 Linen Cloth from 1 stack. 1 could not be moved."], g.out
