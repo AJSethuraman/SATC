@@ -2597,7 +2597,11 @@ function Jobs.WriteAdMacro(make)
             P("|cffff8040Couldn't make the SI Ad macro|r" .. (ok and "" or (": " .. tostring(r))) .. ". Your character's macro list may be full.")
             return
         end
-        P("Made a macro called |cffffd100SI Ad|r. Type /macro, open the character tab, and drag it onto a bar (or bind it). Each press posts the ad in the next channel that's ready.")
+        -- one fact a line (the owner, 11 Dec 2026): as one line it wrapped across the chat window
+        P("Made a macro called |cffffd100SI Ad|r.")
+        P("Type /macro and open the character tab.")
+        P("Drag it onto a bar, or bind it.")
+        P("Each press posts the ad in the next ready channel.")
     elseif body ~= Jobs.macroBody then
         -- name and icon passed back as they are: some clients refuse an edit without them, and a
         -- refused edit used to be remembered as done, so the macro kept its old price (the owner,
@@ -7284,7 +7288,39 @@ SlashCmdList["SERVICEINVITER"] = function(arg)
         Jobs.powerSync()
         P("settings reset")
     else
-        P("/si = customers | /si setup = every message and option | /si session = earnings | /si customers = your regulars (/si customers all, /si customers NAME) | /si stats = where, what, when | /si shards 20 = other warlocks' shards | /si worker NAME = one of yours, not a customer | /si workers group | /si why NAME = what it decided about them | /si team = your team and point of contact | /si teamlog = what the copies told each other | /si prices = other sellers and your live price | /si scam NAME = didn't pay, /si scammers (names), /si unscam NAME | /si stop = stasis, /si start | /si preview | /si status = what it hears | /si simcast = test the alert | /si session new | /si collect = who takes the money | /si on | /si off | /si toggle | /si settings | /si theme | /si minimap | /si reset = erase everything (asks first) | /si selftest")
+        -- one command a line (the owner, 11 Dec 2026): as one line it wrapped across the chat window
+        for _, l in ipairs({
+            "/si = customers",
+            "/si setup = every message and option",
+            "/si session = earnings",
+            "/si customers = your regulars (/si customers all, /si customers NAME)",
+            "/si stats = where, what, when",
+            "/si shards 20 = other warlocks' shards",
+            "/si worker NAME = one of yours, not a customer",
+            "/si workers group",
+            "/si why NAME = what it decided about them",
+            "/si team = your team and point of contact",
+            "/si teamlog = what the copies told each other",
+            "/si prices = other sellers and your live price",
+            "/si scam NAME = didn't pay",
+            "/si scammers = their names",
+            "/si unscam NAME",
+            "/si stop = stasis",
+            "/si start",
+            "/si preview",
+            "/si status = what it hears",
+            "/si simcast = test the alert",
+            "/si session new",
+            "/si collect = who takes the money",
+            "/si on",
+            "/si off",
+            "/si toggle",
+            "/si settings",
+            "/si theme",
+            "/si minimap",
+            "/si reset = erase everything (asks first)",
+            "/si selftest",
+        }) do P(l) end
     end
 end
 

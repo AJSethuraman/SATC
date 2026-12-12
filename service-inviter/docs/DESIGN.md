@@ -716,3 +716,5 @@ compares version numbers: the team's HI message only shows it.
   ("Stop paying 50s! selling summons to TB 20s" is 20s, not 50s), and each city named takes the nearest price after
   it, falling back to that same price ("WTS summons TB 20s, UC 1g": TB 20s, UC 1g; until now UC was read at 20s).
   `/si prices` names each city's price when they differ. `Core.AdPrices`, `tests/test_rival_two_prices.py`.
+- **`/si help` and the macro instructions print one fact a line.** As one line each they wrapped across the chat
+  window. The other long lines are left as they are, as the owner picked. `tests/test_short_help.py`.
